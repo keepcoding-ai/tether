@@ -203,6 +203,47 @@ test('every channel is read, a pass at a time and one after the other, but not o
   for (const d of marks.disposables) d.dispose()
 })
 
+test('from afar the house counts every channel in one answer; only a channel on screen is read, and a failure keeps the marks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const g = globalThis as { window?: unknown }
+  const was = g.window
+  g.window = { tether: { afar: {} } }
+  try {
+    const list = Array.from({ length: 180 }, (_, i) => channel(`c${i}`))
+    const asked: string[] = []
+    let connected = (): void => {}, fails = false
+    const request = async (name: string, args?: { channel: string }): Promise<unknown> => {
+      asked.push(args ? `${name} ${args.channel}` : name)
+      if (fails) throw new Error('no answer')
+      if (name === 'marks') return { channels: list.map(c => ({ channel: c.id, unread: 3, toMe: 1, asks: 0, owed: 1, seen: 0, firstCall: { why: 'to-you', text: 'a: b' } })) }
+      return name === 'asks' ? { asks: [], polls: [] } : { lines: [say(1, 'a1', [ME])] }
+    }
+    const heard = new Map<string, (e: unknown) => void>()
+    const ui = {
+      daemon: { request, onEvent: (n: string, l: (e: unknown) => void) => { heard.set(n, l); return { dispose() {} } }, onConnected: (l: () => void) => { connected = l; return { dispose() {} } }, retrier: () => ({ failed: () => false, succeeded() {}, dispose() {} }) },
+      settings: { get: () => ME }, panes: { find: () => undefined }, test: { expose() {} },
+    } as unknown as Parameters<typeof createMarks>[0]
+    const marks = createMarks(ui, { list: () => list, refresh: async () => list })
+    const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) { await new Promise(r => setImmediate(r)); t.mock.timers.tick(1000) } }
+    await settle()
+    assert.deepEqual(asked, ['marks'])
+    assert.deepEqual([marks.totals(), marks.firstCall('c9')?.text], [{ unread: 540, toMe: 360 }, 'a: b'])
+    heard.get('line')!({ channelId: 'c9', line: say(9, 'a1') })
+    assert.equal(marks.sums('c9').unread, 4)
+    marks.opened('c9')
+    await settle()
+    assert.deepEqual(asked.slice(1), ['history c9', 'asks c9'])
+    assert.deepEqual(marks.sums('c9'), { unread: 2, toMe: 1, asks: 0, owed: 0 })
+    marks.viewed('c8', 9)
+    assert.deepEqual(marks.sums('c8'), { unread: 0, toMe: 0, asks: 0, owed: 1 })
+    fails = true
+    connected()
+    await settle()
+    assert.equal(marks.sums('c7').unread, 3)
+    for (const d of marks.disposables) d.dispose()
+  } finally { g.window = was }
+})
+
 test('the manifest declares the top bar icon and the bar for her has its words', () => {
   assert.deepEqual(manifest.contributes?.status, [{ id: STATUS_ID, icon: 'chats-circle', order: 60 }])
   assert.equal(forYouLabel(1), '1 nova para você')

@@ -54,7 +54,7 @@ export function activate(ui: TetherUi): Disposable[] {
     list: directory.list,
     marksOf: id => {
       const first = marks.firstCall(id)
-      return { unread: marks.of(id).unread, toMe: marks.of(id).toMe, asks: marks.asksOf(id).length, owed: marks.owedOf(id).length, ...(first ? { first } : {}) }
+      return { ...marks.sums(id), ...(first ? { first } : {}) }
     },
     onDidChange: marks.onDidChange,
     mount: (host, channelId, opts) => panes.mountEmbed(host, channelId, opts),

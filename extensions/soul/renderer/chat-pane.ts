@@ -9,6 +9,7 @@ import { isAfar } from '../../../app/renderer/afar.ts'
 import { followActive } from '../../../app/renderer/focus-follow.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Pending, PaneWork } from '../../../app/renderer/pane-work.ts'
+import { whenSeen } from '../../../app/renderer/when-seen.ts'
 import type { MountedPair } from '../../channels/renderer/pair-mount.ts'
 import type { PairPlaces, PairSource } from '../../channels/renderer/pair.ts'
 import { CHAT_REQUEST, type Conversation, type SoulChatView } from '../chat-protocol.ts'
@@ -109,6 +110,7 @@ export class ChatPane implements IContentRenderer, PaneWork {
     const title = folderName(this.first.folder)
     if (p.api.title !== title) p.api.setTitle(title)
     this.subs.push(followActive(p.api, () => { this.focusBox() }))
+    if (isAfar()) { this.subs.push(whenSeen(this.element, () => { this.start() })); return }
     if (p.api.isVisible) { this.start(); return }
     this.subs.push(p.api.onDidVisibilityChange(e => { if (e.isVisible) this.start() }))
     // Reading does not open anything: it only tells whether tetherd still has the chat.

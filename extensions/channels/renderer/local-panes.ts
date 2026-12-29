@@ -189,11 +189,10 @@ export function createChannelPanes(ui: TetherUi, marks: Marks, channelList: () =
   const tab: PaneTabSpec = {
     describe: pane => {
       const channelId = channelIdOfPane(pane.id)
-      const m = marks.of(channelId)
       return {
         icon: 'chats-circle',
         title: pane.title ?? `#${channelId}`,
-        marks: channelTabMarks({ unread: m.unread, toMe: m.toMe, asks: marks.asksOf(channelId).length, owed: marks.owedOf(channelId).length }),
+        marks: channelTabMarks(marks.sums(channelId)),
       }
     },
     onDidChange: (_id, changed) => marks.onDidChange(changed),

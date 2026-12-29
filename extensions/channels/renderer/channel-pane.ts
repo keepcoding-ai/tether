@@ -14,7 +14,8 @@ import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { ChannelFrame, ChannelHost, ChannelTabApi, ChatShape, ChatWords, HostBar, HostBarOptions, HostDisposable, OfflineRetry } from './host.ts'
 import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, doneText, keyGesture, zoneOf, failureText, removeBatchDialog, selectedLabel, undoPlan, type BatchAct, type BatchFailure, type BatchMember } from './batch-rules.ts'
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
-import { personIsHere } from '../../../app/renderer/afar.ts'
+import { isAfar, personIsHere } from '../../../app/renderer/afar.ts'
+import { inSight, whenSeen } from '../../../app/renderer/when-seen.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
 import { closeUserCard, openUserCard } from './user-card.ts'
 import type { UserRef } from './user-rules.ts'
@@ -908,10 +909,11 @@ export function createChannelViews(host: ChannelHost) {
       if (host.strip) {
         this.subs.push(host.strip.onDidChange(channelId, () => {
           if (this.disposed) return
-          if (this.wasVisible) this.paintStrip()
+          if (this.wasVisible && !this.due) this.paintStrip()
           else this.stripStale = true
         }))
-        this.paintStrip()
+        if (isAfar()) this.stripStale = true
+        else this.paintStrip()
       }
       // The pane's own bar: the quick view's card shows only the body, under its own header (peek.css [data-pane-bar]).
       this.head.dataset.paneBar = ''
@@ -970,7 +972,7 @@ export function createChannelViews(host: ChannelHost) {
         this.repaintMarks(paneId)
       }))
       this.paint()
-      void this.load()
+      if (!this.waitsForEyes()) void this.load()
       marks.paneChanged(this.channelId)
     }
 
@@ -1125,7 +1127,28 @@ export function createChannelViews(host: ChannelHost) {
       return call === undefined ? host.request<T>(name, about) : host.request<T>(name, about, { call })
     }
 
+    /** From afar, what a pane that is not on screen would read waits until it is (when-seen.ts): a big house costs what is seen of it. */
+    private due = false
+    private waitsForEyes(): boolean {
+      if (!isAfar() || inSight(this.element)) return false
+      if (!this.due) {
+        this.due = true
+        this.subs.push(whenSeen(this.element, () => this.readDue()))
+      }
+      return true
+    }
+
+    /** The pane came on screen: what waited is read. Until it comes, what it had stays drawn. */
+    private readDue(): void {
+      this.due = false
+      if (this.disposed) return
+      if (this.stripStale) this.paintStrip()
+      if (this.loaded) this.onStale()
+      else void this.load()
+    }
+
     private async load(): Promise<void> {
+      marks.opened?.(this.channelId)
       try {
         const [page, members] = await Promise.all([
           this.ask<HistoryPage>('history', { limit: PAGE_SIZE }),
@@ -1175,7 +1198,7 @@ export function createChannelViews(host: ChannelHost) {
       } catch (e) {
         if (this.disposed) return
         // tetherd not connected yet (the app starting) or again: read again by itself, the error goes when it answers.
-        if (!this.retry) this.retry = host.retrier?.(() => { if (!this.disposed && !this.loaded) void this.load() })
+        if (!this.retry) this.retry = host.retrier?.(() => { if (!this.disposed && !this.loaded && !this.waitsForEyes()) void this.load() })
         this.retry?.failed(e)
         const code = (e as { code?: string }).code
         const words = wordsOf(this.channelId)
@@ -1190,6 +1213,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private async refreshMembers(): Promise<void> {
+      if (this.waitsForEyes()) return
       try {
         const members = await this.ask<MembersAnswer>('members', agentMembers({ channel: this.channelId }))
         if (this.disposed) return
@@ -1366,6 +1390,8 @@ export function createChannelViews(host: ChannelHost) {
       // A member that speaks is no longer waited for in this turn.
       if (host.busy && has('waitEndsOnLine') && ev.line.from.seat !== USER && this.answer?.members.some(m => m.id === ev.line.from.seat)) { this.spoke.add(ev.line.from.seat); this.paintThinking() }
       // Before the first answer the line may or may not be in it: keep it, and apply it when the page is in (a repeat is ignored).
+      // Waiting to be seen it asked for no page: the one it will ask brings the line.
+      if (!this.loaded && this.due) return
       if (!this.loaded) { this.endWait(ev.line); if (this.early.length < PAGE_SIZE * 4) this.early.push(ev.line); return }
       const r = applyLine(this.timeline, ev.line, this.quiet, sparse)
       if (!r.added) {
@@ -1909,10 +1935,16 @@ export function createChannelViews(host: ChannelHost) {
      * A host whose notices are thin (the remote says only "this channel changed", with no line): the newest page and the
      * members are read again, and what is held is merged with them as after a gap.
      */
-    onStale(): void { if (this.loaded) { void this.catchUp(); void this.refreshMembers() } }
+    onStale(): void {
+      if (!this.loaded || this.waitsForEyes()) return
+      marks.opened?.(this.channelId)
+      void this.catchUp()
+      void this.refreshMembers()
+    }
 
     /** A reaction heard live: it only changes the pills of its message (never a repaint of the conversation, never an unread). */
     onReaction(ev: ReactionEvent): void {
+      if (!this.loaded && this.due) return
       if (!this.loaded) { if (this.earlyReactions.length < EARLY_REACTIONS_MAX) this.earlyReactions.push(ev.line); return }
       this.applyReactionLine(ev.line, true)
     }
@@ -1964,6 +1996,7 @@ export function createChannelViews(host: ChannelHost) {
      * number and are no line (like a reaction): they only change their card, never the "novas" count or a repaint of the rest.
      */
     onPoll(ev: PollEvent): void {
+      if (!this.loaded && this.due) return
       if (!this.loaded) { this.endWait(ev.line); if (this.earlyPolls.length < EARLY_REACTIONS_MAX) this.earlyPolls.push(ev); return }
       this.heardPoll(ev, true)
     }
@@ -2377,6 +2410,7 @@ export function createChannelViews(host: ChannelHost) {
     }
 
     private async catchUp(): Promise<void> {
+      if (this.waitsForEyes()) return
       const asked = ++this.catchAsked
       this.catching++
       try {
@@ -2579,7 +2613,7 @@ export function createChannelViews(host: ChannelHost) {
       const vis = this.visible()
       const shown = vis && !this.wasVisible
       this.wasVisible = vis
-      if (vis && this.stripStale) this.paintStrip()
+      if (vis && this.stripStale && !this.due) this.paintStrip()
       if (!vis) return
       if (shown && this.loaded && this.armDivider()) this.paintMsgs()
       if (shown) { this.readStaleRounds(); this.onAgentsChanged() }
