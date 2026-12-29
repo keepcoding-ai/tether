@@ -13,7 +13,7 @@ export interface DeviceTries { wrong: number; until: number }
 /**
  * The wrong codes of every device together: when each came (Unix ms) and from which device, until when none is looked at, how
  * many blocks in a row, and the device that sent most of the wrong ones of the last block. `warned`: when (Unix ms) the person
- * was last warned of each device in its series of wrong codes (./codes.ts).
+ * was last warned of each device (./codes.ts).
  */
 export interface HouseTries { at: { t: number; device: string }[]; until: number; level: number; by?: string; warned?: Record<string, number> }
 export interface CodeTries { devices: Record<string, DeviceTries>; house: HouseTries }
@@ -42,7 +42,7 @@ function isWarned(v: unknown): boolean {
   return !!x && Object.keys(x).length <= 1000 && Object.entries(x).every(([id, t]) => DEVICE.test(id) && count(t))
 }
 
-/** The tries without a device, revoked or past a right code: its guesses are gone, with its warning and the block it caused. */
+/** The tries once a device is revoked: its guesses are gone with it, and so are its warning and the block it caused. */
 export function triesWithout(t: CodeTries, deviceId: string): CodeTries {
   const { [deviceId]: _gone, ...devices } = t.devices
   const at = t.house.at.filter((a) => a.device !== deviceId)

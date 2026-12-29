@@ -478,16 +478,24 @@ describe('guessing', () => {
 describe('the warning of a guesser that goes on', () => {
   const phone = new Phone()
   let bench: HouseBench
+  let auth: SoftAuthenticator
   let pc: TestDevice
   before(async () => {
     bench = await startHouseBench({ origin: ORIGIN, now: phone.now, limits: FREE })
+    auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     bench.fresh.leg.close()
-    const p = await bench.pair(PC)
-    p.fresh.leg.close()
-    pc = p.device
+    pc = bench.device
     await phone.enroll(bench)
+    setWays(bench, idOf(pc), ['lock', 'code'])
   })
   after(async () => { await bench?.stop() })
+  /** A good proof of the device, by the code or by its own lock, once no wait is left. */
+  const prove = async (by: Way): Promise<void> => {
+    phone.offsetMs += 5 * 60_000 + 1_000
+    const s = await connect(bench, pc)
+    assert.equal((by === 'code' ? await assertCode(s, await phone.code()) : await present(s, auth)).status, RES_STATUS.ok)
+    s.leg.close()
+  }
   const warned = (): number => bench.audits().filter((l) => l.act === 'uv.code-lockout').length
   /** `n` wrong codes, each after the wait of the one before. */
   const guesses = async (n: number): Promise<void> => {
@@ -499,7 +507,7 @@ describe('the warning of a guesser that goes on', () => {
     }
   }
 
-  test('at the tenth, then once a day while it goes on, across a restart; none without attempts; a right code starts over', async () => {
+  test('at the tenth, then once a day while it goes on, across a restart; none without attempts', async () => {
     await guesses(9)
     assert.equal(warned(), 0)
     await guesses(1)
@@ -521,14 +529,21 @@ describe('the warning of a guesser that goes on', () => {
     assert.equal(warned(), 2, 'under the level of the last day')
     await guesses(1)
     assert.equal(warned(), 3)
-    phone.offsetMs += 5 * 60_000 + 1_000
-    const s = await connect(bench, pc)
-    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
-    s.leg.close()
-    await guesses(9)
-    assert.equal(warned(), 3, 'a new series')
-    await guesses(1)
-    assert.equal(warned(), 4, 'its own tenth, the same day')
+  })
+
+  test('a good proof, by the code or by the lock, takes nothing from the count of the day nor from the last warning', async () => {
+    for (const by of ['code', 'lock'] as const) {
+      phone.offsetMs += 48 * 3600_000
+      const before = warned()
+      await guesses(9)
+      await prove(by)
+      await guesses(1)
+      assert.equal(warned(), before + 1, `the tenth of the day, a good ${by} between`)
+      await prove(by)
+      await bench.restart()
+      await guesses(10)
+      assert.equal(warned(), before + 1, `no second one the same day after a good ${by}`)
+    }
   })
 })
 

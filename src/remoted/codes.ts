@@ -2,7 +2,8 @@
 // house, each code taken once by any device, and the wrong ones counted per device: after five in a row the codes of that
 // device wait (./uv.ts), and no other device nor its own lock does. The wrong ones of the last day are kept by device: at
 // `codeGuessWarn` of one (limits.ts) the person is warned on the machine, again once a day while the wrong ones go on, and
-// may revoke it. A right code, or the device's own lock, ends the series.
+// may revoke it. A good proof, by the code or the
+// device's own lock, ends the wrong ones in a row and their wait, never the count of the day nor the last warning.
 //
 // Everything here goes to the disk before the answer goes to the device (the asks `code-spent` and `code-wrong`): a portal
 // that comes back takes no code again and forgives no guess. One check at a time in the house, so two devices with the same
@@ -14,6 +15,11 @@ import type { PortalAsk } from './ipc.ts'
 import type { Limits } from './limits.ts'
 import { parseTotpFile, secretOf, triesWithout, type CodeTries, type DeviceTries, type HouseTries } from './totpfile.ts'
 import type { DevicePresence } from './uv.ts'
+
+/** The warnings still within the window: an older one no longer holds back the next, so it is not written again. */
+function recent(warned: HouseTries['warned'], nowMs: number, windowMs: number): Record<string, number> {
+  return Object.fromEntries(Object.entries(warned ?? {}).filter(([, t]) => nowMs - t < windowMs))
+}
 
 /** The key in the portal's memory, non-extractable, with what the file says of its use. */
 export interface CodeKey { keyId: string; key: CryptoKey; lastStep: number; tries: CodeTries }
@@ -61,10 +67,11 @@ export class HouseCodes {
     const k = this.#key
     const t = k?.tries.devices[deviceId]
     if (!k || !t) return
-    if (t.wrong === 0 && t.until === 0) { delete k.tries.devices[deviceId]; return }
-    k.tries = triesWithout(k.tries, deviceId)
-    const { at, warned } = k.tries.house
-    this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries: { wrong: 0, until: 0 }, house: { at: [...at], until: 0, level: 0, ...(warned ? { warned: { ...warned } } : {}) } })
+    delete k.tries.devices[deviceId]
+    if (t.wrong === 0 && t.until === 0) return
+    const { house } = k.tries
+    const warned = recent(house.warned, this.#d.now(), this.#d.limits.codeWrongWindowMs)
+    this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries: { wrong: 0, until: 0 }, house: { at: [...house.at], until: 0, level: 0, warned } })
       .catch((e: Error) => this.#d.log(`code: the end of a wait was not written (${e.message})`))
   }
 
@@ -94,7 +101,7 @@ export class HouseCodes {
       return { ok: false, status: RES_STATUS.failed, audit: 'failed:registry', error: 'failed' }
     }
     if (this.#key !== k || !o.allowed()) return off
-    k.tries = triesWithout(k.tries, o.deviceId)
+    delete k.tries.devices[o.deviceId]
     o.presence.accepted()
     return { ok: true }
   }
@@ -103,13 +110,12 @@ export class HouseCodes {
     const lockout = presence.invalid('code', nowMs) === 'locked-out'
     const { codeGuessWarn, codeWrongWindowMs, codeWrongKept } = this.#d.limits
     const at = [...k.tries.house.at.filter((a) => nowMs - a.t < codeWrongWindowMs), { t: nowMs, device: deviceId }].slice(-codeWrongKept)
-    let { warned } = k.tries.house
-    const last = warned?.[deviceId]
+    const warned = recent(k.tries.house.warned, nowMs, codeWrongWindowMs)
     // Once a day (the window the wrong ones are counted in), and only at a wrong code: silence warns of nothing.
-    const warn = at.filter((a) => a.device === deviceId).length >= codeGuessWarn && (last === undefined || nowMs - last >= codeWrongWindowMs)
-    if (warn) warned = { ...warned, [deviceId]: nowMs }
+    const warn = at.filter((a) => a.device === deviceId).length >= codeGuessWarn && warned[deviceId] === undefined
+    if (warn) warned[deviceId] = nowMs
     // `until` and `level` were a block of the whole house: written 0, and never read.
-    const house: HouseTries = { at, until: 0, level: 0, ...(warned ? { warned } : {}) }
+    const house: HouseTries = { at, until: 0, level: 0, warned }
     k.tries.house = house
     if (warn) this.#d.blocked(deviceId)
     const tries = presence.tries('code')

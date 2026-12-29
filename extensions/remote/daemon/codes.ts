@@ -139,7 +139,8 @@ export class CodeStore {
   async spent(a: Extract<PortalAsk, { ask: 'code-spent' }>): Promise<void> {
     const f = this.#inUse(a.keyId)
     if (!Number.isSafeInteger(a.step) || a.step <= f.lastStep) throw new Error('code already spent')
-    await this.#save({ ...f, lastStep: a.step, tries: triesWithout(f.tries, a.deviceId) })
+    const { [a.deviceId]: _gone, ...devices } = f.tries.devices
+    await this.#save({ ...f, lastStep: a.step, tries: { ...f.tries, devices } })
   }
 
   /** `code-wrong`: the tries as the portal counted them. True: the portal warns of this device anew (src/remoted/codes.ts). */

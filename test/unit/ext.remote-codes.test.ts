@@ -277,14 +277,14 @@ describe('what the person is told, and what a house remembers', () => {
     await wrong(LIMITS.codeGuessWarn + 3, 2_000, 0, again.ask)
     assert.equal(again.notices.length, 1)
 
-    // A right code ends the series of its device.
+    // A right code takes neither the wrong ones of the day nor the warning.
+    const held = parseTotpFile(readFileSync(file, 'utf8'))!.tries.house
     assert.equal(await again.ask({ ask: 'code-spent', deviceId: B, keyId, step: parseTotpFile(readFileSync(file, 'utf8'))!.lastStep + 1 }), undefined)
     const ended = parseTotpFile(readFileSync(file, 'utf8'))!.tries
-    assert.deepEqual([ended.house.at, ended.house.warned?.[B]], [[], undefined])
+    assert.deepEqual([ended.devices[B], ended.house], [undefined, held])
     for (const bad of [{ [B]: -1 }, { nobody: 1 }, []]) {
       assert.throws(() => parseTotpFile(JSON.stringify({ ...parseTotpFile(readFileSync(file, 'utf8')), tries: { devices: {}, house: { at: [], until: 0, level: 0, warned: bad } } })), /malformado/)
     }
-    await wrong(1, 3_000)
     const { code } = await svc.handle('remote.status', {}, app) as { code: Record<string, unknown> }
     assert.deepEqual([code.state, 'blockedUntil' in code], ['on', false], 'no block of the house is said')
     await svc.handle('device.revoke', { device: B }, app)
