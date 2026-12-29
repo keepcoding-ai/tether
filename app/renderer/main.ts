@@ -1139,9 +1139,11 @@ function funnelHost(): FunnelHost {
     channels: () => channelEmbeds.list().filter(c => !c.closed).map(c => {
       const m = channelEmbeds.marksOf(c.id)
       const paneId = channelPaneId(c.id)
+      const at = Date.parse(c.lastAt ?? '') || undefined
       return {
         id: c.id, name: channelLabel(c), paneId, starred: c.starred === true, unread: m.unread, calls: m.toMe + m.asks + m.owed,
-        labels: labelIdsOf(undefined, findPanel(paneId)?.params), ...(m.first ? { call: m.first.text } : {}),
+        labels: [...new Set([...labelIdsOf(undefined, findPanel(paneId)?.params), ...(c.memberIds ?? []).flatMap(id => slots.get(id)?.labels ?? [])])],
+        ...(at !== undefined ? { at } : {}), ...(m.first ? { call: m.first.text } : {}),
       }
     }),
     labels: () => allLabels().map(l => ({ id: l.id, name: l.name, color: `var(--x-${l.color})` })),
@@ -4170,7 +4172,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
     case 'sessions-changed': quickMenu?.onSessionsChanged(); break
     case 'pause': setPause(ev.batch); break
     case 'proc': case 'proc-removed': case 'proc-data': case 'proc-problems': procsStore.onEvent(ev); break
-    case 'desks': door.desksEvent(ev.map); if (afar) { afar.desksTold(ev.map); followDesks() } break
+    case 'desks': door.desksEvent(ev.map); if (afar) { afar.desksTold(ev.map); followDesks(); renderStrip() } break // the strip too: an open funnel sees new labels at once
     case 'resized': panels.get(ev.slotId)?.ptyResized(ev.cols, ev.rows); break // only to a screen that observes the slot
     case 'object': door.objectEvent(ev); break
     case 'ext-event': door.extEvent(ev); break
@@ -4302,7 +4304,7 @@ function setSlotIdentity(slotId: string, change: { emblem?: string | null; hue?:
 
 /** What the label menu and editor (label-menu.ts) need: the catalog in layout.json, the ids in the slot or in the pane's param. */
 bindLabels({
-  catalog: () => layoutFile.labels,
+  catalog: () => afar ? (afar.map as { labels?: unknown } | undefined)?.labels : layoutFile.labels, // afar, the PC's comes with its desks
   saveCatalog: labels => { layoutFile = { ...layoutFile, labels }; scheduleSave() },
   paneIds: () => [...slots.keys(), ...allPanels().filter(p => !slots.has(p.id)).map(p => p.id)],
   idsOf: id => labelIdsOf(slots.get(id), findPanel(id)?.params),
