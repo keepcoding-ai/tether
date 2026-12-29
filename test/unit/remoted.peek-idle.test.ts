@@ -3,7 +3,7 @@
 // The clock is the portal's own (`now`), moved in steps of 30 s, each carrying a record so the session lives while it moves.
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import { OP_CODES, RES_STATUS, type Bytes } from '../../src/remote/index.ts'
+import { IDLE_LOCK_MS, OP_CODES, RES_STATUS, type Bytes } from '../../src/remote/index.ts'
 import { actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { FakePanes } from './remoted.peek-bench.ts'
@@ -18,7 +18,7 @@ describe('a reopened peek is no gesture (RR6 B-6)', () => {
   const panes = new FakePanes()
   before(async () => {
     bench = await startHouseBench({
-      origin: ORIGIN, peek: panes, now: () => Date.now() + offsetMs,
+      origin: ORIGIN, peek: panes, now: () => Date.now() + offsetMs, presenceClock: { idleMs: IDLE_LOCK_MS },
       limits: { hsPerTicketPerMin: 1_000 },
     })
     panes.sink = { output: (id, text) => bench.house.slotOutput(id, text), resized: (id, c, r) => bench.house.slotResized(id, c, r) }

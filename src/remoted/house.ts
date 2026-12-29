@@ -51,7 +51,7 @@ import { cancelArgs, fileReadArgs, uploadArgs } from '../remote/files.ts'
 import { issueTicket, revokedTickets, supersededAfterRenewal, ticketAlive, ticketIssuedAt, usableCredential, useTicket, type CredentialRow, type DenyRow, type LiveDevice, type PairBegun, type PairView, type PortalAsk, type PortalDevice, type PortalNote, type PortalStatus, type SessionEnded, type TicketRow } from './ipc.ts'
 import { HouseCodes, waysView, type CodeKey } from './codes.ts'
 import { defaultWays, isCodeProof, waysOf, type Way } from '../remote/index.ts'
-import { challengeLive, DevicePresence, PRESENCE_CLOCK, type PendingChallenge, type PresenceClock, type UvPurposeName } from './uv.ts'
+import { challengeLive, DevicePresence, presenceClock, type PendingChallenge, type PresenceClock, type UvPurposeName } from './uv.ts'
 import { decodeBin, encodeBin } from '../remote/index.ts'
 import { outOfOrderBody } from '../remote/projection.ts'
 import { decodePeekAck, peekCloseArgs, peekInputArgs, peekLastAnswerArgs, peekOpenArgs, peekProcOpenArgs, procKey, type PeekClosedWhy } from '../remote/peek.ts'
@@ -133,7 +133,7 @@ export interface HouseDeps {
   limits?: Partial<Limits>
   /** The relying party of WebAuthn: the origin of the PWA (the remote's `webUrl`). Absent: no device holds a usable credential. */
   rp?: RelyingParty
-  /** Bench: a shorter idle lock or absolute ceiling of the presence. */
+  /** Bench: a shorter idle lock (`idleMs` alone: of every way) or absolute ceiling of the presence. */
   presenceClock?: Partial<PresenceClock>
   /** The reads of tetherd's extensions (./reads.ts). Absent: the three read lines answer `not-implemented`. */
   reads?: PipeReads
@@ -337,7 +337,7 @@ export class House {
     this.#d = deps
     this.#lim = { ...LIMITS, ...deps.limits }
     this.#rp = deps.rp
-    this.#clock = { ...PRESENCE_CLOCK, ...deps.presenceClock }
+    this.#clock = presenceClock(deps.presenceClock)
     this.#feeds = new ReadFeeds(deps.noticeGapsMs)
     this.#items = new ItemsFeed(deps.noticeGapsMs?.items)
     this.#afar = afarFamilies({
@@ -1306,7 +1306,9 @@ export class House {
   /** The answer of a request the gate refused, its line of the audit written. */
   #refused(s: SessionRoute, v: Extract<GateVerdict, { ok: false }>): Answer {
     if (v.line && audited(v.line)) this.#audit(v.line.name, statusName(v.status), s.deviceId)
-    return { status: v.status, body: v.status === RES_STATUS.unknownOp ? errorBody('unknown-op') : emptyBody() }
+    // The page covers the screen when a `locked` comes without a reason.
+    const idle = v.status === RES_STATUS.locked && this.#memOf(s.deviceId).presence.idleLocked(this.#d.now(), this.#ways(s.deviceId))
+    return { status: v.status, body: v.status === RES_STATUS.unknownOp ? errorBody('unknown-op') : idle ? errorBody('idle-lock') : emptyBody() }
   }
 
   /**

@@ -307,6 +307,28 @@ describe('both ways on one device', () => {
     assert.match(audited(bench, 'uv.assert')!, /lock-off/)
   })
 
+  test('idle: 15 min after a code, 8 h after the lock, and a key that goes takes the reason with it', async () => {
+    setWays(bench, id, ['lock', 'code'])
+    const later = async (ms: number): Promise<unknown[]> => {
+      s.leg.close()
+      await until(() => bench.house.status().sessions === 0 || undefined, 5_000, 'no session while the clock jumps')
+      phone.offsetMs += ms
+      s = await connect(bench)
+      const r = await s.request(OP.list)
+      return [r.status, r.body.error]
+    }
+    const IDLE = [RES_STATUS.locked, 'idle-lock'], MIN = 60_000
+    assert.equal((await present(s, auth)).status, RES_STATUS.ok)
+    assert.deepEqual(await later(8 * 60 * MIN - MIN), [RES_STATUS.ok, undefined])
+    assert.deepEqual(await later(MIN), IDLE)
+    assert.equal((await present(s, auth)).status, RES_STATUS.ok)
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
+    assert.deepEqual(await later(14 * MIN), [RES_STATUS.ok, undefined])
+    assert.deepEqual(await later(MIN), IDLE)
+    await phone.enroll(bench)
+    assert.deepEqual(refusal(await s.request(OP.list)), [RES_STATUS.locked, undefined], 'the key its code was of is gone')
+  })
+
   test('none: it reads and does nothing else', async () => {
     setWays(bench, id, [])
     assert.equal((await s.request(OP.info)).body.presence, PRESENCE.noCredential)

@@ -305,7 +305,7 @@ describe('a session past the idle time', () => {
   const attention = new AttentionView()
   let bench: HouseBench
   before(async () => {
-    bench = await startHouseBench({ origin: ORIGIN, attention, now: () => Date.now() + skew, writes: pipeWrites(async () => ({ result: { line: { seq: 1 } } })) })
+    bench = await startHouseBench({ origin: ORIGIN, attention, now: () => Date.now() + skew, presenceClock: { idleMs: IDLE_LOCK_MS }, writes: pipeWrites(async () => ({ result: { line: { seq: 1 } } })) })
   })
   after(async () => { await bench?.stop() })
 

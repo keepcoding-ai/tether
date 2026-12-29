@@ -179,6 +179,8 @@ export const ERROR_CODES = [
   // The code of the authenticator app (src/remoted/codes.ts): not a code of now, one already spent, too many wrong ones (of
   // this device or of the house: `uv.ways` says until when), a way this device may not use.
   'code-wrong', 'code-used', 'code-blocked', 'code-off',
+  // With status `locked` only, and only when the device locked for lack of use alone (src/remoted/uv.ts idleLocked).
+  'idle-lock',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
