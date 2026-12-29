@@ -1565,12 +1565,16 @@ async function flight(): Promise<void> {
       await pane.locator('.ch-madd:not(.ch-take)').click()
       const picker = page.locator('dialog.picker[open]')
       await picker.waitFor()
-      await page.keyboard.type('Guia colega')
+      // Space marks a row in this picker instead of typing: search by a single word.
+      await page.keyboard.type('colega')
       await picker.locator('li.pk-item', { hasText: 'Guia colega' }).first().click()
       await picker.locator('.pk-confirm').click()
       await until('the member to be back', 10_000, async () => (await agentsIn(room)).includes(mate))
       check((await roomNow(room)).owner?.id === owner, 'called back, and the room is still of the pane')
     } finally {
+      // A picker left open would cover the screen for the next steps.
+      const left = page.locator('dialog.picker[open]')
+      for (let i = 0; i < 3 && await left.count() > 0; i++) await page.keyboard.press('Escape')
       for (const slotId of slots) await client!.request({ t: 'forget', slotId })
     }
   })
