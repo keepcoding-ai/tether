@@ -171,6 +171,17 @@ test('members: the owner first, the state of each, muted marked', () => {
   assert.deepEqual(away.map(r => [r.state, r.tone]), [['parado', 'off'], ['ouve pelo terminal', 'on']])
 })
 
+test('members: a being says whether it is connected; away, it does not look like it hears, and its lines are kept', () => {
+  const rows = memberRows(answer({ members: [
+    member('being-luz', 'Luz', { type: 'soul', online: true }), member('being-noite', 'Noite', { type: 'soul', online: false }), member('p1', 'painel'),
+  ] }))
+  assert.deepEqual(rows.map(r => [r.name, r.state, r.tone, r.offline, r.route]), [
+    ['Luz', 'ouvindo', 'on', undefined, 'inside'], ['Noite', 'fora do ar', 'off', true, 'inside'], ['painel', 'ouvindo', 'on', undefined, 'inside'],
+  ])
+  assert.equal(rows[1]!.hint, 'Fora do ar: as falas ficam guardadas e chegam quando voltar.')
+  assert.equal(memberAria(rows[1]!), 'Noite, fora do ar')
+})
+
 test('members: a waiting member with no pane gets the no-desk hint; one that hears inside has none', () => {
   const rows = memberRows(answer({ members: [member('l1', 'a-solto', { path: 'wait' }), member('l2', 'b-dentro', { path: 'inside' }), member('d1', 'c-guia', { path: 'wait' })] }), undefined, id => id.startsWith('l'))
   assert.deepEqual(rows.map(r => r.noDesk), [true, true, false])

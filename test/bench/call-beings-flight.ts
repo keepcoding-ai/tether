@@ -174,9 +174,16 @@ try {
     await open(CMD.members, channel, 'Membros de #obra')
     const inside = await rowsWith('the members', r => r.length === 3)
     need(inside.filter(r => r.circle).map(r => r.label).join() === 'Luz,Noite', JSON.stringify(inside))
+    need(inside.map(r => r.detail).slice(0, 2).join() === 'no ar,fora do ar', JSON.stringify(inside))
     await photo('membros')
     await page.keyboard.press('Escape')
     await closed()
+    /** The tone of the dot of a member's row in the pane, and the words beside it. */
+    const said = (id: string): Promise<string> => page.locator(`.ch-pane[data-channel="${channel}"] .ch-mrow[data-member="${id}"]`).evaluate(e =>
+      `${e.querySelector<HTMLElement>('.ch-dot')?.dataset.tone} ${e.querySelector('.ch-warnlbl')?.textContent ?? ''}`.trim())
+    const tones = [await said(luz.id), await said(noite.id)]
+    await photo('painel-de-membros')
+    need(tones.join() === 'on,off fora do ar', `the rows of the pane: ${tones.join()}`)
     await open(CMD.join, channel, 'Chamar para #obra')
     await box().locator('.pk-empty').waitFor()
     need((await rows()).length === 0, JSON.stringify(await rows()))

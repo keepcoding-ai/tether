@@ -14,7 +14,7 @@ import { flipRows } from './flip-rules.ts'
 import { compareNamed } from './names.ts'
 import { canModerate, isHers, ownerNow } from './ownership.ts'
 import { NOTIFY_LABEL, type NotifyLevel } from './notify-rules.ts'
-import { membersCount, silent, type EmblemReader, type MembersAnswer } from './view-model.ts'
+import { membersCount, presenceMark, silent, type EmblemReader, type MembersAnswer } from './view-model.ts'
 
 /** The picker's icon for a channel row, and the icons of the menus (names of app/renderer/icons.ts: the core's table). */
 export const ICON = {
@@ -167,7 +167,6 @@ export function agentLabel(a: Pick<AgentChoice, 'kind' | 'name' | 'online'>): st
 
 /** The heading of the beings in the boxes that choose someone, by what each says it is. */
 export const beingGroup = (type: UserType | undefined): string => (type === 'soul' ? 'Almas' : 'Agentes de fora')
-export const presenceMark = (online: boolean): string => (online ? 'no ar' : 'fora do ar')
 
 /** What the join's list knows besides the agents: who the daemon says was taken out, and the desks (order and sleep). */
 export interface JoinContext {
@@ -294,11 +293,11 @@ export function memberItems(members: readonly MemberInfo[], ownerId: string | un
 }
 
 /** One member as a picker row: the identity (what it is, letter, hue, emblem, engine), what it is in the channel and the state of its pane. */
-export function memberItem(m: Pick<MemberInfo, 'id' | 'type' | 'name' | 'muted' | 'by' | 'deafened'>, ownerId: string | undefined, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string> {
+export function memberItem(m: Pick<MemberInfo, 'id' | 'type' | 'name' | 'muted' | 'by' | 'deafened' | 'online'>, ownerId: string | undefined, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string> {
   return {
     ...stateField(m.id, stateOf),
     value: m.id, label: m.name, type: whoIs(m.id, m.type), letter: m.name.charAt(0).toUpperCase() || '?', hue: hueOf(m.id),
-    detail: [...(m.id === ownerId ? ['dono'] : []), ...(m.muted ? ['calado'] : []), ...(m.deafened ? ['ensurdecido'] : []), ...(m.by === 'desk' ? ['da mesa'] : [])].join(' · '),
+    detail: [...(m.id === ownerId ? ['dono'] : []), ...(m.muted ? ['calado'] : []), ...(m.deafened ? ['ensurdecido'] : []), ...(m.by === 'desk' ? ['da mesa'] : []), ...(m.online !== undefined ? [presenceMark(m.online)] : [])].join(' · '),
     ...emblemField(m.id, emblemOf), ...engineField(m.id, kindOf),
   }
 }

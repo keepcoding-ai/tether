@@ -5999,6 +5999,11 @@ export function createChannelViews(host: ChannelHost) {
           const warn = el('span', 'ch-warnlbl', 'não ouve')
           warn.setAttribute('aria-hidden', 'true')
           l1.append(warn)
+        } else if (m.offline) {
+          const away = el('span', 'ch-warnlbl', m.state)
+          away.dataset.tone = m.tone
+          away.setAttribute('aria-hidden', 'true')
+          l1.append(away)
         }
         if (!this.still() && manages()) {
           // The member's action bar (the app's, on the member surface): Calar and Tirar are pinned until the person pins or unpins others

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MEMBERS_PACK, agentBoxItem, agentsPage, boxTags, chipsOf, membersArgs, membersDesks, outsideAgents, packLabel, type BoxAgent } from '../../extensions/channels/renderer/members-box.ts'
-import { memberItems } from '../../extensions/channels/renderer/texts.ts'
+import { memberItem, memberItems } from '../../extensions/channels/renderer/texts.ts'
 
 test('the chips: the members\' desks, the four states and, for the count and the join, the pack "membros · N"', () => {
   const tree = [
@@ -113,4 +113,9 @@ test('the beings: a group by what each says it is, ahead of the desks, with whet
   assert.deepEqual(agentsPage(all, { query: 'nic', tags: [] }, 50, order).items.map(a => a.id), ['being-nic'])
   assert.deepEqual(agentsPage(all, { query: '', tags: ['state:live'] }, 50, order).items.map(a => a.id), ['being-kai', 'being-robo', 'a'])
   assert.deepEqual(outsideAgents(all, new Set(['being-kai'])).map(a => a.id), ['a', 'being-robo', 'being-nic'])
+})
+
+test('the row of a member that is a being says whether it is connected; one of a pane says nothing of it', () => {
+  const row = (online?: boolean) => memberItem({ id: 'being-noite', type: 'soul', name: 'Noite', muted: true, by: 'user', ...(online !== undefined ? { online } : {}) }, undefined).detail
+  assert.deepEqual([row(true), row(false), row()], ['calado · no ar', 'calado · fora do ar', 'calado'])
 })

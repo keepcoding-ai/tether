@@ -602,6 +602,7 @@ describe('channels: beings as members', () => {
     for (const agent of [bia.id, davi.id]) await ask('join', { channel, agent })
     const { members } = await ask('members', { channel, agents: true })
     assert.deepEqual(members.map((m: any) => [m.id, m.type]), [[bia.id, 'soul'], [davi.id, 'soul']])
+    assert.deepEqual(members.map((m: any) => [m.online, m.path, m.alive]), [[true, 'inside', true], [false, 'inside', true]], 'away it is still a member its lines are kept for')
     await ask('say', { channel, text: 'enquanto você não estava' })
     await until('davi is kept the speech', () => speechesTo(davi).some((e) => e.body === 'enquanto você não estava'))
   })

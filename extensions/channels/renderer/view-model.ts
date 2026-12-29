@@ -397,6 +397,8 @@ export interface MemberRow {
   tone: 'on' | 'wait' | 'off'
   /** What the state means in full, for the tooltip (only where the short text leaves a question). */
   hint?: string
+  /** A being that is not connected: the row says so in words beside the dot. */
+  offline?: true
   /** It came into the channel by the desk. */
   fromDesk: boolean
   /** The emblem the person put on this member's tab, when it wears one. */
@@ -412,6 +414,12 @@ export const WAIT_HINT = 'A guia deste agente está com você e ele não recebe 
  * together in one notice once it can hear. (A member that hears inside shows no hint.)
  */
 export const NO_DESK_WAIT_HINT = 'Este agente está sem mesa e não ouve por dentro: as falas ficam em espera e chegam juntas quando ele puder ouvir.'
+
+/** Whether a being is connected now, in the boxes and in its row. */
+export const presenceMark = (online: boolean): string => (online ? 'no ar' : 'fora do ar')
+
+/** What a being that is not connected does with what is said. */
+export const OFFLINE_ROUTE = { state: presenceMark(false), tone: 'off', hint: 'Fora do ar: as falas ficam guardadas e chegam quando voltar.' } as const
 
 /** How the person hears: nothing is delivered to her. */
 export const SEES_TEXT = 'vê pela tela'
@@ -435,13 +443,14 @@ export function memberRows(answer: MembersAnswer, emblemOf?: EmblemReader, noDes
   const owner = ownerNow(answer.channel)
   const ownerId = owner.kind === 'agent' ? owner.id : undefined
   const rows = answer.members.map((m): MemberRow => {
-    const route = ROUTE_TEXT[m.path]
+    const offline = m.online === false
+    const route = offline ? OFFLINE_ROUTE : ROUTE_TEXT[m.path]
     const emblem = emblemOf?.(m.id)
     const noDesk = noDeskOf?.(m.id) === true
     const hint = m.path === 'wait' && noDesk ? NO_DESK_WAIT_HINT : route.hint
     return {
       id: m.id, name: m.name, ...(m.type ? { type: m.type } : {}), hue: hueOf(m.id), role: m.id === ownerId ? 'dono' : '', crown: m.id === ownerId,
-      muted: m.muted, deafened: m.deafened === true, outside: m.outside === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}),
+      muted: m.muted, deafened: m.deafened === true, outside: m.outside === true, route: m.path, state: route.state, tone: route.tone, ...(hint !== undefined ? { hint } : {}), ...(offline ? { offline: true as const } : {}),
       fromDesk: m.by === 'desk', ...(emblem ? { emblem } : {}), noDesk,
     }
   })
