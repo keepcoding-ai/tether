@@ -12,7 +12,9 @@ import { ITEMS_ACTIVITY_MAX, ITEMS_PAGE_MAX, itemsArgs, itemsChangedOf } from '.
 import { ITEMS_DOC_MAX, ITEMS_ITEM_TEXT_MAX, resultBody } from '../../src/remote/projection.ts'
 import { EVT } from '../../src/remote/scopes.ts'
 import { ItemsFeed, ITEMS_NOTICE_GAP_MS } from '../../src/remoted/feeds.ts'
-import { pipeReads } from '../../src/remoted/reads.ts'
+import { itemsFamily } from '../../src/remoted/afar/items.ts'
+import type { AfarHouse } from '../../src/remoted/afar/kinds.ts'
+import { pipeReads, ReadError } from '../../src/remoted/reads.ts'
 import { pipeWrites } from '../../src/remoted/writes.ts'
 import { actId, ORIGIN, registerAndUnlock } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
@@ -192,6 +194,61 @@ describe('items.changed: the pace', () => {
   })
 })
 
+describe('the boards watched from afar', () => {
+  test('over the ceiling, the watch renewed longest ago gives its place and is ended at tetherd; asked again, it comes back', async () => {
+    const asked: string[] = []
+    let now = 1_000
+    let refuse = false
+    const f = itemsFamily({
+      reads: { read: async (op, args) => { asked.push(`${op.slice('items.board.'.length)} ${String(args.id)}`); if (refuse) throw new ReadError('refused', 'x'); return {} } },
+      slots: () => [], extensions: [], home: HOME, now: () => now, log: () => {},
+    } as AfarHouse)
+    const watch = async (id: string, device = 'phone'): Promise<boolean> => (await f.serve('items.board.watch', { id }, () => false, [], device)).ok
+    const id = (i: number): string => `b_${String(i).padStart(7, '0')}`
+    for (let i = 0; i < 200; i++) assert.equal(await watch(id(i)), true)
+    assert.equal(asked.length, 200)
+    now += 120_000
+    assert.equal(await watch(id(0)), true)
+    asked.length = 0
+    refuse = true
+    assert.equal(await watch(id(998)), false)
+    assert.deepEqual(asked.splice(0), [`watch ${id(998)}`], 'one that tetherd refuses takes no place')
+    refuse = false
+    assert.equal(await watch(id(200)), true)
+    assert.deepEqual(asked.splice(0), [`watch ${id(200)}`, `unwatch ${id(1)}`], 'the first was said again')
+    assert.equal(await watch(id(1)), true)
+    assert.deepEqual(asked.splice(0), [`watch ${id(1)}`, `unwatch ${id(2)}`])
+    f.take(now + 5 * 60_000 + 1, () => true)
+    assert.equal(asked.length, 200, 'never more than the ceiling')
+  })
+
+  test('a device over its ceiling lets go of its own oldest, never of one another device watches; tetherd is told when the last lets go', async () => {
+    const asked: string[] = []
+    let now = 1_000
+    const f = itemsFamily({
+      reads: { read: async (op, args) => { asked.push(`${op.slice('items.board.'.length)} ${String(args.id)}`); return {} } },
+      slots: () => [], extensions: [], home: HOME, now: () => now, log: () => {},
+    } as AfarHouse)
+    const watch = (device: string, id: string) => f.serve('items.board.watch', { id }, () => false, [], device)
+    const id = (i: number): string => `b_${String(i).padStart(7, '0')}`
+    await watch('quiet', 'b_quiet00')
+    await watch('quiet', id(0))
+    for (let i = 0; i < 200; i++) await watch('greedy', id(i))
+    assert.equal(asked.filter((a) => a === `watch ${id(0)}`).length, 1, 'a board two devices watch is asked for once')
+    asked.length = 0
+    for (let i = 200; i < 500; i++) await watch('greedy', id(i))
+    const ended = asked.filter((a) => a.startsWith('unwatch'))
+    assert.deepEqual(ended, Array.from({ length: 299 }, (_, i) => `unwatch ${id(i + 1)}`), 'its own, the oldest first; the shared one stays for the other')
+    asked.length = 0
+    now += 4 * 60_000
+    await watch('quiet', 'b_quiet00')
+    assert.equal(asked.length, 0, 'still watched: tetherd is not asked again')
+    f.take(now + 2 * 60_000, () => true)
+    assert.equal(asked.length, 201, 'the ones nobody said again: the 200 of one, and the shared one')
+    assert.ok(asked.includes(`unwatch ${id(0)}`) && !asked.includes('unwatch b_quiet00'))
+  })
+})
+
 describe('issues, boards and efforts through a real House', () => {
   let bench: HouseBench
   let s: DeviceSession
@@ -216,7 +273,7 @@ describe('issues, boards and efforts through a real House', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, reads: pipeReads(request as never), writes: pipeWrites(request as never), userHome: HOME,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     allScopes.push(...bench.registry.get(deviceId())!.scopes)
     await registerAndUnlock(bench.fresh, bench.device.kD.pub)

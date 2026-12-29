@@ -6,10 +6,11 @@
 // Like the writes (./writes.ts), an act answers the device by its deadline and is not forgotten past it: it counts as
 // `late` until tetherd answers, and its real outcome (`settled`) still comes, so the house keeps it for the same actId.
 // Ceilings, every device together: `max` acts in flight and `lateMax` late ones; the reads of this path (a list, a
-// process's card, a ronda) have their own `readMax`. Over a ceiling nothing is sent. The deadline is longer than a write's:
-// stopping a process waits for its grace, and a restart answers once the new run is up.
+// process's card, a ronda) have their own `readMax`, over which a read waits its turn. An act never waits here: the house
+// asks `room` before starting one, and one sent over a ceiling is refused. The deadline is longer than a write's: stopping a process waits for its grace, and a restart answers once the new run is up.
 import { remoteMayAct } from './reach.ts'
 import type { ActMessage } from '../remote/manage.ts'
+import { Slots } from './reads.ts'
 
 /** Acts in flight through the pipe, every device together. */
 export const PIPE_ACTS_MAX = 4
@@ -51,6 +52,8 @@ export interface PipeActs {
   read(msg: ActMessage): Promise<Record<string, unknown>>
   readonly inflight: number
   readonly late: number
+  /** An act sent now would not be refused by a ceiling. */
+  readonly room: boolean
 }
 
 const errorOf = (e: unknown): ActError => {
@@ -70,14 +73,16 @@ export function pipeActs(request: PipeRequestFn, o: PipeActsOptions = {}): PipeA
   const log = o.log ?? (() => {})
   let inflight = 0
   let late = 0
-  let reading = 0
+  const reading = new Slots(readMax)
+  const room = (): boolean => inflight < max && late < lateMax
   const send = (msg: ActMessage): Promise<Record<string, unknown>> => request(msg)
   return {
     get inflight() { return inflight },
     get late() { return late },
+    get room() { return room() },
     act(msg) {
       const allowed = remoteMayAct(msg)
-      if (!allowed || inflight >= max || late >= lateMax) {
+      if (!allowed || !room()) {
         const error = allowed ? new ActError('limit') : new ActError('refused', 'outside-reach')
         if (allowed && late >= lateMax) log(`pipe: an act refused, ${late} late at tetherd`)
         return { answer: Promise.reject(error), settled: Promise.resolve({ ok: false, error }) }
@@ -110,8 +115,8 @@ export function pipeActs(request: PipeRequestFn, o: PipeActsOptions = {}): PipeA
     },
     async read(msg) {
       if (!remoteMayAct(msg)) throw new ActError('refused', 'outside-reach')
-      if (reading >= readMax) throw new ActError('limit')
-      reading++
+      // The line has no ceiling: the house starts at most 16 reads at a time (./reads.ts Slots).
+      if (!reading.tryTake() && !(await reading.take(readTimeoutMs))) throw new ActError('timeout')
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         return await Promise.race([
@@ -120,7 +125,7 @@ export function pipeActs(request: PipeRequestFn, o: PipeActsOptions = {}): PipeA
         ])
       } finally {
         clearTimeout(timer)
-        reading--
+        reading.free()
       }
     },
   }

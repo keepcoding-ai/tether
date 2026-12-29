@@ -233,16 +233,20 @@ export const remoteMaySend = (t: unknown): boolean =>
 export type OpPipeType = { [T in PipeType]: (typeof PIPE_REACH)[T] extends 'op' ? T : never }[PipeType]
 /**
  * What a field of an `op` message may hold from a `remote` client: `string` any text (tetherd checks and folds it itself),
- * or the closed list of its values. A field absent from the type's rule is refused, so a `remote` never sends `by` (it
+ * a span of time (`ms`), or the closed list of its values. A field absent from the type's rule is refused, so a `remote` never sends `by` (it
  * would speak as an agent's panel), a recipe outside the form of "Novo processo" (`recipe`), a wait, a `force` on start, or a
  * `why` other than `end`.
  */
-type ArgRule = 'string' | 'recipe' | 'keys' | readonly (string | boolean)[]
+type ArgRule = 'string' | 'recipe' | 'keys' | 'ms' | readonly (string | boolean)[]
 /**
  * The most one `input` of a `remote` client may carry (rule `keys`), in UTF-16 units: the portal takes at most
  * PEEK_INPUT_MAX_BYTES of UTF-8 from a device in one message (src/remote/peek.ts), which never has more units than bytes.
  */
 export const REMOTE_INPUT_MAX = 4096
+/** A span a `remote` client may ask for (rule `ms`): whole milliseconds, a second to an hour. */
+export const REMOTE_MS_MIN = 1_000
+export const REMOTE_MS_MAX = 3_600_000
+export const remoteMsOk = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= REMOTE_MS_MIN && v <= REMOTE_MS_MAX
 /**
  * Total by type over the class: a type marked `op` without its rule, or a rule for a type outside the class, does not
  * compile. The portal builds its messages by src/remote/manage.ts and checks them here before sending (the same function
@@ -299,6 +303,7 @@ function fieldsWithin(msg: Readonly<Record<string, unknown>>, rule: Readonly<Rec
     if (!Object.hasOwn(rule, k)) return false
     const r = rule[k]!
     if (r === 'keys') { if (typeof v !== 'string' || v.length < 1 || v.length > REMOTE_INPUT_MAX) return false }
+    else if (r === 'ms') { if (!remoteMsOk(v)) return false }
     else if (r === 'recipe' ? !remoteRecipeOk(v) : r === 'string' ? typeof v !== 'string' : !r.includes(v as string | boolean)) return false
   }
   return true

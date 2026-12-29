@@ -93,7 +93,7 @@ describe('managing a channel through a real House', () => {
   const deviceId = (): string => toHex(bench.device.result!.deviceId)
 
   before(async () => {
-    bench = await startHouseBench({ origin: ORIGIN, writes: pipeWrites(request, { timeoutMs: 1_000 }), limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, writes: pipeWrites(request, { timeoutMs: 1_000 }) })
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh
   })

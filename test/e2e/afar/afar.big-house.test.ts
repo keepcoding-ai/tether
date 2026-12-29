@@ -16,7 +16,6 @@ import { USER } from '../../../extensions/channels/rules.ts'
 import { DaemonClient } from '../../../src/daemon/client.ts'
 import { fsIo } from '../../../src/daemon/ext-io.ts'
 import { opByCode } from '../../../src/remote/index.ts'
-import { LIMITS } from '../../../src/remoted/limits.ts'
 import { claim, killOwned, type Owned } from '../../kill.ts'
 import { removeHome } from '../../unit/daemon.basics.ts'
 import { root, seedIssue, untilTrue } from '../boards-kit.ts'
@@ -206,7 +205,7 @@ test('a house of 180 channels and 40 desks opens afar and stays, within the limi
     await stay(again, STAY_MS)
     said.push(`marks after the reload: ${marked ?? '-'} ms`)
     // An act with the background's share spent and more of it waiting: a line said in the channel on screen.
-    await afar.evaluate(ids => { (window as any).late = 0; for (const channel of ids) { (window as any).late++; const less = (): void => { (window as any).late-- }; void (window as any).tether.request({ t: 'ext-request', ext: 'channels', name: 'asks', args: { channel } }).then(less, less) } }, rooms.slice(100, 160))
+    await afar.evaluate(ids => { (window as any).late = 0; for (const channel of ids) { (window as any).late++; const less = (): void => { (window as any).late-- }; void (window as any).tether.request({ t: 'habits', deskId: channel }).then(less, less) } }, rooms.slice(100, 160))
     await afar.waitForTimeout(3_000)
     const late = await afar.evaluate(() => (window as any).late as number)
     assert.ok(late > 20, `${late} background reads wait`)
@@ -237,7 +236,8 @@ test('a house of 180 channels and 40 desks opens afar and stays, within the limi
     const limits = audit().filter(l => String(l.op ?? l.act ?? '').startsWith('limit.') || JSON.stringify(l).includes('"limit.'))
     console.log([...said, `first 10 s: ${all.filter(r => r.at - first < 10_000).length} requests`, `first minute: ${minute.length} requests: ${byOp(minute)}`, `most in any minute: ${most}`, `drops: ${drops}`, `refused for the limit: ${limits.length}`, ...limits.slice(0, 5).map(l => JSON.stringify(l))].join('\n'))
     assert.deepEqual(limits, [])
-    assert.ok(most <= LIMITS.reqPerDevicePerMin)
+    // What a house of before takes from one device: the house of now refuses none for their number.
+    assert.ok(most <= 120)
   }
   assert.equal(drops, 0, 'the session never closed')
   assert.equal(await mode(afar), 'open')

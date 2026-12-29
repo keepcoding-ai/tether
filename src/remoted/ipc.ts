@@ -4,6 +4,7 @@
 // the tetherd pipe, so no client of the pipe, greeted or not, ever sees a pairing code, a typed SAS or a ticket state.
 // The credential is NOT on this channel: it goes on stdin, once, as fio-spec 1.5 says.
 // Pure module (no node:*): both sides import it; the messages are JSON (Node's 'json' serialization).
+import { ADMIT_TTL_S, CLOCK_SKEW_S } from '../remote/constants.ts'
 import { relyingParty, type RelyingParty } from '../remote/webauthn.ts'
 import type { ChatsCatalogSource } from '../remote/projection.ts'
 import type { Way } from '../remote/ways.ts'
@@ -17,10 +18,11 @@ export interface PortalDevice {
   state: 'pending' | 'active' | 'revoked'
   maxVerUsed: number
   scopes: string[]
+  /** Its live tickets in order of issue: the one in use, then the ones issued after it and not used yet. */
   tickets: TicketRow[]
   /** keyId(pub_A) of every admission key this device ever had (E-2: a renewal never reuses one). */
   usedKeyIds: string[]
-  /** Its superseded tickets still alive, denied until their exp: what the ceiling of renewals per device counts. */
+  /** Its superseded tickets still alive, denied until their exp (at the relay, once no session is on them). */
   denied?: DenyRow[]
   /** The presence credential registered in the pairing session (spec 7.4 point 1). Absent: the device only reads (E-8). */
   credential?: CredentialRow
@@ -59,8 +61,45 @@ export function usableCredential(c: CredentialRow | undefined, rp: { origin: str
   return c && rp && c.rpId === rp.rpId && c.origin === rp.origin ? c : undefined
 }
 
-export interface TicketRow { ticketId: string; exp: number; keyId: string }
+/** `iat`: when it was issued (Unix s). A row of before goes without. */
+export interface TicketRow { ticketId: string; exp: number; keyId: string; iat?: number }
 export interface DenyRow { ticketId: string; exp: number }
+
+/** The tickets of a device as both sides hold them (the registry's entry, the portal's PortalDevice). */
+export interface DeviceTickets { tickets: TicketRow[]; denied?: DenyRow[] }
+
+/** The relay still takes (or, denied, still has to refuse) it: the relay's own window, exp + CLOCK_SKEW. */
+export const ticketAlive = (t: DenyRow, nowS: number): boolean => t.exp + CLOCK_SKEW_S >= nowS
+
+/** When it was issued. Without `iat`, the earliest its exp allows for (an exp capped by the certificate reads as older than it is). */
+export const ticketIssuedAt = (t: TicketRow): number => (Number.isInteger(t.iat) ? t.iat! : t.exp - ADMIT_TTL_S)
+
+/** What the ceiling per device counts if one more ticket is issued now: the denied ones and the ones its use will deny. */
+export function supersededAfterRenewal(d: DeviceTickets, nowS: number): number {
+  return (d.denied ?? []).filter((t) => ticketAlive(t, nowS)).length + d.tickets.filter((t) => ticketAlive(t, nowS)).length
+}
+
+/**
+ * A renewal: the new ticket goes after the others and denies none, for its answer may be lost. The one in use stays even
+ * expired (a session outlives it, and the age of a renewal is measured on it); the other expired ones leave.
+ */
+export function issueTicket(d: DeviceTickets, row: TicketRow, nowS: number): void {
+  if (!d.tickets.some((t) => t.ticketId === row.ticketId)) d.tickets = [...d.tickets.filter((t, i) => i === 0 || ticketAlive(t, nowS)), row]
+  d.denied = (d.denied ?? []).filter((t) => ticketAlive(t, nowS))
+}
+
+/** A session was proven on `ticketId`: the ones issued before it are superseded, the ones after it stay. False: not a live ticket of the device. */
+export function useTicket(d: DeviceTickets, ticketId: string, nowS: number): boolean {
+  const at = d.tickets.findIndex((t) => t.ticketId === ticketId)
+  if (at < 0) return false
+  const before = d.tickets.slice(0, at).map((t) => ({ ticketId: t.ticketId, exp: t.exp }))
+  d.denied = [...(d.denied ?? []), ...before].filter((t) => ticketAlive(t, nowS))
+  d.tickets = d.tickets.slice(at)
+  return true
+}
+
+/** What a revocation denies: every ticket of the device, used or not, and the superseded ones (their denial may still be due). */
+export const revokedTickets = (d: DeviceTickets): DenyRow[] => [...(d.denied ?? []), ...d.tickets].map((t) => ({ ticketId: t.ticketId, exp: t.exp }))
 
 export type PairCmd =
   | { cmd: 'pair.begin' }
@@ -99,6 +138,8 @@ export type PortalAsk =
   | { ask: 'paired'; device: { deviceId: string; pubD: string; name: string; ver: number; access: 'code' | 'qr' }; ticket: TicketRow }
   /** admit.renew: record the new ticket; refused when the device is not active (a revocation runs first) or the key was used. */
   | { ask: 'renew'; deviceId: string; ticket: TicketRow }
+  /** A session was proven on this ticket: the ones issued before it become denied. Refused when the device is not active or the ticket is not live. */
+  | { ask: 'ticket-used'; deviceId: string; ticketId: string }
   /** uv.register verified: keep the credential; refused when the device already has one or is revoked. */
   | { ask: 'credential'; deviceId: string; credential: CredentialRow }
   /** An assertion verified with a new signature counter: written before the answer goes (one device at a time). */

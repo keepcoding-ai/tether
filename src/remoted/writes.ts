@@ -6,7 +6,8 @@
 // The deadline is the device's, not the slot's (RR3 gate O-6): the device is answered `timeout` at `timeoutMs` and the
 // slot is freed then, but the write is not forgotten. It is counted as `late` until tetherd answers it, and its real
 // outcome (`settled`) still comes, so the house can keep it for the same actId. Ceilings, every device together: `max`
-// writes in flight, `lateMax` late ones; over either a write is refused before the pipe. Every change of the late count
+// writes in flight, `lateMax` late ones; over either a write is refused before the pipe, never kept waiting here: what allows
+// it is checked right before it is sent, so the house waits (asking `room`) and then checks. Every change of the late count
 // leaves one log line with the count (a tetherd that stops answering shows in the log, not only in refusals).
 import { EXT_WRITES, type ExtWriteOp } from './reach.ts'
 import type { ExtRequestFn } from './reads.ts'
@@ -48,6 +49,8 @@ export interface PipeWrites {
   /** Writes in flight now, and the late ones (diagnostics and tests). */
   readonly inflight: number
   readonly late: number
+  /** A write sent now would not be refused by a ceiling. */
+  readonly room: boolean
 }
 
 const outcomeOf = (e: unknown): WriteError => {
@@ -78,6 +81,7 @@ export function pipeWrites(request: ExtRequestFn, o: PipeWritesOptions = {}): Pi
   const log = o.log ?? (() => {})
   let inflight = 0
   let late = 0
+  const room = (): boolean => inflight < max && late < lateMax
   let stuckTimer: ReturnType<typeof setTimeout> | undefined
   // The ceiling reached starts the clock; one answer below it stops it. Past `stuckMs` the portal is told once.
   const watchStuck = (): void => {
@@ -93,9 +97,10 @@ export function pipeWrites(request: ExtRequestFn, o: PipeWritesOptions = {}): Pi
   return {
     get inflight() { return inflight },
     get late() { return late },
+    get room() { return room() },
     write(op, args) {
       const pair = Object.hasOwn(EXT_WRITES, op) ? EXT_WRITES[op] : undefined
-      if (!pair || inflight >= max || late >= lateMax) {
+      if (!pair || !room()) {
         const error = pair ? new WriteError('limit') : new WriteError('refused', 'no-pair')
         if (pair && late >= lateMax) log(`pipe: a write refused, ${late} late at tetherd`)
         return { answer: Promise.reject(error), settled: Promise.resolve({ ok: false, error }) }

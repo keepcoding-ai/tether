@@ -355,13 +355,13 @@ describe('nothing she writes is lost', () => {
 })
 
 describe('an issue with no vision', () => {
-  test('the big one has the section, "ainda não escrita"; the small one the same line with no head', async () => {
+  test('the big one has the section, "ainda não escrita"; the small one the same', async () => {
     const big = await setupActs(ready('# Pedido\n\nx'))
     assert.equal(vision(big).querySelector('.is-sh')!.textContent, 'Visãoainda não escrita')
     assert.equal(pencil(big).hidden, true)
     assert.equal(offer(big).textContent, 'O que você quer ver quando isto estiver pronto?Escrever a visãoPedir um rascunho a ana')
     const small = await setupActs(ready('# Pedido\n\nx', true))
-    assert.equal(vision(small).querySelector('.is-shd'), null)
+    assert.equal(vision(small).querySelector('.is-sh')!.textContent, 'Visãoainda não escrita')
     assert.equal(offer(small).textContent, offer(big).textContent)
   })
 
@@ -386,12 +386,11 @@ describe('an issue with no vision', () => {
     assert.equal(offer(r).textContent, 'O que kai quer ver quando isto estiver pronto?Escrever a visão')
   })
 
-  test('a closed issue offers nothing; a newborn one offers it once, with no head', async () => {
+  test('a closed issue offers nothing; a newborn one offers it once', async () => {
     const closed = ready('# Pedido\n\nx')
     closed.close()
     assert.equal(vision(await setupActs(closed)), undefined)
     const newborn = await setupActs(new Scene())
-    assert.equal(vision(newborn).querySelector('.is-shd'), null)
     assert.equal(offer(newborn).textContent, 'O que você quer ver quando isto estiver pronto?Escrever a visãoPedir um rascunho a ana')
     assert.equal(newborn.el.textContent.split('O que você quer').length, 2, 'one question')
   })

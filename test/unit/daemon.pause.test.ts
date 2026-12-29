@@ -5,7 +5,7 @@ import { after, describe, test } from 'node:test'
 import { pausePath } from '../../src/core/paths.ts'
 import {
   ALLOWED_DEADLINE_MINUTES, DEFAULT_DEADLINE_MS, MORE_MAX_MS,
-  applyReportLine, buildRequestText, canTransition, derivedLabel, dueEntries, grantedMore, isLive, markInterrupted,
+  applyReportLine, buildRequestText, canTransition, derivedLabel, dueEntries, grantedMore, hasten, isLive, markInterrupted,
   markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, remainingMs, transition,
   type PauseBatch, type PauseEntry,
 } from '../../src/daemon/pause.ts'
@@ -325,6 +325,17 @@ describe('deadline helpers', () => {
     const s = transition(withDeadline(), 'stopped', at(5))
     assert.equal(markInterrupted(s, at(300), 'x'), s)
     assert.equal(markInterrupted(withDeadline(), at(300)).note, undefined)
+  })
+  test('hasten: only brings a live deadline forward; sets a missing one; the rest comes back unchanged', () => {
+    const e = { ...listening(), deadlineAt: at(300) }
+    const h = hasten(e, at(10))
+    assert.equal(h.deadlineAt, at(10))
+    assert.equal(e.deadlineAt, at(300), 'the entry given is not touched')
+    assert.equal(hasten(h, at(300)), h, 'never extended')
+    assert.equal(hasten(h, at(10)), h)
+    assert.equal(hasten(listening(), at(10)).deadlineAt, at(10))
+    const s = transition(e, 'stopped', at(5))
+    assert.equal(hasten(s, at(10)), s)
   })
   test('markWithUser toggles the mark without changing the state', () => {
     const on = markWithUser(withDeadline(), true)

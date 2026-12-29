@@ -4,15 +4,21 @@
 // - a device gets each thing whole by a read and then only what changed, with nothing sent to who did not read;
 // - `seen` goes as the person's own act, and an unlisted request is refused by the house even when the page sends it.
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
-import { HOUSE_CODES, HOUSE_EVT, houseAsk } from '../../src/remote/afar/house.ts'
+import { HOUSE_CODES, HOUSE_EVT, HOUSE_RESULTS, houseAsk } from '../../src/remote/afar/house.ts'
 import { board, issueDoc, issueSummary } from '../../src/remote/afar/items-shapes.ts'
 import { opByCode, OPS, RES_STATUS, toHex } from '../../src/remote/index.ts'
+import { READ_BODY_MAX } from '../../src/remote/projection.ts'
 import { pipeActs } from '../../src/remoted/acts.ts'
 import { Changes, parts } from '../../src/remoted/afar/kinds.ts'
+import { houseFamily, withSavedLabels } from '../../src/remoted/afar/house.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
 import { remoteMayAct } from '../../src/remoted/reach.ts'
+import { ReadError, type PipeReads } from '../../src/remoted/reads.ts'
 import { actId, ORIGIN, registerAndUnlock } from './remoted.authenticator.ts'
 import { until, type DeviceSession } from './remoted.helpers.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
@@ -42,7 +48,7 @@ const map = (o: Partial<DeskMap> = {}): DeskMap => ({
 } as unknown as DeskMap)
 
 const OBJECTS = { desk: { 'd-1': { owner: { owner: 'a1', since: AT, givenBy: 'user', folder: DIR }, inventory: { b1: true, [DIR]: true }, last: { path: DIR } } }, pane: { b1: { being: { name: DIR }, frozen: { since: AT, author: 'a1', why: DIR } } } }
-const PAUSE = { v: 1, id: 'b-1', createdAt: AT, state: 'paused', file: DIR, entries: [{ slotId: 'a1', kind: 'claude', state: 'stopped', since: AT, sessionId: 'sess-1', phrase: `escrevendo ${DIR}\\x.ts`, note: `parei em ${POSIX}`, history: [{ at: AT, why: DIR }] }] }
+const PAUSE = { v: 1, id: 'b-1', createdAt: AT, state: 'paused', file: DIR, entries: [{ slotId: 'a1', kind: 'claude', state: 'stopped', seen: 'working', since: AT, sessionId: 'sess-1', phrase: `escrevendo ${DIR}\\x.ts`, note: `parei em ${POSIX}`, history: [{ at: AT, why: DIR }] }] }
 
 const clean = (what: string, v: unknown): void => {
   const s = JSON.stringify(v)
@@ -69,8 +75,10 @@ describe('the family house of the screen afar', () => {
   let s: DeviceSession
   const attention = new AttentionView()
   const sent: Record<string, unknown>[] = []
+  let breaks: Error | undefined
   const acts = pipeActs(async (msg) => {
     sent.push({ ...msg })
+    if (breaks) throw breaks
     switch (msg.t) {
       case 'desks-get': return { desks: map() }
       case 'object-get': return { objects: OBJECTS }
@@ -88,6 +96,8 @@ describe('the family house of the screen afar', () => {
   }
   const events = (from: number, code: number): Record<string, unknown>[] => s.events.slice(from).filter((e) => e.evt === code).map((e) => { clean(`event ${code}`, e.body); return e.body })
   const say = (sl: SlotState): void => { attention.state(sl); bench.house.afarNews({ t: 'slot', slotId: sl.slotId }) }
+  /** An event without its marks (remote.web-lists.test.ts proves them). */
+  const told = ({ from: _f, mark: _m, ...e }: Record<string, unknown>): Record<string, unknown> => e
   const quiet = (): Promise<void> => new Promise((r) => setTimeout(r, 350))
 
   before(async () => {
@@ -133,6 +143,7 @@ describe('the family house of the screen afar', () => {
   test('the pause, the habits, the names, the profiles and the extensions', async () => {
     const { pause } = await get('house.pause') as { pause: { entries: Record<string, unknown>[] } }
     assert.deepEqual([pause.entries[0]!.phrase, pause.entries[0]!.note], ['escrevendo x.ts', 'parei em obra'])
+    assert.equal(pause.entries[0]!.seen, 'working', 'what the screen showed after the order crosses')
     assert.deepEqual(await get('house.habits', { deskId: 'd-1' }), { habits: { desk: { folders: [], profiles: ['p-1'] }, global: { folders: [], profiles: ['p-2'] } } })
     assert.deepEqual(await get('house.names'), { names: { z9: 'obra', old: 'Antiga' } })
     assert.deepEqual(await get('house.profiles'), { profiles: [{ id: 'p-1', name: 'Rápido', agent: 'claude' }] })
@@ -141,11 +152,11 @@ describe('the family house of the screen afar', () => {
 
   test('from then on only what changed: one slot, one desk, one key; what no device sees sends nothing', async () => {
     let from = s.events.length
-    say(slot({ slotId: 'a1', turn: 'busy', memoryMB: 901 }))
+    say(slot({ slotId: 'a1', turn: 'busy', background: 1, memoryMB: 901 }))
     await until(() => events(from, HOUSE_EVT.houseSlots.code)[0], 3_000, 'the slot')
     assert.deepEqual((events(from, HOUSE_EVT.houseSlots.code)[0]!.slots as { slotId: string }[]).map((x) => x.slotId), ['a1'])
     from = s.events.length
-    say(slot({ slotId: 'a1', turn: 'busy', memoryMB: 950 }))
+    say(slot({ slotId: 'a1', turn: 'busy', background: 1, memoryMB: 950 }))
     await quiet()
     assert.deepEqual(events(from, HOUSE_EVT.houseSlots.code), [], 'its memory is not told')
     from = s.events.length
@@ -158,14 +169,14 @@ describe('the family house of the screen afar', () => {
     n.desks[1]!.name = 'De novo'
     bench.house.afarNews({ t: 'desks', map: n })
     await until(() => events(from, HOUSE_EVT.houseDesks.code)[0], 3_000, 'the desk again')
-    assert.deepEqual(events(from, HOUSE_EVT.houseDesks.code)[0], { desks: [{ id: 'd-2', name: 'De novo', kind: 'queue', panes: [{ id: 'b1', type: 'terminal', asleep: true, title: 'vim obra' }], asleep: true }] })
+    assert.deepEqual(told(events(from, HOUSE_EVT.houseDesks.code)[0]!), { desks: [{ id: 'd-2', name: 'De novo', kind: 'queue', panes: [{ id: 'b1', type: 'terminal', asleep: true, title: 'vim obra' }], asleep: true }] })
     from = s.events.length
     bench.house.afarNews({ t: 'object', ext: 'for-agents', kind: 'pane', id: 'b1', key: 'hand', value: { with: 'user', why: DIR, by: 'typing', since: AT } })
     bench.house.afarNews({ t: 'object', ext: 'for-agents', kind: 'pane', id: 'b1', key: 'frozen' })
     bench.house.afarNews({ t: 'object', ext: 'for-agents', kind: 'pane', id: 'b1', key: 'last', value: DIR })
     bench.house.afarNews({ t: 'object', ext: 'other', kind: 'pane', id: 'b1', key: 'hand', value: DIR })
     await until(() => events(from, HOUSE_EVT.houseObjects.code)[0], 3_000, 'the keys')
-    assert.deepEqual(events(from, HOUSE_EVT.houseObjects.code), [{ objects: [
+    assert.deepEqual(events(from, HOUSE_EVT.houseObjects.code).map(told), [{ objects: [
       { ext: 'for-agents', kind: 'pane', id: 'b1', key: 'hand', value: { with: 'user', why: 'taken', by: 'typing', since: AT } },
       { ext: 'for-agents', kind: 'pane', id: 'b1', key: 'frozen' },
     ] }])
@@ -185,6 +196,55 @@ describe('the family house of the screen afar', () => {
     assert.equal((await s.request(HOUSE_CODES['house.seen'], { slotId: DIR }, { actId: actId() })).status, RES_STATUS.badRequest)
     assert.equal((await s.request(HOUSE_CODES['house.seen'], { slotId: 'a1', by: 'x' }, { actId: actId() })).status, RES_STATUS.badRequest)
     assert.equal(sent.length, 2)
+  })
+
+  test('the pause takes a deadline of a second to an hour, and none; anything else never leaves', async () => {
+    sent.length = 0
+    const start = (body: Record<string, unknown>) => s.request(HOUSE_CODES['house.pause-start'], body, { actId: actId() })
+    assert.equal((await start({ deadlineMs: 1000 })).status, RES_STATUS.ok)
+    assert.equal((await start({})).status, RES_STATUS.ok)
+    for (const deadlineMs of [999, 3_600_001, 1500.5, '1000', null, -1]) assert.equal((await start({ deadlineMs })).status, RES_STATUS.badRequest, String(deadlineMs))
+    assert.equal((await start({ slotIds: ['a1'] })).status, RES_STATUS.badRequest)
+    assert.deepEqual(sent, [{ t: 'pause-start', deadlineMs: 1000 }, { t: 'pause-start' }])
+    for (const deadlineMs of [999, 3_600_001, '1000']) assert.equal(remoteMayAct({ t: 'pause-start', deadlineMs }), false)
+  })
+
+  test('a pause of 1500 agents is told whole, within one answer: who counts them counts right', () => {
+    const entries = Array.from({ length: 1500 }, (_, i) => ({ slotId: `slot-${i}`, kind: 'claude', state: i < 1200 ? 'stopped' : 'preparing', since: AT, phrase: 'ção '.repeat(70), note: 'ção '.repeat(70), deadlineAt: AT, interruptedAt: AT }))
+    const all = HOUSE_RESULTS['house.pause']({ batch: { ...PAUSE, entries }, home: HOME }) as { pause: { entries: Record<string, unknown>[] } }
+    const { pause } = all
+    assert.equal(pause.entries.length, 1500)
+    assert.equal(pause.entries.filter((e) => e.state === 'stopped').length, 1200)
+    const some = HOUSE_RESULTS['house.pause']({ batch: { ...PAUSE, entries: entries.slice(0, 800) }, home: HOME }) as typeof all
+    assert.ok(some.pause.entries[0]!.phrase && some.pause.entries[799]!.deadlineAt, 'with room, their words and their times go too')
+    assert.ok(Buffer.byteLength(JSON.stringify({ pause })) <= READ_BODY_MAX, `${Buffer.byteLength(JSON.stringify({ pause }))} bytes`)
+  })
+
+  test('a pipe that breaks once the act left is `unsure`, the same on every repeat and sent once; before it left, or a code of tetherd, is not', async () => {
+    const PAUSE_OP = HOUSE_CODES['house.pause-start'], MORE = HOUSE_CODES['house.pause-more']
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }, failed = { status: RES_STATUS.failed, body: { error: 'failed' } }
+    const ask = (op: number, body: Record<string, unknown>, id = actId()) => s.request(op, body, { actId: id })
+    try {
+      for (const [op, body] of [[PAUSE_OP, {}], [MORE, { slotId: 'a1', accept: true }]] as const) {
+        sent.length = 0
+        breaks = new Error('a conexão fechou')
+        const id = actId()
+        assert.deepEqual(await ask(op, body, id), unsure)
+        assert.equal(bench.audits().at(-1)!.result, 'unsure')
+        breaks = undefined
+        assert.deepEqual(await ask(op, body, id), unsure)
+        assert.equal(sent.length, 1)
+      }
+      breaks = Object.assign(new Error('não'), { code: 'some-new-code' })
+      assert.deepEqual(await ask(PAUSE_OP, {}), failed, 'tetherd answered: a code nobody maps')
+      breaks = new Error('a conexão fechou')
+      assert.deepEqual(await s.request(HOUSE_CODES['house.habits'], {}), failed, 'a read')
+      // The mark is the same when repeated: said, and not remembered.
+      const id = actId()
+      assert.deepEqual(await ask(HOUSE_CODES['house.unseen'], { slotId: 'a1' }, id), unsure)
+      breaks = undefined
+      assert.equal((await ask(HOUSE_CODES['house.unseen'], { slotId: 'a1' }, id)).status, RES_STATUS.ok)
+    } finally { breaks = undefined }
   })
 
   test('what has no line is refused by the house: a code of the range, a type of the pipe, a field more', async () => {
@@ -243,6 +303,89 @@ describe('a text that is only shown goes without the home; what the person sends
       { id: 'd1', state: 'delivered', text: OUT, description: OUT, note: OUT, file: 'a.md', passlist: [{ id: 'c1', text: OUT }] },
     ])
     assert.equal((board({ id: 'b_aaaaaaa', name: P, view: 'list', filter: {}, rev: 1 }, HOME) as { name: string }).name, P)
+  })
+})
+
+describe('the catalog of labels, with the Regency off at the PC', () => {
+  const home = mkdtempSync(join(tmpdir(), 'tether-labels-'))
+  after(() => { rmSync(home, { recursive: true, force: true }) })
+  const label = (id: string, name: string) => ({ id, name, color: 'blue', icon: 'bug', path: DIR })
+  const save = (labels: unknown, file = 'layout.json'): void => { writeFileSync(join(home, file), JSON.stringify({ v: 4, desks: [{ name: DIR }], labels })) }
+  const off = async (): Promise<unknown> => { throw new ReadError('refused', 'unknown-request') }
+
+  /** The family alone, on a clock the test moves; `reads` counts how many times the tree was asked. */
+  const bench = (tree: () => Promise<unknown>, at = home) => {
+    let now = 1_000_000
+    const slots: SlotState[] = []
+    const b = { reads: 0 }
+    const pipe: PipeReads = { read: async () => { b.reads++; return tree() } }
+    const f = houseFamily({ reads: withSavedLabels(pipe, at), slots: () => slots, extensions: [], home: HOME, now: () => now, log: () => {} } as never)
+    const cut = (src: unknown): unknown => { const v = HOUSE_RESULTS['house.labels'](src as never) as { labels?: unknown }; clean('labels', v); return v.labels }
+    return Object.assign(b, {
+      family: f, later: (ms = 10_000) => { now += ms },
+      get: async () => { const a = await f.serve('house.labels', {}, () => false, [], 'd1'); assert.ok(a.ok); return cut(a.src) },
+      wear: (...labels: string[]) => { slots[0] = slot({ slotId: 'a1', labels }); f.news({ t: 'slot', slotId: 'a1' }) },
+      /** A tick, what it began to read, and the next tick: the labels told, if any. */
+      tick: async (): Promise<unknown[]> => {
+        const take = () => f.take(now, (n) => n === HOUSE_EVT.houseLabels.name).map((d) => cut(d.src))
+        const first = take()
+        await new Promise((r) => setTimeout(r, 40))
+        return [...first, ...take()]
+      },
+    })
+  }
+
+  test('they come from the saved arrangement: id, name and colour, nothing else of the file', async () => {
+    save([label('l-1', 'Obra'), { id: 'l-2', name: 'Sem cor' }])
+    assert.deepEqual(await bench(off).get(), [{ id: 'l-1', name: 'Obra', color: 'blue' }])
+    assert.deepEqual(await bench(async () => ({ input: { desks: { desks: [] } } })).get(), [{ id: 'l-1', name: 'Obra', color: 'blue' }], 'a tree with no catalog')
+  })
+
+  test('an id the catalog lacks, or another map, reads it again after the gap; one nobody saved is looked for twice and left', async () => {
+    save([label('l-1', 'Obra')])
+    const b = bench(off)
+    await b.get()
+    b.wear('l-1')
+    b.later()
+    assert.deepEqual([await b.tick(), b.reads], [[], 1], 'a known one reads nothing')
+    b.wear('l-1', 'l-9')
+    assert.deepEqual([await b.tick(), b.reads], [[], 2], 'worn before the app saved it')
+    save([label('l-1', 'Obra'), label('l-9', 'Nova')])
+    assert.deepEqual([await b.tick(), b.reads], [[], 2], 'not before the gap')
+    b.later()
+    assert.deepEqual([await b.tick(), b.reads], [[[{ id: 'l-1', name: 'Obra', color: 'blue' }, { id: 'l-9', name: 'Nova', color: 'blue' }]], 3])
+    b.wear('l-gone')
+    for (let i = 0; i < 4; i++) { b.later(); b.wear('l-gone'); await b.tick() }
+    assert.equal(b.reads, 5, 'a deleted label is not looked for for ever')
+    save([label('l-1', 'Outra')])
+    b.family.news({ t: 'desks', map: map() })
+    b.later()
+    assert.deepEqual(await b.tick(), [[{ id: 'l-1', name: 'Outra', color: 'blue' }]])
+  })
+
+  test('with the Regency on the tree is the only source, and only its own word reads it again', async () => {
+    save([label('l-1', 'Do arquivo')])
+    const b = bench(async () => ({ input: { desks: { labels: [label('l-5', 'Da árvore')] } } }))
+    const own = [{ id: 'l-5', name: 'Da árvore', color: 'blue' }]
+    assert.deepEqual(await b.get(), own)
+    b.wear('l-1')
+    b.family.news({ t: 'desks', map: map() })
+    b.later()
+    await b.tick()
+    assert.deepEqual([await b.get(), b.reads], [own, 1])
+    b.family.news({ t: 'ext-event', ext: 'regency', name: 'tree.changed', payload: {} })
+    await b.tick()
+    assert.equal(b.reads, 2)
+  })
+
+  test('a broken file gives its copy; with neither there are no labels; any other refusal is still one', async () => {
+    writeFileSync(join(home, 'layout.json'), '{ "labels": [')
+    save([label('l-3', 'Da cópia')], 'layout.json.bak')
+    assert.deepEqual(await bench(off).get(), [{ id: 'l-3', name: 'Da cópia', color: 'blue' }])
+    writeFileSync(join(home, 'layout.json.bak'), 'nada')
+    assert.equal(await bench(off).get(), undefined)
+    assert.equal(await bench(off, join(home, 'nao-ha')).get(), undefined)
+    await assert.rejects(bench(async () => { throw new ReadError('timeout') }).get(), ReadError)
   })
 })
 

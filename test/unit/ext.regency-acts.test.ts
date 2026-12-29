@@ -1,6 +1,7 @@
 // RR5 step 5.1, tetherd's half: the bridge of the app's gestures asked from afar (extensions/regency/daemon.ts ActBridge).
 // Proved here, with the bridge's own seams (no pipe):
 // - only the portal asks (`remote`), and only an act of the closed list, field by field (src/remote/app-acts.ts);
+// - the Regency off by the person's choice: `extension-off`, with or without the app;
 // - no app holding the tree's lease: `no-app` at once, nothing emitted; an app that does not claim in time: `no-app`, and a
 //   claim after that is refused (the act never runs late); claimed and not answered: `no-answer`;
 // - tetherd confers what it knows alone: the desk, the pane IN that desk, the slot, the person typing in it, the agent;
@@ -11,9 +12,9 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { HUE_NAMES } from '../../app/shared/palette.ts'
-import { ActBridge, type ActBridgeDeps } from '../../extensions/regency/daemon.ts'
+import { ActBridge, activateWith, type ActBridgeDeps } from '../../extensions/regency/daemon.ts'
 import { AfarCaps } from '../../src/daemon/afar-caps.ts'
-import { APP_ACTS_PENDING_MAX, DESK_COLORS, type AppActEvent } from '../../src/remote/app-acts.ts'
+import { APP_ACT_REQUEST, APP_ACTS_PENDING_MAX, DESK_COLORS, type AppActEvent } from '../../src/remote/app-acts.ts'
 import type { DeskMap, ExtRequestContext } from '../../src/daemon/door/types.ts'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 
@@ -74,6 +75,39 @@ describe('the bridge of acts: who asks and what', () => {
 })
 
 describe('the bridge of acts: the app there or not', () => {
+  test('the Regency off: extension-off with the app open or closed, nothing emitted; waking a pane still works; on again, no-app', async () => {
+    let on = false
+    const b = bench({ on: () => on })
+    for (const live of [true, false]) {
+      b.setLive(live)
+      for (const a of [{ act: 'desks.hibernate', deskId: 'desk-2' }, { act: 'panes.move', deskId: 'desk-1', paneId: 's_1', to: 'desk-2' }, { act: 'desks.create', name: 'Nova' }])
+        await assert.rejects(b.bridge.act(a, REMOTE), code('extension-off'), `${a.act}, live ${live}`)
+      await assert.rejects(b.bridge.shot({ deskId: 'desk-1', paneId: 'web:t1', person: false }, REMOTE), code('extension-off'), `the photo, live ${live}`)
+    }
+    assert.deepEqual([b.events, b.bridge.pending], [[], 0])
+    assert.deepEqual(await b.bridge.act({ act: 'panes.wake', deskId: 'desk-2', paneId: 's_2' }, REMOTE), { state: 'done' })
+    assert.deepEqual(b.started, ['s_2'])
+    on = true
+    await assert.rejects(b.bridge.act({ act: 'desks.hibernate', deskId: 'desk-2' }, REMOTE), code('no-app'))
+  })
+
+  test("the daemon half reads the person's choice from the settings at each act: off until chosen, off when in both lists", async () => {
+    const handlers = new Map<string, (args: unknown, ctx: unknown) => Promise<unknown>>()
+    let extensions: unknown
+    const { disposables } = activateWith({
+      id: 'regency', home: 'C:/unused',
+      settings: { get: (key: string) => (key === 'extensions' ? extensions : undefined) },
+      requests: { handle: (name: string, fn: never) => { handlers.set(name, fn); return { dispose: () => {} } } },
+      slots: { list: () => [], get: () => undefined, userFree: () => true }, desks: { map: () => MAP, onDidChange: () => ({ dispose: () => {} }) }, events: { emit: () => {} },
+    } as never)
+    const act = () => handlers.get(APP_ACT_REQUEST)!({ act: 'desks.hibernate', deskId: 'desk-2' }, REMOTE)
+    for (const [choices, c] of [[undefined, 'extension-off'], [{ enabled: ['regency'] }, 'no-app'], [{ enabled: ['regency'], disabled: ['regency'] }, 'extension-off'], [{ enabled: ['efforts'] }, 'extension-off']] as const) {
+      extensions = choices
+      await assert.rejects(act(), code(c), JSON.stringify(choices))
+    }
+    for (const d of disposables) d.dispose()
+  })
+
   test('no app holding the lease: no-app at once, nothing emitted, nothing kept for later', async () => {
     const b = bench()
     b.setLive(false)

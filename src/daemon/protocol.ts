@@ -550,7 +550,9 @@ export type Request =
   | { t: 'user-card-set'; id: number; card: Card }
   /**
    * Politely ask agents to stop at a safe point. One batch at a time: with one active, the slots not yet in it are added
-   * to it (`pause-active` only when none is). `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
+   * to it. With one active, no `slotIds` and an explicit `deadlineMs`, it is also hastened: agents still finishing get at
+   * most that long from now (never longer than they had), and stopped ones working again are interrupted now.
+   * `pause-active` only when nothing was added or hastened. `slotIds`: those slots (unknown, shell, dead, asleep or suspended ones stay
    * out; an idle agent enters already stopped); omitted = every agent slot mid-turn (`turn === 'busy'`). `deadlineMs`:
    * how long each agent gets before the daemon interrupts it (default 5 min, capped at 60). `release`: hibernate the slot
    * once stopped (carried in the entry). Reply: `pause` (the batch).

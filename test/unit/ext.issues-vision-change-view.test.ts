@@ -290,7 +290,7 @@ describe('a vision an agent took away', () => {
     })
   }
 
-  test('taken away while she reads: the old words leave; seen, only the offer stays, and it has the keyboard in the small issue', async () => {
+  test('taken away while she reads: the old words leave; seen, only the offer stays under the head, which has the keyboard', async () => {
     const r = await setupActs(ready({ text: BEFORE, change: undefined, small: true }))
     become(r, 'só o resto', mark())
     await settle()
@@ -299,8 +299,8 @@ describe('a vision an agent took away', () => {
     click(btn(r, 'seen'))
     await settle()
     assert.equal(strip(r).hidden, true)
-    assert.equal(vision(r).classList.contains('bare'), true)
-    assert.ok(doc.activeElement === vision(r).querySelector('.is-v0')!.querySelector('[data-vision]'))
+    assert.equal(vision(r).querySelector('.is-v0')!.hidden, false)
+    assert.ok(doc.activeElement === vision(r).querySelector('.is-sh'))
   })
 
   test('closed: the strip is there, with nothing offered', async () => {

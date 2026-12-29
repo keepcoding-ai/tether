@@ -9,7 +9,10 @@ import { personContext, type PersonContextApi } from './person-context.ts'
 import { conductorFor } from './verbs/common.ts'
 import { targetFor } from './watch.ts'
 
-/** `not-busy`: the conductor saw the agent idle and sent nothing. `stopped`: the stop was seen; `sent`: the key went, the stop was not seen. */
+/**
+ * `not-busy`: the screen reads idle and the daemon holds no turn: nothing was sent. `stopped`: the turn was closed; `proven: false`
+ * when no stop was seen (the screen read idle before the key too). `sent`: the key went and the turn may still be running.
+ */
 export type Interrupted = { state: 'not-busy' } | { state: 'stopped' | 'sent'; proven: boolean }
 
 /** The person's interrupt: as `Interrupted`, or nothing sent and why (`with-user`, `no-conductor`, `unsupported`, `conductor-failed`...). */
@@ -17,12 +20,19 @@ export type PersonInterrupted = Interrupted | { state: 'refused'; reason: string
 
 /** The act itself, once the caller chose the conductor and built the context (and checked what its gate asks). */
 export async function interruptWith(api: Pick<TetherDaemon, 'attention' | 'log'>, conductor: Conductor, target: ConductorTarget, ctx: ConductorContext): Promise<Interrupted> {
+  // Read after each wait: `target.slot` is the slot as it was when the act began.
+  const inTurn = (): boolean => (ctx.slot() ?? target.slot)?.turn === 'busy'
   const detect = conductorRegistry.pick(target, 'detect')
-  if (detect && (await detect.detect!(ctx)).state === 'idle') return { state: 'not-busy' }
+  // A screen can read as idle in the middle of a turn (a footer without its hint, or cut; background agents at work), so idle
+  // alone does not spare the key.
+  const readIdle = detect !== undefined && (await detect.detect!(ctx)).state === 'idle'
+  if (readIdle && !inTurn()) return { state: 'not-busy' }
   const r = await conductor.interrupt!(ctx)
   if (r.value.stopped) {
     try { api.attention.signal(target.paneId, 'done') } catch (e) { api.log(`attention.signal de ${target.paneId} falhou: ${(e as Error).message}`) }
   }
+  // Idle before the key and idle after it: the screen proves nothing. The turn still busy after the signal has background agents.
+  if (readIdle && r.value.stopped) return { state: inTurn() ? 'sent' : 'stopped', proven: false }
   return { state: r.value.stopped ? 'stopped' : 'sent', proven: r.proven }
 }
 

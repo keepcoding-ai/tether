@@ -181,6 +181,7 @@ describe('for-agents: the Direto face model', () => {
     type Spec = { mount(host: FakeElement, paneId: string): { focus(): void; dispose(): void }; toggle(paneId: string): { label: string } | undefined }
     let spec: Spec | undefined
     const asked: string[] = []
+    let released: string | undefined
     const none = (): { dispose(): void } => ({ dispose() {} })
     const ui = {
       extensions: { on: () => manifests },
@@ -191,7 +192,7 @@ describe('for-agents: the Direto face model', () => {
       agents: { get: () => undefined, nameOf: () => 'ana' },
       commands: { registerCommand: none, run: async () => 'ran' },
       daemon: {
-        request: async (name: string) => { asked.push(name); return name === 'direct.read' ? { events: [{ id: 'a', kind: 'agent', text: 'Olá', pos: 1024, at: '2026-12-15T10:00:00.000Z' }], cursor: null } : {} },
+        request: async (name: string) => { asked.push(name); return name === 'direct.read' ? { events: [{ id: 'a', kind: 'agent', text: 'Olá', pos: 1024, at: '2026-12-15T10:00:00.000Z' }], cursor: null } : name === 'direct.open' && released ? { released } : {} },
         onEvent: none,
       },
       settings: { get: () => undefined },
@@ -220,6 +221,23 @@ describe('for-agents: the Direto face model', () => {
     assert.equal(pane.querySelector('.ch-say .ch-clip'), null, 'no clip: the files need the channels\' main side')
     assert.equal(where.querySelector('.fa-direct-off'), null, 'never the old "not available" note')
     assert.ok(asked.includes('direct.open') && asked.includes('direct.read'))
+    // Another one opened, and the house let this one go for it: it stays drawn, says so, and a click opens it again.
+    released = 'p1'
+    const other = new FakeElement('div')
+    page.body.append(other)
+    const second = spec!.mount(other, 'p2')
+    await tick(); await tick(); await tick()
+    released = undefined
+    const bar = pane.querySelector('.fa-stopped')
+    assert.match(bar?.textContent ?? '', /parou de se atualizar/)
+    assert.match(pane.querySelector('.ch-msg')?.textContent ?? '', /Olá/, 'what was in sight stays')
+    assert.equal(other.querySelector('.fa-stopped'), null)
+    const opens = asked.filter(n => n === 'direct.open').length
+    bar!.querySelector('button')!.click()
+    await tick(); await tick()
+    assert.equal(pane.querySelector('.fa-stopped'), null)
+    assert.equal(asked.filter(n => n === 'direct.open').length, opens + 1)
+    second.dispose()
     face.dispose()
     assert.ok(asked.includes('direct.close'), 'closed with its face')
     for (const d of ds) d.dispose()

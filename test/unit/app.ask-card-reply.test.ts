@@ -101,3 +101,58 @@ test('another item arriving keeps the box, its text, the focus and the caret', (
   assert.equal(page.activeElement, t)
   assert.equal(t.selectionStart, 2)
 })
+
+const refusal: AskItem = { id: 'r1', kind: 'notice', title: 'A guia não foi movida.' }
+const inView = (): string | undefined => carousel.snapshot().visible?.id
+
+test('front: over an open question, which comes back once it goes; without it, it waits its turn', () => {
+  carousel.add(q('q1'))
+  carousel.add(refusal)
+  assert.equal(inView(), 'q1')
+  carousel.remove('r1')
+  carousel.add(refusal, { front: true })
+  assert.equal(must('.ask-card').dataset['id'], 'r1')
+  must('.ask-close').click()
+  assert.equal(must('.ask-card').dataset['id'], 'q1')
+  assert.deepEqual(outcomes, [{ id: 'r1', outcome: 'dismissed' }])
+})
+
+test('front takes no card the person writes in: a focused field, or a draft left on the line', () => {
+  carousel.add(q('q1'))
+  openBox()
+  carousel.add(refusal, { front: true })
+  assert.deepEqual([inView(), page.activeElement], ['q1', must('.ask-reply textarea')], 'the empty field has the focus')
+  carousel.remove('r1')
+  write('rascunho').fire('keydown', { key: 'Escape' })
+  carousel.add(refusal, { front: true })
+  assert.equal(inView(), 'q1')
+  must('.ask-say').click()
+  assert.equal(must('.ask-reply textarea').value, 'rascunho')
+})
+
+test('the card of a front answer is marked, alone in the carousel or over another; the one that comes back is not', () => {
+  const marked = (): boolean => must('.ask-card').classList.contains('ask-front')
+  carousel.add(refusal, { front: true })
+  assert.equal(marked(), true)
+  carousel.remove('r1')
+  carousel.add(refusal)
+  assert.equal(marked(), false, 'the mark went with the answer')
+  carousel.remove('r1')
+  carousel.add(q('q1'))
+  carousel.add(refusal, { front: true })
+  assert.equal(marked(), true)
+  must('.ask-close').click()
+  assert.equal(marked(), false)
+})
+
+test('a toast says `front` to the card', async () => {
+  const { showToast, toastSnapshot } = await loadView<typeof import('../../app/renderer/toast.ts')>('app/renderer/toast.ts')
+  const first = showToast({ text: 'um' })
+  const second = showToast({ text: 'dois' })
+  assert.equal(toastSnapshot()?.text, 'um')
+  const third = showToast({ text: 'três', front: true })
+  assert.equal(toastSnapshot()?.text, 'três')
+  third.dismiss()
+  assert.equal(toastSnapshot()?.text, 'um')
+  first.dismiss(); second.dismiss()
+})

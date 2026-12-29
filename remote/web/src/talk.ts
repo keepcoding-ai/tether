@@ -10,6 +10,7 @@
 import { b64url, fromHex, opByName, randomBytes, toHex, type Bytes } from '../../../src/remote/index.ts'
 import { FILE_CHUNK_BYTES, FILE_MAX_BYTES, PAGE_PACE } from './file-rules.ts'
 import type { PollState } from '../../../extensions/channels/daemon/requests.ts'
+import { birthOf } from './birth.ts'
 import type { Reply } from './live.ts'
 import { pollStateOf } from './source.ts'
 import {
@@ -47,7 +48,7 @@ export const SEEN_SPACING_MS = 2_000
 
 /** What the talker needs of a session: one request with its actId, and whether it ended. */
 export interface TalkSession {
-  request(op: number, body: Record<string, unknown>, o?: { actId?: Bytes }): Promise<Reply>
+  request(op: number, body: Record<string, unknown>, o?: { actId?: Bytes; born?: Bytes }): Promise<Reply>
   readonly ended: unknown
 }
 
@@ -229,9 +230,22 @@ export function createTalker(o: TalkerOptions): Talker {
       if (stop) return stop
       const s = live()
       if (!s || cancelled.has(item.id)) return undefined
+      const here = await birthOf(s) ?? ''
+      if (s.ended) return { do: 'wait-session' }
+      if (cancelled.has(item.id)) return undefined
+      let born = find(item.id)?.born
+      if (born === undefined) {
+        // Written down before it leaves: a reload, or the next session, sends it under the same one.
+        born = here
+        items = patchItem(items, item.id, { born })
+        saveItems()
+      } else if ((born === '') !== (here === '')) {
+        // It left for a house that told its birth and this one does not, or the reverse: not the same portal, and it cannot tell.
+        return { do: 'fail', code: 'unsure' }
+      }
       const files = item.files?.length ? { files: item.files.map((_, i) => i) } : {}
       saying.add(item.id)
-      const r = await s.request(OP.say, { channel: item.channel, text: item.text, ...(item.to.length ? { to: item.to } : {}), ...files }, { actId: bytesOf(item.id) })
+      const r = await s.request(OP.say, { channel: item.channel, text: item.text, ...(item.to.length ? { to: item.to } : {}), ...files }, { actId: bytesOf(item.id), ...(born ? { born: bytesOf(born) } : {}) })
       const step = stepOf(r)
       // Answered for good: the bytes of its files are let go of (the house copied them, or refused them).
       if (step.do === 'done' || step.do === 'fail') { blobs.delete(item.id); received.delete(item.id) }

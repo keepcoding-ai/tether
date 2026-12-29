@@ -1,8 +1,9 @@
 // The code of the authenticator app as the portal checks it (src/remote/totp.ts has the arithmetic): one key for the whole
-// house, each code taken once by any device, and two ceilings of wrong ones. The device's is the one its lock already has
-// (./uv.ts, five in a row, five minutes, its sessions closed). The house's adds up every device: a code has a million values
-// and three of them are good at any time, so many devices, or one that keeps coming back, must not get more guesses by it.
-// Over it no code is looked at for an hour, twice as long each time it happens again; a device's own lock goes on serving.
+// house, each code taken once by any device, and the wrong ones counted per device: after five in a row the codes of that
+// device wait (./uv.ts), and no other device nor its own lock does. The wrong ones of the last day are kept by device: at
+// `codeGuessWarn` of one (limits.ts) the person is warned on the machine, again once a day while the wrong ones go on, and
+// may revoke it. A good proof, by the code or the
+// device's own lock, ends the wrong ones in a row and their wait, never the count of the day nor the last warning.
 //
 // Everything here goes to the disk before the answer goes to the device (the asks `code-spent` and `code-wrong`): a portal
 // that comes back takes no code again and forgives no guess. One check at a time in the house, so two devices with the same
@@ -12,11 +13,13 @@ import { RES_STATUS, type Bytes, type ResStatus, type Way, type WaysView } from 
 import type { ErrorCode } from '../remote/projection.ts'
 import type { PortalAsk } from './ipc.ts'
 import type { Limits } from './limits.ts'
-import { parseTotpFile, secretOf, triesWithout, type CodeTries, type DeviceTries } from './totpfile.ts'
+import { parseTotpFile, secretOf, triesWithout, type CodeTries, type DeviceTries, type HouseTries } from './totpfile.ts'
 import type { DevicePresence } from './uv.ts'
 
-/** A block this long after the end of the last one starts the doubling again. */
-const LEVEL_FORGET_MS = 24 * 3600_000
+/** The warnings still within the window: an older one no longer holds back the next, so it is not written again. */
+function recent(warned: HouseTries['warned'], nowMs: number, windowMs: number): Record<string, number> {
+  return Object.fromEntries(Object.entries(warned ?? {}).filter(([, t]) => nowMs - t < windowMs))
+}
 
 /** The key in the portal's memory, non-extractable, with what the file says of its use. */
 export interface CodeKey { keyId: string; key: CryptoKey; lastStep: number; tries: CodeTries }
@@ -34,9 +37,9 @@ export interface HouseCodesDeps {
   ask(a: PortalAsk): Promise<void>
   now(): number
   log(msg: string): void
-  /** The house stopped looking at codes, for the wrong ones of this device most of all. The extension tells the person. */
+  /** A wrong code of a device with `codeGuessWarn` or more within a day, not warned of for a day. The extension tells the person. */
   blocked(deviceId: string): void
-  limits: Pick<Limits, 'codeWrongPerHouse' | 'codeWrongWindowMs' | 'codeBlockMs' | 'codeBlockMaxMs'>
+  limits: Pick<Limits, 'codeGuessWarn' | 'codeWrongWindowMs' | 'codeWrongKept'>
 }
 
 export class HouseCodes {
@@ -55,15 +58,22 @@ export class HouseCodes {
   get ready(): boolean { return this.#key !== undefined }
   /** A device that waits for a code stays locked while this holds: a key that goes away opens nothing. */
   get gone(): boolean { return this.#gone }
-  /** Until when the house looks at no code (Unix ms, 0 when it does). */
-  blockedUntil(nowMs: number): number {
-    const until = this.#key?.tries.house.until ?? 0
-    return until > nowMs ? until : 0
-  }
-  /** A revoked device: what it did does not go on blocking the others. */
+  /** A revoked device: its wrong codes go with it. */
   forget(deviceId: string): void { if (this.#key) this.#key.tries = triesWithout(this.#key.tries, deviceId) }
-  /** What a device's lockout was when the last portal left. */
+  /** The wrong codes in a row of a device, and its wait, when the last portal left. */
   triesOf(deviceId: string): DeviceTries | undefined { return this.#key?.tries.devices[deviceId] }
+  /** The device proved its presence by its own lock: its count of wrong codes is over on the disk too, or a restart would bring it back. */
+  cleared(deviceId: string): void {
+    const k = this.#key
+    const t = k?.tries.devices[deviceId]
+    if (!k || !t) return
+    delete k.tries.devices[deviceId]
+    if (t.wrong === 0 && t.until === 0) return
+    const { house } = k.tries
+    const warned = recent(house.warned, this.#d.now(), this.#d.limits.codeWrongWindowMs)
+    this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries: { wrong: 0, until: 0 }, house: { at: [...house.at], until: 0, level: 0, warned } })
+      .catch((e: Error) => this.#d.log(`code: the end of a wait was not written (${e.message})`))
+  }
 
   /**
    * One code of one device. `challenge` undefined: the proof fits no pending challenge, so it is wrong whatever it says.
@@ -80,8 +90,7 @@ export class HouseCodes {
     const nowMs = this.#d.now()
     const k = this.#key
     if (!k || !o.allowed()) return off
-    if (o.presence.lockedOut(nowMs)) return { ok: false, status: RES_STATUS.limit, audit: 'refused:locked-out', error: 'code-blocked' }
-    if (this.blockedUntil(nowMs)) return { ok: false, status: RES_STATUS.limit, audit: 'refused:code-blocked', error: 'code-blocked' }
+    if (o.presence.waitUntil('code', nowMs)) return { ok: false, status: RES_STATUS.limit, audit: 'refused:locked-out', error: 'code-blocked' }
     const { challenge } = o
     const step = challenge && await matchTotp(k.key, nowMs, o.answer, (code) => codeAnswer(challenge, code))
     if (step === undefined) return this.#wrong(k, o.deviceId, o.presence, nowMs, challenge ? 'code-wrong' : 'challenge')
@@ -98,33 +107,33 @@ export class HouseCodes {
   }
 
   async #wrong(k: CodeKey, deviceId: string, presence: DevicePresence, nowMs: number, why: string): Promise<CodeVerdict> {
-    const lockout = presence.invalid(nowMs) === 'locked-out'
-    const { codeWrongPerHouse, codeWrongWindowMs, codeBlockMs, codeBlockMaxMs } = this.#d.limits
-    const house = k.tries.house
-    house.at = [...house.at.filter((a) => nowMs - a.t < codeWrongWindowMs), { t: nowMs, device: deviceId }]
-    if (house.at.length >= codeWrongPerHouse) {
-      house.level = nowMs - house.until > LEVEL_FORGET_MS ? 1 : house.level + 1
-      house.until = nowMs + Math.min(codeBlockMaxMs, codeBlockMs * 2 ** (house.level - 1))
-      const of = (id: string): number => house.at.filter((a) => a.device === id).length
-      house.by = house.at.map((a) => a.device).reduce((most, id) => (of(id) > of(most) ? id : most))
-      house.at = []
-      this.#d.blocked(house.by)
-    }
-    k.tries.devices[deviceId] = presence.tries
+    const lockout = presence.invalid('code', nowMs) === 'locked-out'
+    const { codeGuessWarn, codeWrongWindowMs, codeWrongKept } = this.#d.limits
+    const at = [...k.tries.house.at.filter((a) => nowMs - a.t < codeWrongWindowMs), { t: nowMs, device: deviceId }].slice(-codeWrongKept)
+    const warned = recent(k.tries.house.warned, nowMs, codeWrongWindowMs)
+    // Once a day (the window the wrong ones are counted in), and only at a wrong code: silence warns of nothing.
+    const warn = at.filter((a) => a.device === deviceId).length >= codeGuessWarn && warned[deviceId] === undefined
+    if (warn) warned[deviceId] = nowMs
+    // `until` and `level` were a block of the whole house: written 0, and never read.
+    const house: HouseTries = { at, until: 0, level: 0, warned }
+    k.tries.house = house
+    if (warn) this.#d.blocked(deviceId)
+    const tries = presence.tries('code')
+    k.tries.devices[deviceId] = tries
     // The refusal goes even if the disk failed: this portal's memory has counted it.
-    await this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries: presence.tries, house: { ...house, at: [...house.at] } })
+    await this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries, house: { ...house, at: [...at] } })
       .catch((e: Error) => this.#d.log(`code: a wrong try was not written (${e.message})`))
     return { ok: false, status: RES_STATUS.presenceRequired, audit: `refused:${why}`, error: 'code-wrong', ...(lockout ? { lockout: true } : {}) }
   }
 }
 
-/** The answer of `uv.ways` from what the person allows the device, what of it is ready, and until when (Unix ms) nothing is looked at. */
-export function waysView(allowed: readonly Way[], ready: readonly Way[], deviceUntilMs: number, houseUntilMs: number): WaysView {
+/** The answer of `uv.ways` from what the person allows the device, what of it is ready, and until when (Unix ms, 0 for none) each way waits. */
+export function waysView(allowed: readonly Way[], ready: readonly Way[], lockUntilMs: number, codeUntilMs: number): WaysView {
   const way = (w: Way, untilMs: number): WaysView[Way] => ({
     state: !allowed.includes(w) ? 'off' : ready.includes(w) ? 'ready' : 'absent',
     ...(untilMs ? { retryAt: Math.ceil(untilMs / 1000) } : {}),
   })
-  return { lock: way('lock', deviceUntilMs), code: way('code', Math.max(deviceUntilMs, houseUntilMs)) }
+  return { lock: way('lock', lockUntilMs), code: way('code', codeUntilMs) }
 }
 
 /** What the extension says of the key: `none`, never made; `gone`, removed or unreadable; `on`, in its file. */

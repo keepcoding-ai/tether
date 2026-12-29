@@ -207,7 +207,7 @@ describe('the drawer saved by the popup reads as the drawer desk, with nothing l
 
   test('the set saves the drawer apart from the system desks, and never as the active desk', () => {
     const desk = (n: string) => ({ toJSON: (): DeskLayout => ({ ...drawerWith([n]), id: n, name: n, color: 'blue' }) })
-    const set = Object.assign(Object.create(DeskSet.prototype) as object, {
+    const set = Object.assign(Object.create(DeskSet.prototype) as object, { waiting: new Map(),
       row: [{ id: 'desk-1', name: 'Mesa 1', color: 'blue' }], activeId: DRAWER_DESK_ID, seq: 1, mru: ['desk-1'],
       system: new Map([[DRAWER_DESK_ID, { id: DRAWER_DESK_ID, name: 'Gaveta', color: 'blue' }], ['browser.desk', { id: 'browser.desk', name: 'Navegador', color: 'blue' }]]),
       drawerIds: new Set([DRAWER_DESK_ID]),

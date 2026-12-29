@@ -31,6 +31,17 @@ export function personIsHere(): boolean {
   return !isAfar() || (globalThis as { navigator?: { userActivation?: { hasBeenActive: boolean } } }).navigator?.userActivation?.hasBeenActive === true
 }
 
+/** How long a page nobody sees, which has no frames, waits for one. */
+const NO_FRAME_MS = 100
+
+/** What was drawn so far is on the glass: heavy work that comes next does not hold it back. */
+export function painted(): Promise<void> {
+  return new Promise(resolve => {
+    const late = setTimeout(resolve, NO_FRAME_MS)
+    requestAnimationFrame(() => { clearTimeout(late); setTimeout(resolve, 0) }) // the frame is painted after its callbacks
+  })
+}
+
 // ---------- the arrangement ----------
 
 export const ARRANGEMENT_VERSION = 1
@@ -345,10 +356,13 @@ export class AfarScreen {
     const [, raw] = await Promise.all([this.reread(), this.deps.store.loadArrangement().catch(() => undefined)])
     this.kept = readArrangement(raw)
     this.written = JSON.stringify(this.kept)
-    const layout = this.heard && layoutOfMap(this.heard, this.kept, this.deps.wide(), this.deps.panes)
+    const layout = this.layoutNow()
     this.drawn = layout && drawnOf(this.heard!, this.deps.panes)
     return layout ?? null
   }
+
+  /** The desks last told, as a layout. */
+  layoutNow(): Layout | undefined { return this.heard && layoutOfMap(this.heard, this.kept, this.deps.wide(), this.deps.panes) }
 
   /**
    * What changed between the desks on screen and the ones last told, taken as drawn from now on; undefined when nothing did, when

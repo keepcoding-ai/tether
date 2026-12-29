@@ -8,8 +8,12 @@
 // house, the deny list per house, accounts, bans), work per frame is O(1), and the timers are shared: one FIFO for the
 // auth deadline, one FIFO for the uniform refusal of both legs (both delays are constants, so arrival order is
 // deadline order), one idle sweep that also forgets expired accounts and bans. The only per-object timers are the
-// rare ones: a pair listen and a second-house contest, at most one each per house. Token buckets refill lazily, on
-// the frame that uses them: no timer per house.
+// rare ones: a pair listen and a second-house contest, at most one each per house, and the end of a pause, one per
+// device being held back. Token buckets refill lazily, on the frame that uses them: no timer per house.
+//
+// An admitted device is held back, never punished: over its rate, or with its house slow to read, the relay stops
+// reading its socket (TCP backpressure bounds the memory) and every frame already read still goes. Dropping one frame
+// would break the record counter of the end-to-end channel, and with it the session.
 //
 // What a house used (listens, discards, buckets, violations) lives in an account keyed by houseId, not in the socket:
 // reconnecting does not reset it. A banned house is, to every device and to its own H_AUTH, a house that is offline:
@@ -29,8 +33,12 @@ export interface Conn {
   send(frame: Uint8Array): void
   /** Bytes accepted by `send` and not yet written to the network. */
   buffered(): number
+  /** On a paused socket it also resumes the reading: the closing handshake needs the peer's reply. */
   close(code: number): void
   terminate(): void
+  /** Stops reading the socket. Messages already parsed may still arrive. */
+  pause?(): void
+  resume?(): void
 }
 
 export interface Clock {
@@ -93,6 +101,10 @@ export class Peer {
   flow: Flow | undefined
   spentSec = 0
   spent = 0
+  /** Device leg, admitted: set while its socket is not being read; the timer that reads it again. */
+  pauseTimer: unknown
+  /** Paused because the queue of its house is long: it also waits for that queue to drain. */
+  clogged = false
 
   constructor(leg: Leg, ip: string, conn: Conn, nonce: Bytes, now: number) {
     this.leg = leg
@@ -216,8 +228,6 @@ export interface RelayStats {
   violations: number
   /** IPs with pair failures kept (pairFailPerIp). */
   pairFailIps: number
-  /** Tickets the relay refuses for a d2h overflow (maxDeniedTickets). */
-  deniedTickets: number
 }
 
 const HOUR_MS = 3_600_000
@@ -235,6 +245,8 @@ const RATE_EVICT_SCAN = 64
 const MAX_REFUSED_PREFIXES = 4_096
 /** Spec 3.3 rule 3: an rv takes at most this many D_PAIR; one more and the relay discards the listen. */
 const PAIR_ENTRIES_PER_RV = 3
+/** Shortest wait before a paused socket is looked at again, and the pace at which a slow house's queue is polled. */
+const PAUSE_TICK_MS = 100
 
 /** Refills `b` to `now` at `perMs` tokens a millisecond, up to `burst`, and takes one token if there is one. */
 function take(b: Bucket, now: number, perMs: number, burst: number): boolean {
@@ -367,12 +379,7 @@ export class RelayCore {
   #knownSec = -1
   /** IP → pair routes that ended before a P4, in order of the start of their window. At most `maxPairFailIps`. */
   readonly #pairFails = new Map<string, PairFails>()
-  /**
-   * ticketId (hex) → end of its refusal, for tickets whose route overflowed d2h. One TTL for all, so insertion order
-   * is expiry order: the sweep stops at the first live one, a full table drops the first. At most `maxDeniedTickets`.
-   */
-  readonly #deniedTickets = new Map<string, number>()
-  /** `${ip} ${houseId}` → d2h overflows in the window, in order of window start. At most `maxRateIps`. */
+  /** `${ip} ${houseId}` → d2h overflows of pair routes in the window, in order of window start. At most `maxRateIps`. */
   readonly #floods = new Map<string, PairFails>()
   /**
    * houseId → bytes routed in its hour and its day (B-5), in order of the start of its day window: the sweep stops at
@@ -506,7 +513,6 @@ export class RelayCore {
     this.#rates.clear()
     this.#pending = 0
     this.#pairFails.clear()
-    this.#deniedTickets.clear()
     this.#floods.clear()
     this.#quotas.clear()
     this.#refused.clear()
@@ -528,7 +534,6 @@ export class RelayCore {
       peers: this.#peers.size, houses: this.#houses.size, routes, listens: this.#listens.size, ips: this.#conns.size,
       rateIps: this.#rates.size, pending: this.#pending, buffered: this.#buffered, queued: this.#deadlines.length + this.#refusals.length, peakBuffered: this.#peakBuffered,
       banned, accounts: this.#accounts.size, violations: this.#violations, pairFailIps: this.#pairFails.size,
-      deniedTickets: this.#deniedTickets.size,
     }
   }
 
@@ -735,7 +740,6 @@ export class RelayCore {
   #deviceAdmit(peer: Peer, f: Frame<'D_ADMIT'>, arrival: number): void {
     this.#refuseLater(peer, arrival)
     const id = toHex(f.houseId)
-    if (this.#flooded(peer.ip, id, arrival)) { this.#log('limit.flood', {}); return }
     // A device of a house online that behaved has the band of known houses: reaching home is what the relay is for.
     const capped = this.#chargeVerify(peer, arrival, this.#houses.has(id) && this.#knownHouse(id, arrival) ? id : undefined)
     if (capped) { this.#log('limit.verify', { leg: 'device', scope: capped }); return }
@@ -751,8 +755,7 @@ export class RelayCore {
           this.#log('device.refused', { reasons: 'house-online' })
           return
         }
-        if (house.deny.has(v.ticketId)) { this.#log('device.refused', { reasons: 'not-denied' }); return }
-        if (this.#ticketDenied(v.ticketId)) { this.#log('device.refused', { reasons: 'ticket-flood' }); return }
+        if (house.deny.has(v.ticketId, this.#clock.wallS())) { this.#log('device.refused', { reasons: 'not-denied' }); return }
         peer.ticketId = v.ticketId
         if (!this.#openRoute(peer, house, ROUTE_KIND.admit, v.ticketId)) this.#log('limit.routes', {})
       })
@@ -763,14 +766,16 @@ export class RelayCore {
     const now = this.#clock.mono()
     const missBlocked = this.#missBlocked(peer, now)
     const failBlocked = this.#pairFailed(peer.ip, now)
-    const blocked = missBlocked || failBlocked
     const rv = toHex(f.rv)
     const entry = this.#listens.get(rv)
     const live = entry !== undefined && entry.listen !== undefined && entry.listen.exp > now && entry.peer.state === 'open' &&
       !this.isBanned(entry.id)
+    const floodBlocked = live && this.#flooded(peer.ip, entry.id, now)
+    const blocked = missBlocked || failBlocked || floodBlocked
     if (!missBlocked) this.#chargeMiss(peer, now)
     if (missBlocked) this.#log('limit.pair-miss', {})
     if (failBlocked) this.#log('limit.pair-fail', {})
+    if (floodBlocked) this.#log('limit.flood', {})
     this.#refuseLater(peer, arrival)
     if (!blocked && live) {
       const listen = entry.listen!
@@ -788,19 +793,10 @@ export class RelayCore {
     if (!live) this.#log('device.refused', { reasons: 'no-listen' })
   }
 
-  // ---- A device that overflows d2h (T8-4): its ticket and its IP pay, never the house ----------------------------
+  // ---- A pair route that overflows d2h (T8-4): its IP pays, never the house nor an admitted device ---------------
 
-  /** The route of `peer` overflowed d2h: its ticket is refused for `ticketDenyMs`, and its IP counts one flood. */
+  /** The pair route of `peer` overflowed d2h: one flood for its IP towards that house. */
   #flood(peer: Peer, now: number): void {
-    if (peer.ticketId) {
-      const id = toHex(peer.ticketId)
-      this.#deniedTickets.delete(id)
-      if (this.#deniedTickets.size >= this.limits.maxDeniedTickets) {
-        const oldest = this.#deniedTickets.keys().next()
-        if (!oldest.done) { this.#deniedTickets.delete(oldest.value); this.#log('limit.ticket-evict', {}) }
-      }
-      this.#deniedTickets.set(id, now + this.limits.ticketDenyMs)
-    }
     const house = peer.house
     if (!house) return
     // Per (IP, house): behind a CGNAT, everyone else's way into their own houses stays open (T8R-5).
@@ -819,12 +815,10 @@ export class RelayCore {
     e.count++
   }
 
-  #ticketDenied(ticketId: Bytes): boolean {
-    const until = this.#deniedTickets.get(toHex(ticketId))
-    return until !== undefined && until > this.#clock.mono()
-  }
-
-  /** Whether `ip` used up its d2h overflows towards house `houseId` (hex) in the current window (floodsPerIp). */
+  /**
+   * Whether `ip` used up its d2h overflows towards house `houseId` (hex) in the current window (floodsPerIp). Asked of
+   * a D_PAIR only: a stranger behind the same address must not keep a paired device out.
+   */
   #flooded(ip: string, houseId: string, now: number): boolean {
     const e = this.#floods.get(`${ip} ${houseId}`)
     return e !== undefined && now - e.start < this.limits.floodWindowMs && e.count >= this.limits.floodsPerIp
@@ -897,6 +891,8 @@ export class RelayCore {
     this.#settle(peer)
     this.#send(house.peer, encodeOuter({ type: 'ROUTE_OPEN', routeId: id, kind, hint }))
     this.#send(peer, encodeOuter({ type: 'R_OK' }))
+    // Its house may already be slow to read: it waits as the others do, before its first frame meets the ceiling.
+    this.#holdWriters(house, peer)
     return true
   }
 
@@ -999,19 +995,80 @@ export class RelayCore {
    * house-to-device (every ROUTE_DATA of the house). Per direction and not summed, so that a noisy device can starve
    * only the other devices' uplink, never the house's own frames, and so that an overflow is charged to the side that
    * wrote. Each frame costs its size as received, before the route is looked up: a frame to a closed route still
-   * cost the relay its reading. An overflow drops the route, as a full queue does. Who pays is who wrote: an h2d
-   * overflow is a violation of the house; a d2h overflow is the device's, and costs its ticket and its IP (`#flood`).
+   * cost the relay its reading. Who pays is who wrote: an h2d overflow drops the route and is a violation of the house;
+   * a d2h overflow pauses an admitted device, and drops a pair route and counts against its IP (`#flood`).
+   *
+   * False when the bucket is short of this frame. With `debt` the frame is taken anyway and the bucket goes negative.
    */
-  #flow(flow: Flow, size: number, now: number, share = 1): boolean {
+  #flow(flow: Flow, size: number, now: number, share = 1, debt = false): boolean {
+    this.#refill(flow, now, share)
+    const fits = flow.frames >= 1 && flow.bytes >= size
+    if (!fits && !debt) return false
+    flow.frames -= 1
+    flow.bytes -= size
+    return fits
+  }
+
+  #refill(flow: Flow, now: number, share: number): void {
     const dt = Math.max(0, now - flow.at)
     flow.at = now
     const l = this.limits
     flow.frames = Math.min(l.routeFramesBurst * share, flow.frames + dt * l.routeFramesPerSecond * share / 1000)
     flow.bytes = Math.min(l.routeBytesBurst * share, flow.bytes + dt * l.routeBytesPerSecond * share / 1000)
-    if (flow.frames < 1 || flow.bytes < size) return false
-    flow.frames -= 1
-    flow.bytes -= size
-    return true
+  }
+
+  /** Milliseconds until `flow` is out of debt (a whole frame and a byte to spend); 0 when it is. */
+  #debtMs(flow: Flow, now: number, share: number): number {
+    this.#refill(flow, now, share)
+    const l = this.limits
+    return Math.max(0, (1 - flow.frames) / (l.routeFramesPerSecond * share / 1000), (1 - flow.bytes) / (l.routeBytesPerSecond * share / 1000))
+  }
+
+  // ---- Holding back an admitted device: its socket is not read for a while ----------------------------------------
+
+  /** Stops reading `peer` until `#mayRead`. One timer per paused socket, whatever the reasons; it goes with the socket. */
+  #pause(peer: Peer, scope: 'route' | 'house' | 'queue'): void {
+    if (peer.state !== 'open' || !peer.conn.pause) return
+    if (scope === 'queue') peer.clogged = true
+    if (peer.pauseTimer !== undefined) return
+    peer.conn.pause()
+    this.#log('route.pause', { scope })
+    this.#armResume(peer)
+  }
+
+  #armResume(peer: Peer): void {
+    const wait = Math.max(PAUSE_TICK_MS, Math.ceil(this.#readWait(peer)))
+    peer.pauseTimer = this.#timers.set(() => {
+      peer.pauseTimer = undefined
+      if (peer.state !== 'open') return
+      if (this.#readWait(peer) > 0) return this.#armResume(peer)
+      peer.clogged = false
+      peer.lastSeen = this.#clock.mono()
+      peer.conn.resume?.()
+    }, wait)
+  }
+
+  /** Milliseconds a paused `peer` still waits: its own bucket, its house's, and the queue of its house if that held it. */
+  #readWait(peer: Peer): number {
+    const house = peer.house
+    if (!house || !peer.flow) return 0
+    const now = this.#clock.mono()
+    const wait = Math.max(this.#debtMs(peer.flow, now, this.limits.deviceFlowPercent / 100), this.#debtMs(house.account.d2h, now, 1))
+    if (wait > 0 || !peer.clogged) return wait
+    return house.peer.conn.buffered() < this.#houseCeiling() / 4 ? 0 : PAUSE_TICK_MS
+  }
+
+  /** The bytes that may wait towards the socket of one house: whichever of its two ceilings is lower. */
+  #houseCeiling(): number { return Math.min(this.limits.houseQueueBytes, this.limits.houseBufferedBytes) }
+
+  /**
+   * `house` is slow to read: from half of its queue's ceiling on, every admitted device is paused, not only `writer`. The
+   * others may be halfway through a frame each, and together those would pass the half that is left. At most
+   * ROUTES_PER_HOUSE looked at, and not once the writer is already held.
+   */
+  #holdWriters(house: HouseEntry, writer: Peer): void {
+    if (writer.clogged || house.peer.conn.buffered() < this.#houseCeiling() / 2) return
+    for (const d of house.routes.values()) if (d.ticketId) this.#pause(d, 'queue')
   }
 
   #fromDevice(peer: Peer, f: OuterFrame, size: number, now: number): void {
@@ -1019,31 +1076,38 @@ export class RelayCore {
     if (f.type !== 'DATA' || !house || !peer.flow) { this.#log('frame.unexpected', { leg: 'device' }); return this.#drop(peer, WS_CLOSE.policy) }
     const account = house.account
     this.#touch(account, now)
-    // The route's own bucket: overflowing it is this device's doing, and only this costs its ticket and its IP.
-    if (!this.#flow(peer.flow, size, now, this.limits.deviceFlowPercent / 100)) {
-      this.#log('limit.rate', { dir: 'd2h', scope: 'route' })
-      this.#flood(peer, now)
-      return this.#drop(peer, 'terminate')
+    // Admitted by a ticket: over a rate it goes into debt and is paused. A pair route is still a stranger.
+    const admitted = peer.ticketId !== undefined
+    if (!this.#flow(peer.flow, size, now, this.limits.deviceFlowPercent / 100, admitted)) {
+      if (!admitted) {
+        this.#log('limit.rate', { dir: 'd2h', scope: 'route' })
+        this.#flood(peer, now)
+        return this.#drop(peer, 'terminate')
+      }
+      this.#pause(peer, 'route')
     }
     const sec = Math.floor(now / 1000)
     if (peer.spentSec !== sec) { peer.spentSec = sec; peer.spent = 0 }
     peer.spent += size
-    // The house's bucket ran dry with every route inside its own: several devices at once. Nobody is punished: the
-    // frame is dropped, and so is the route that spent the most in this second (at most ROUTES_PER_HOUSE looked at).
-    if (!this.#flow(account.d2h, size, now)) {
-      this.#log('limit.rate', { dir: 'd2h', scope: 'house' })
+    // The house's bucket ran dry: several devices at once. The route that spent the most in this second (at most
+    // ROUTES_PER_HOUSE looked at) and the writer are held back; of those, a pair route loses its socket or its frame.
+    if (!this.#flow(account.d2h, size, now, 1, admitted)) {
       let top: Peer | undefined
       for (const d of house.routes.values()) if (d.spentSec === sec && (!top || d.spent > top.spent)) top = d
-      if (top) this.#slow(top)
-      return
+      if (top?.ticketId) this.#pause(top, 'house')
+      else if (top) this.#slow(top)
+      if (!admitted) { this.#log('limit.rate', { dir: 'd2h', scope: 'house' }); return }
+      this.#pause(peer, 'house')
     }
     if (!this.#chargeQuota(house.id, size, now)) return this.#overQuota(peer)
     const frame = encodeOuter({ type: 'ROUTE_DATA', routeId: peer.routeId, inner: f.inner })
-    // The house queue is full: the route writing into it goes, the relay does not hold its bytes (5.7).
+    // The house queue is full: the route writing into it goes, the relay does not hold its bytes (5.7). The pause below
+    // keeps an admitted device from getting here by itself; this is the last resort for memory.
     if (!this.#fits(house.peer, frame, this.limits.houseQueueBytes)) return this.#slow(peer)
     // A relay-wide shed may have cut this route (its house held the most): the house already has its ROUTE_CLOSE.
     if (peer.state === 'closed') return
     house.peer.conn.send(frame)
+    this.#holdWriters(house, peer)
   }
 
   #fromHouse(peer: Peer, f: OuterFrame, size: number, now: number): void {
@@ -1125,14 +1189,15 @@ export class RelayCore {
   }
 
   #deny(house: HouseEntry, f: Frame<'H_DENY'>): void {
-    const r = house.deny.apply(f, this.#clock.wallS())
+    const nowS = this.#clock.wallS()
+    const r = house.deny.apply(f, nowS)
     if (!r.ok) {
       this.#log('limit.deny', { size: house.deny.size })
       return this.#send(house.peer, encodeOuter({ type: 'R_NOTICE', code: r.notice }))
     }
     // A denied ticket with a live route loses it now: the revoked device does not keep the relay (6.1).
     for (const device of [...house.routes.values()]) {
-      if (device.ticketId && house.deny.has(device.ticketId)) this.#drop(device, WS_CLOSE.normal)
+      if (device.ticketId && house.deny.has(device.ticketId, nowS)) this.#drop(device, WS_CLOSE.normal)
     }
   }
 
@@ -1608,6 +1673,7 @@ export class RelayCore {
     if (peer.state === 'closed') return
     const was = peer.state
     peer.state = 'closed'
+    if (peer.pauseTimer !== undefined) { this.#timers.clear(peer.pauseTimer); peer.pauseTimer = undefined }
     this.#peers.delete(peer)
     this.#requeue(peer, 0)
     peer.owner = undefined
@@ -1658,7 +1724,8 @@ export class RelayCore {
   #runSweep(): void {
     const now = this.#clock.mono()
     for (const p of [...this.#peers]) {
-      if (now - p.lastSeen > this.limits.idleMs) { this.#log('idle', { leg: p.leg }); this.#drop(p, WS_CLOSE.goingAway); continue }
+      // A paused socket is silent because the relay does not read it.
+      if (p.pauseTimer === undefined && now - p.lastSeen > this.limits.idleMs) { this.#log('idle', { leg: p.leg }); this.#drop(p, WS_CLOSE.goingAway); continue }
       this.#requeue(p, p.conn.buffered())
     }
     // In order of last use, and every window starts at or before it: the first one used within a window ends the pass.
@@ -1671,10 +1738,6 @@ export class RelayCore {
     for (const [ip, e] of this.#pairFails) {
       if (now - e.start < this.limits.pairFailWindowMs) break
       this.#pairFails.delete(ip)
-    }
-    for (const [id, until] of this.#deniedTickets) {
-      if (until > now) break
-      this.#deniedTickets.delete(id)
     }
     for (const [key, e] of this.#floods) {
       if (now - e.start < this.limits.floodWindowMs) break

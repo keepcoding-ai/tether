@@ -83,7 +83,7 @@ function windowSet() {
     if (head) heads.set(id, head)
     return [id, { desk, layer, ...(head ? { head } : {}) }]
   }))
-  const set = Object.assign(Object.create(DeskSet.prototype) as object, {
+  const set = Object.assign(Object.create(DeskSet.prototype) as object, { waiting: new Map(),
     host, mounted, drawerIds, seq: 2, saved: {}, pendingActive: undefined, under: undefined,
     row: [{ id: 'desk-1', name: 'Mesa 1', color: 'blue' }, { id: 'desk-2', name: 'Tether', color: 'green' }],
     activeId: 'desk-1', mru: ['desk-1'],

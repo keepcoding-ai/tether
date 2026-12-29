@@ -211,7 +211,7 @@ describe('the five writes through a real House', () => {
     writes = pipeWrites(w.request, { timeoutMs: 300 })
     bench = await startHouseBench({
       origin: ORIGIN, writes, writeTimeoutMs: 300,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     allScopes.push(...bench.registry.get(deviceId())!.scopes)
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
@@ -267,7 +267,7 @@ describe('the five writes through a real House', () => {
     assert.equal(has(got), false)
   })
 
-  test("tetherd's refusals come back as stable codes, by status; anything else is `failed`", async () => {
+  test("tetherd's refusals come back as stable codes, by status; any other code is `failed`", async () => {
     w.reset()
     const cases: [string, number, Record<string, unknown>][] = [
       ['unknown-channel', RES_STATUS.notFound, { error: 'unknown-channel' }], ['unknown-line', RES_STATUS.notFound, { error: 'unknown-line' }],
@@ -281,10 +281,42 @@ describe('the five writes through a real House', () => {
       w.answer(async () => { throw new DaemonError(code as never, `recusado ${MARKER}`) })
       assert.deepEqual(await send(OP.vote, { channel: 'c_1', poll: 5, vote: 1 }), { status, body }, code)
     }
-    w.answer(async () => { throw new Error(`quebrou ${MARKER}`) })
-    assert.deepEqual(await send(OP.say, { channel: 'c_1', text: 'oi' }), { status: RES_STATUS.failed, body: { error: 'failed' } })
     assert.equal(bench.audits().some((l) => has(l)), false)
     assert.equal(bench.audits().filter((l) => l.act === 'channels.vote' && l.result === 'refused:closed' && l.target === 'c_1').length >= 1, true)
+  })
+
+  test('a pipe that breaks once the act left, or an answer nobody can read: `unsure`, the same on every repeat, sent once', async () => {
+    w.reset()
+    const unsure = { status: RES_STATUS.failed, body: { error: 'unsure' } }
+    const broken = async (): Promise<unknown> => { throw new Error(`quebrou ${MARKER}`) }
+    const odd = async (): Promise<unknown> => new Proxy({}, { get: (_, k) => { if (k === 'then') return undefined; throw new Error(MARKER) } })
+    const from = bench.audits().length
+    for (const [op, body] of [
+      [OP.say, { channel: 'c_1', text: 'oi' }], [OP_CODES['direct.send'], { slotId: 's_1', text: 'oi' }], [OP_CODES['issues.resolve'], { issue: 7, item: 'q1', answer: 'sim' }],
+    ] as const) {
+      for (const how of [broken, odd]) {
+        w.reset()
+        w.answer(how)
+        const id = actId()
+        assert.deepEqual(await send(op, body, id), unsure)
+        w.answer(async () => ({}))
+        assert.deepEqual(await send(op, body, id), unsure, 'the repeat')
+        assert.equal(w.calls.length, 1, 'sent once')
+      }
+    }
+    assert.deepEqual(bench.audits().slice(from).map((l) => l.result), Array.from({ length: 6 }, () => ['unsure', 'replay']).flat())
+    // Past the deadline first: the pipe broke after it, and that is what is kept.
+    w.reset()
+    w.answer(broken)
+    w.hold(true)
+    const id = actId()
+    assert.deepEqual((await send(OP.say, { channel: 'c_1', text: 'oi' }, id)).body, { error: 'timeout' })
+    w.held.shift()!()
+    await until(() => bench.audits().at(-1)!.result === 'late:unsure' || undefined, 2_000, 'late:unsure')
+    w.hold(false)
+    assert.deepEqual(await send(OP.say, { channel: 'c_1', text: 'oi' }, id), unsure)
+    assert.equal(w.calls.length, 1)
+    assert.equal(has(bench.audits()), false)
   })
 
   test('the strict body and its fields are checked before the pipe', async () => {
@@ -401,38 +433,37 @@ describe('the five writes through a real House', () => {
     assert.equal(w.calls.filter((c) => c.name === 'seen').length, 1_102)
   })
 
-  test('busy: the writes in flight at their ceiling refuse the next one before the pipe', async () => {
+  test('the writes in flight at their ceiling: the next one waits and is answered, never refused; a mark leaves a speech its place', async () => {
     w.reset()
     w.hold(true)
-    const flying = [0, 1, 2, 3].map(() => send(OP.seen, { channel: 'c_1', seq: 1 }))
-    await until(() => w.held.length === 4 || undefined, 2_000, 'four at tetherd')
-    assert.deepEqual(await send(OP.seen, { channel: 'c_1', seq: 1 }), { status: RES_STATUS.limit, body: { error: 'busy' } })
-    assert.equal(w.calls.length, 4)
-    for (const h of w.held.splice(0)) h()
-    for (const r of await Promise.all(flying)) assert.equal(r.status, RES_STATUS.ok)
+    const seen = [1, 2, 3, 4].map((seq) => send(OP.seen, { channel: 'c_1', seq }))
+    await until(() => w.held.length === 3 || undefined, 2_000, 'three marks at tetherd')
+    const said = [1, 2, 3].map((i) => send(OP.say, { channel: 'c_1', text: `fala ${i}` }))
+    await until(() => w.held.length === 4 || undefined, 2_000, 'and the first speech')
+    assert.deepEqual(w.calls.map((c) => c.name), ['seen', 'seen', 'seen', 'say'])
     w.hold(false)
-    assert.equal((await send(OP.seen, { channel: 'c_1', seq: 1 })).status, RES_STATUS.ok, 'free again')
+    for (const h of w.held.splice(0)) h()
+    for (const r of await Promise.all([...seen, ...said])) assert.equal(r.status, RES_STATUS.ok)
+    assert.deepEqual(w.calls.filter((c) => c.name === 'say').map((c) => c.args.text), ['fala 1', 'fala 2', 'fala 3'], 'in the order said')
+    assert.equal(bench.audits().some((l) => l.result === 'limit:busy'), false)
   })
 })
 
-describe('the speech has its own ceiling per device', () => {
+describe('a device that speaks a lot', () => {
   let bench: HouseBench
   const w = writeBench()
   after(async () => { await bench?.stop() })
 
-  test('over speechPerDevicePerMin a speech is `slow-down` before the pipe; a reaction is not a speech; insisting closes the session', async () => {
-    bench = await startHouseBench({ origin: ORIGIN, writes: pipeWrites(w.request), limits: { speechPerDevicePerMin: 2, strikesMax: 3, reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000 } })
+  test('a hundred speeches at once: each said once, in order, none refused, and the session stays', async () => {
+    bench = await startHouseBench({ origin: ORIGIN, writes: pipeWrites(w.request) })
     await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     const s = bench.fresh
-    const say = () => s.request(OP.say, { channel: 'c_1', text: 'oi' }, { actId: actId() })
-    assert.equal((await say()).status, RES_STATUS.ok)
-    assert.equal((await say()).status, RES_STATUS.ok)
-    assert.deepEqual(await say(), { status: RES_STATUS.limit, body: { error: 'slow-down' } })
-    assert.equal((await s.request(OP.react, { channel: 'c_1', seq: 1, reaction: '👍' }, { actId: actId() })).status, RES_STATUS.ok, 'a reaction is no speech')
-    assert.equal(w.calls.filter((c) => c.name === 'say').length, 2)
-    assert.equal(bench.audits().filter((l) => l.act === 'channels.say' && l.result === 'limit:speech' && l.target === 'c_1').length, 1)
-    assert.deepEqual(await say(), { status: RES_STATUS.limit, body: { error: 'slow-down' } })
-    await say().catch(() => undefined)
-    await until(() => s.closed || undefined, 5_000, 'the session closed for insisting')
+    const texts = Array.from({ length: 100 }, (_, i) => `fala ${i}`)
+    const got = await Promise.all(texts.map((text) => s.request(OP.say, { channel: 'c_1', text }, { actId: actId() })))
+    assert.ok(got.every((r) => r.status === RES_STATUS.ok))
+    assert.deepEqual(w.calls.map((c) => c.args.text), texts)
+    assert.equal(bench.audits().filter((l) => l.act === 'channels.say' && l.result === 'ok' && l.target === 'c_1').length, 100)
+    assert.equal((await s.request(OP.react, { channel: 'c_1', seq: 1, reaction: '👍' }, { actId: actId() })).status, RES_STATUS.ok)
+    assert.equal(s.closed, undefined)
   })
 })

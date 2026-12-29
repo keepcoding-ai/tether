@@ -3,6 +3,7 @@
 // A family checks the values, asks tetherd by the paths of ./../acts.ts, ./../reads.ts and ./../writes.ts (each checks the
 // reach again), and answers with what the projector of the line takes. It builds no body and holds no session.
 import { AFAR_EVT, type AfarOp } from '../../remote/afar/index.ts'
+import { PAGE_CHARS, type ListSource, type ListStep } from '../../remote/afar/kinds.ts'
 import type { ErrorCode, ResultSource } from '../../remote/projection.ts'
 import { RES_STATUS, type ResStatus } from '../../remote/index.ts'
 import type { SlotState } from '../../daemon/protocol.ts'
@@ -24,6 +25,8 @@ export interface AfarHouse {
   readonly extensions: readonly string[]
   /** The person's home folder, to leave it out of the texts. */
   readonly home: string | undefined
+  /** The portal takes a paired device's requests in a line and refuses none for their number: the device is told, and stops counting. */
+  readonly queues?: boolean
   now(): number
   log(msg: string): void
 }
@@ -34,7 +37,12 @@ export type AfarAnswer =
   | { ok: false; status: ResStatus; code: ErrorCode; target?: string }
 
 /** One event that is due, for every session that follows it. */
-export interface AfarDue { line: AfarEvtLine; src: unknown }
+export interface AfarDue {
+  line: AfarEvtLine
+  src: unknown
+  /** Of an event told in more than one way: whether a device of these scopes gets this one. The scope of the line is asked besides. */
+  only?(scopes: readonly string[]): boolean
+}
 
 /** Something tetherd said, as the portal's client gives it. */
 export type AfarNews =
@@ -48,9 +56,10 @@ export type AfarNews =
 export interface AfarFamily {
   /**
    * One request of a line of this family. `barred` says, right before an act leaves, that the device was shut meanwhile.
-   * What it throws of the three paths is answered by `refusal`.
+   * What it throws of the three paths is answered by `refusal`. `scopes`: what the device holds, for a line that shows more to who may see more.
+   * `device`: who asks, for what is counted by device.
    */
-  serve(op: AfarOp, body: Record<string, unknown>, barred: () => boolean): Promise<AfarAnswer>
+  serve(op: AfarOp, body: Record<string, unknown>, barred: () => boolean, scopes: readonly string[], device: string): Promise<AfarAnswer>
   /** Never reads nor sends: it marks what is no longer as last told. */
   news(n: AfarNews): void
   /** At the portal's tick, unless the relay is congested: what is due among the events some session follows. */
@@ -62,14 +71,17 @@ export const refused = (status: ResStatus, code: ErrorCode, target?: string): Af
 export const badRequest = (): AfarAnswer => refused(RES_STATUS.badRequest, 'bad-request')
 export const notImplemented = (): AfarAnswer => refused(RES_STATUS.failed, 'not-implemented')
 
-/** What a path of the portal refused, as the device is told it; anything else is a fault and goes on. */
+/**
+ * What a path of the portal refused, as the device is told it; anything else is a fault and goes on. A pipe that failed is
+ * `unsure`; ../house.ts knows whether the act had left, and says `failed` of one that had not, or of a read.
+ */
 export function refusal(e: unknown): AfarAnswer {
   if (!(e instanceof ActError || e instanceof ReadError || e instanceof WriteError)) throw e
   if (e.why === 'limit') return refused(RES_STATUS.limit, 'busy')
   if (e.why === 'timeout') return refused(RES_STATUS.failed, 'timeout')
   if (e.why === 'refused' && (e.code === 'unknown-slot' || e.code === 'unknown-desk')) return refused(RES_STATUS.notFound, e.code as ErrorCode)
   if (e.why === 'refused' && e.code === 'unknown-request') return refused(RES_STATUS.failed, 'extension-off')
-  return refused(RES_STATUS.failed, 'failed')
+  return refused(RES_STATUS.failed, e.why === 'failed' ? 'unsure' : 'failed')
 }
 
 /** A family with no line of its own yet. */
@@ -113,6 +125,15 @@ export class Changes<T> {
   /** Something is marked: `take` has work. */
   get pending(): boolean { return this.#marked.size > 0 }
 }
+
+/** What a read of a list is answered with: what changed since the mark it names, or the rows all, for the projector to page. */
+export function listAnswer<T>(l: { rows(): T[]; readonly mark: string; changes(at: unknown, max: number): ({ mark: string; rows: T[]; gone: string[]; more?: true }) | undefined }, body: Record<string, unknown>): ListSource & { rows: T[] } {
+  const got = body.since === undefined ? undefined : l.changes(body.since, PAGE_CHARS)
+  return got ? { rows: got.rows, news: got } : { rows: l.rows(), mark: l.mark, after: body.since === undefined ? body.after as string | undefined : undefined }
+}
+
+/** The events of one change of a list, each a part of it: only the last one brings a device to the mark. */
+export const steps = <S extends object>(srcs: readonly S[], n: { from: string; mark: string }): (S & ListStep)[] => srcs.map((s, i) => ({ ...s, from: n.from, mark: n.mark, ...(i < srcs.length - 1 ? { more: true as const } : {}) }))
 
 /** `rows` in parts that each fit an event of the screen afar. */
 export function parts<T>(rows: readonly T[], max: number): T[][] {

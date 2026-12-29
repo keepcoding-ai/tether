@@ -164,13 +164,28 @@ body.nw dialog .is-nw-v { height: 44px; font-size: 13px; }
 /* The search of the issues has a row of its own. */
 body.nw .ip-top { flex-wrap: wrap; gap: 8px; padding: 8px 16px 6px; }
 body.nw .ip-flip { flex: 1 1 100%; }
-body.nw .ip-flip button { flex: 1; justify-content: center; height: 40px; font-size: 14px; }
+body.nw .ip-flip button { flex: 1; justify-content: center; min-width: 44px; height: 44px; font-size: 14px; }
 body.nw .ip-srch { flex: 1 1 100%; box-sizing: border-box; height: 44px; padding: 0 12px; border-radius: 12px; }
-body.nw .ip-srch > .ip-q[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .ip-srch > .ip-q[type] { height: 44px; margin-block: -1px; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
 body.nw .ip-srch kbd { display: none; }
+/* Filters of the pad: chips and links wrap, the clear button takes the field's whole height (its 1px border included). */
+body.nw .ip-by button { flex: 1; min-width: 44px; height: 44px; }
+body.nw :is(.ip-flt, .ip-cst) :is(.ip-chip, .ip-lnk) { min-width: 44px; min-height: 44px; justify-content: center; }
+body.nw .ip-srch .ip-qx { flex: none; width: 44px; height: 44px; margin-block: -1px; }
+/* The effort's pane (the effort is its own extension; the channel beside it is not touched). */
+body.nw .ef-ep :is(.ef-btn, .ef-ac-filter, .ef-ep-fold, .ef-pr-x, .ef-at-act, .ef-cd-pr, .ef-led-ic, .ef-led-sw) { min-width: 44px; min-height: 44px; justify-content: center; }
+body.nw .ef-ep :is(.ef-cd-pr, .ef-ep-fold) { display: inline-flex; align-items: center; }
+body.nw .ef-ep :is(.tsel, .ef-input, .ef-ep-title, .ef-ep-doc-fold, .ef-ep-donetoggle, .ef-ep-done-b, .ef-at-name, .ef-cd-line, .ef-pop-row) { min-height: 44px; }
+body.nw .ef-ep .ef-pr-view:not([hidden]) { display: flex; align-items: center; box-sizing: border-box; min-height: 44px; }
+body.nw .ef-ep .ef-cl.ef-cl { --ck-row: 44px; }
+/* The section's title keeps a minimum: its actions go to a second line instead of covering it. */
+body.nw .ef-ep :is(.ef-ep-doc-h, .ef-head-r, .ef-actions) { flex-wrap: wrap; }
+body.nw .ef-ep .ef-ep-doc-fold { flex: 1 1 140px; }
+/* The "Sessões" dialog. */
+body.nw .pause-dlg :is(.pd-open, .pd-stop, .pd-out, .pd-label-add, .pd-x) { min-width: 44px; min-height: 44px; justify-content: center; align-items: center; }
 /* The board's filter, the same */
 body.nw .bd-q { height: 44px; padding: 0 12px; border-radius: 12px; }
-body.nw .bd-q input[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .bd-q input[type] { height: 44px; margin-block: -1px; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
 body.nw .bd-q kbd { display: none; }
 
 /* ---------- the finger ---------- */
@@ -195,4 +210,5 @@ body.nw #dock .dv-view::before { display: none; }
 body.nw .desk-set > .desk-layer.popup { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
 body.nw .popup-back { min-height: 44px; padding: 0 14px; font-size: 14px; }
 body.nw .ask-card { left: 8px; right: 8px; bottom: calc(var(--nw-bars) + 8px); width: auto; }
-body.nw.dwr-open .ask-card { visibility: hidden; }
+/* Behind an open drawer, but for the answer to what the person just did there: that one comes over it. */
+body.nw.dwr-open .ask-card:not(.ask-front) { visibility: hidden; }

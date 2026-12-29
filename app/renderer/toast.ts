@@ -11,6 +11,8 @@ export interface ToastSpec {
   action?: { label: string; run(): void }
   /** How long it stays in view (ms). */
   ms?: number
+  /** The answer to what the person just did: it comes into view at once, and the card it covers comes back after it. */
+  front?: true
 }
 
 export interface ToastHandle {
@@ -40,7 +42,7 @@ export function showToast(spec: ToastSpec): ToastHandle {
   const id = `toast-${++seq}`
   ids.add(id)
   if (spec.action) runs.set(id, spec.action.run)
-  const handle = askCarousel().add(noticeOfToast(id, spec))
+  const handle = askCarousel().add(noticeOfToast(id, spec), spec.front ? { front: true } : {})
   return { dismiss: () => { ids.delete(id); runs.delete(id); handle.dismiss() } }
 }
 

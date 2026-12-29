@@ -7,7 +7,7 @@ import { icon, type IconName } from './icons.ts'
 import { isNarrow } from './narrow.ts'
 import { phoneDrawer } from './phone-drawer.ts'
 import {
-  type AgentFacts, type ChannelFacts, chatFacets, chatItems, type ChatItem, type Cuts, type DeskFacts, DESK_FACETS, deskItems, ASLEEP, STATE, STEP,
+  type AgentFacts, type ChannelFacts, chatFacets, chatItems, type ChatItem, type Cuts, type DeskFacts, DESK_FACETS, deskItems, ASLEEP, moveTargets, MOVE_FACETS, STATE, STEP, cutTitle,
   type FunnelBlocks, type FunnelFacet, type FunnelItem, type FunnelLabel, type FunnelView, funnelView, pinId, togglePin, withCut, withoutCut,
 } from './phone-funnel-rules.ts'
 
@@ -16,6 +16,8 @@ export type { AgentFacts, ChannelFacts, DeskFacts, FunnelLabel } from './phone-f
 /** The keys the drawer says while one of the two is open (phoneDrawer.key). */
 export const DESKS_KEY = 'desks'
 export const CHATS_KEY = 'chats'
+/** Not DESKS_KEY: "Mesas" in the bar is not what is open while a desk is being picked. */
+const PICK_DESK_KEY = 'pick-desk'
 
 export interface FunnelDesk extends DeskFacts {
   /** CSS value. main.ts: `deskTokensOf(d, special).fill`. */
@@ -59,6 +61,8 @@ export interface FunnelHost {
   agents(): AgentFacts[]
   /** How many of them wait for her (`paneAttention(id) === 'waiting'`), counted over `slots` with no list built: the bar asks at each drawing. */
   agentsWaiting(): number
+  /** From afar, how many wait as the house said before the lists came: each half until its own list is here, then absent. */
+  ahead?(): { agents?: number; rooms?: number }
   /**
    * The open channels: `channelEmbeds.list()` (extensions/channels/renderer/embed.ts) with no `closed`. For each `c`, with
    * `m = channelEmbeds.marksOf(c.id)`:
@@ -83,6 +87,8 @@ export interface FunnelHost {
   openChannel(id: string): void
   /** The panes this device was in, most recent first: `paneVisits.list()`. */
   visited(): readonly string[]
+  /** Opens "Parar agentes" (phone-stop.ts): the last row of "Conversas". */
+  stopAgents?(): void
 
   /**
    * Tells while it lives that any of the above may have changed; as often as it likes. main.ts: the end of `renderStrip()` (every
@@ -98,7 +104,8 @@ export function deskWaiting(host: FunnelHost): number {
 
 /** How many conversations wait for the person: the number of "Conversas" in the bar. */
 export function chatWaiting(host: FunnelHost): number {
-  return host.agentsWaiting() + host.channels().reduce((n, c) => n + (c.calls > 0 ? 1 : 0), 0)
+  const ahead = host.ahead?.()
+  return (ahead?.agents ?? host.agentsWaiting()) + (ahead?.rooms ?? host.channels().reduce((n, c) => n + (c.calls > 0 ? 1 : 0), 0))
 }
 
 // ---------- the pinned blocks, of this device ----------
@@ -127,14 +134,14 @@ const kept: Record<Which, Cuts> = { desks: {}, chats: {} }
 /** The click comes after the finger leaves: until then a drawing would take the button from under it. */
 const RELEASE_MS = 80
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
+export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
   e.className = className
   e.append(...children)
   return e
 }
 /** `key`: who it is across drawings, for the keyboard's focus. */
-const button = (className: string, key: string, run: () => void, ...children: (Node | string)[]): HTMLButtonElement => {
+export const button = (className: string, key: string, run: () => void, ...children: (Node | string)[]): HTMLButtonElement => {
   const b = el('button', className, ...children)
   b.type = 'button'
   b.dataset.key = key
@@ -143,10 +150,64 @@ const button = (className: string, key: string, run: () => void, ...children: (N
 }
 const dot = (color: string | undefined): HTMLElement => { const d = el('i', 'fun-dot'); if (color) d.style.setProperty('--c', color); return d }
 
+/**
+ * Keeps a view of the drawer up to date: what `watch` tells is drawn in the next frame, however many times it is told, and never
+ * under a finger. `free`: the button under the finger is gone, and its release may never be told.
+ */
+export function liveView(body: HTMLElement, watch: FunnelHost['watch'], draw: () => void): { free(): void; dispose(): void } {
+  let stale = false
+  let frame = 0
+  let pressed = false
+  let release = 0
+  const life = new AbortController()
+  const later = (): void => {
+    stale = true
+    if (frame || pressed) return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      if (!stale || pressed) return
+      stale = false
+      draw()
+    })
+  }
+  body.addEventListener('pointerdown', () => { clearTimeout(release); pressed = true })
+  for (const type of ['pointerup', 'pointercancel'] as const) {
+    window.addEventListener(type, () => {
+      if (!pressed) return
+      clearTimeout(release)
+      release = window.setTimeout(() => { pressed = false; if (stale) later() }, RELEASE_MS)
+    }, { capture: true, signal: life.signal })
+  }
+  const watching = watch(later)
+  return {
+    free: () => { pressed = false },
+    dispose: () => {
+      watching.dispose()
+      life.abort()
+      cancelAnimationFrame(frame)
+      clearTimeout(release)
+      // A frame asked for after this would draw what nobody sees.
+      pressed = true
+    },
+  }
+}
+
+/** Puts `rows` in the body, with the keyboard's focus kept on who had it. */
+export function redraw(body: HTMLElement, rows: readonly HTMLElement[]): void {
+  const at = document.activeElement
+  const focused = at instanceof HTMLElement && body.contains(at) ? at.dataset.key : undefined
+  body.replaceChildren(...rows)
+  if (focused !== undefined) [...body.querySelectorAll<HTMLElement>('[data-key]')].find(e => e.dataset.key === focused)?.focus({ preventScroll: true })
+}
+
 interface Funnel<T extends FunnelItem> {
   which: Which
   key: string
   title: string
+  /** The title goes without the number of items. */
+  uncounted?: boolean
+  /** Its cuts start empty and die with it: the kept ones of `which` are neither read nor written. */
+  ownCuts?: boolean
   placeholder: string
   /** The words of the link to who sleeps in a cut. */
   asleep: string
@@ -154,10 +215,19 @@ interface Funnel<T extends FunnelItem> {
   lead(item: T): Node
   /** The name's own mark (a star). */
   starred?(item: T): boolean
-  go(item: T): void
+  /** After the drawer closed. */
+  go?(item: T): void
+  /** In the place of closing and `go`: the tap acts and the drawer stays. */
+  tap?(item: T): void
+  /** Fixed over the list, and all there is when there are no items. `state` says everything `rows` shows: it is drawn again when that changes. */
+  head?(items: readonly T[]): { state: string; rows(): HTMLElement[] }
+  /** Over the search field. */
+  foot?: HTMLElement
+  /** The drawer closed, whatever the way: with the item tapped, or none. Before `go`. */
+  closed?(item: T | undefined): void
   menu?(item: T, x: number, y: number): void
   /** The last row of the first screen. */
-  add?: { label: string; run(): void }
+  add?: { label: string; icon?: IconName; run(): void }
 }
 
 function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void {
@@ -173,39 +243,24 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
 
   let { items, facets } = f.read()
   let pins = loadPins()[f.which]
+  let cuts: Cuts = f.ownCuts ? {} : kept[f.which]
+  let chosen: T | undefined
   let limit = STEP
   let drawn = ''
-  let stale = false
-  let frame = 0
-  let pressed = false
-  let release = 0
-  const life = new AbortController()
 
   const draw = (): void => {
-    const view = funnelView(items, facets, { cuts: kept[f.which], query: field.value, pins, limit })
-    const now = JSON.stringify(view)
+    const view = funnelView(items, facets, { cuts, query: field.value, pins, limit })
+    const head = f.head?.(items)
+    const now = JSON.stringify(view) + (head?.state ?? '')
     if (now === drawn) return
     drawn = now
-    const at = document.activeElement
-    const focused = at instanceof HTMLElement && body.contains(at) ? at.dataset.key : undefined
-    body.replaceChildren(...rowsOf(view))
-    if (focused !== undefined) [...body.querySelectorAll<HTMLElement>('[data-key]')].find(e => e.dataset.key === focused)?.focus({ preventScroll: true })
-  }
-  /** The house changed: read and drawn in the next frame, however many times it says so; never under a finger. */
-  const later = (): void => {
-    stale = true
-    if (frame || pressed) return
-    frame = requestAnimationFrame(() => {
-      frame = 0
-      if (!stale || pressed) return
-      stale = false
-      ;({ items, facets } = f.read())
-      draw()
-    })
+    const list = head && items.length === 0 ? [] : rowsOf(view)
+    redraw(body, head ? [el('div', 'fun-top', ...head.rows()), ...list] : list)
   }
   /** The person's own gesture: from the top, at once. */
   const cut = (next: Cuts): void => {
-    kept[f.which] = next
+    cuts = next
+    if (!f.ownCuts) kept[f.which] = next
     limit = STEP
     field.value = ''
     draw()
@@ -216,7 +271,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
   const row = (x: T): HTMLElement => {
     const text = el('span', 'fun-text', el('span', 'fun-name', x.name), ...(x.sub ? [el('span', 'fun-sub', x.sub)] : []))
     if (f.starred?.(x)) text.firstElementChild!.prepend(icon('star-fill'))
-    const b = button('fun-row', `row:${x.id}`, () => { phoneDrawer.close(); f.go(x) }, el('span', 'fun-lead', f.lead(x)), text)
+    const b = button('fun-row', `row:${x.id}`, () => { if (f.tap) { f.tap(x); return } chosen = x; phoneDrawer.close(); f.go?.(x) }, el('span', 'fun-lead', f.lead(x)), text)
     if (x.count > 0) b.append(el('span', x.waiting ? 'cnt' : 'fun-new', x.count > 99 ? '99+' : String(x.count)))
     if (f.menu) b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); f.menu!(x, ev.clientX, ev.clientY) })
     return b
@@ -224,7 +279,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
   const group = (g: FunnelBlocks): HTMLElement[] => [heading(g.title), el('div', 'fun-blocks', ...g.blocks.map(b => {
     const id = pinId(b.facet, b.id)
     // Not `disabled`: an empty block keeps its place and can still be pinned.
-    const e = button(`fun-block${b.hot ? ' hot' : ''}${b.pinned ? ' pinned' : ''}`, `block:${id}`, () => { if (b.count > 0) cut(withCut(kept[f.which], b.facet, b.id)) },
+    const e = button(`fun-block${b.hot ? ' hot' : ''}${b.pinned ? ' pinned' : ''}`, `block:${id}`, () => { if (b.count > 0) cut(withCut(cuts, b.facet, b.id)) },
       el('b', '', String(b.count)), el('span', '', ...(b.color ? [dot(b.color)] : []), b.label))
     if (b.count === 0) e.setAttribute('aria-disabled', 'true')
     e.setAttribute('aria-label', `${b.label}: ${b.count}${b.pinned ? ', fixado' : ''}`)
@@ -235,7 +290,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
       pins = togglePin(pins, id)
       savePins(f.which, pins)
       draw()
-      pressed = false // the button under the finger is gone, and its release may never be told
+      live.free()
     })
     return e
   }))]
@@ -251,48 +306,38 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
       return [
         heading('Agora'), ...(v.rows.length > 0 ? v.rows.map(row) : [el('p', 'fun-none', 'Nada por aqui agora.')]),
         ...v.groups.flatMap(group),
-        ...(f.add ? [button('fun-row fun-add', 'add', () => { phoneDrawer.close(); f.add!.run() }, el('span', 'fun-lead', icon('plus')), el('span', 'fun-text', f.add.label))] : []),
+        ...(f.add ? [button('fun-row fun-add', 'add', () => { phoneDrawer.close(); f.add!.run() }, el('span', 'fun-lead', icon(f.add.icon ?? 'plus')), el('span', 'fun-text', f.add.label))] : []),
       ]
     }
-    const few = v.rows.length === v.total
     const chips = v.chips.map(c => {
-      const b = button('fun-chip', `chip:${c.facet}`, () => { cut(withoutCut(kept[f.which], c.facet)) }, el('span', '', c.label), '✕')
+      const b = button('fun-chip', `chip:${c.facet}`, () => { cut(withoutCut(cuts, c.facet)) }, el('span', '', c.label), '✕')
       b.setAttribute('aria-label', `Tirar ${c.label}`)
       return b
     })
     return [
       el('div', 'fun-chips', ...chips, button('fun-clear', 'clear', () => { cut({}) }, 'Limpar')),
-      heading(few ? `${v.total} ${v.total === 1 ? 'item' : 'itens'}` : `Os ${v.rows.length} mais recentes de ${v.total}`),
+      heading(cutTitle(v)),
       ...v.rows.map(row),
       ...(v.groups.length > 0 ? [heading(`Ainda são ${v.total}. Corte de novo:`, true), ...v.groups.flatMap(group)] : []),
-      ...(v.more ? [button('fun-link', 'more', () => { limit += STEP; draw() }, `Mostrar mais ${Math.min(STEP, v.total - v.rows.length)}`)] : []),
-      ...(v.asleep > 0 ? [button('fun-link', 'asleep', () => { cut(withCut(kept[f.which], STATE, ASLEEP)) }, `${f.asleep} neste recorte: ${v.asleep}`)] : []),
+      ...(v.more ? [button('fun-link', 'more', () => { limit = v.rows.length + STEP; draw() }, `Mostrar mais ${Math.min(STEP, v.total - v.rows.length)}`)] : []),
+      ...(v.asleep > 0 ? [button('fun-link', 'asleep', () => { cut(withCut(cuts, STATE, ASLEEP)) }, `${f.asleep} neste recorte: ${v.asleep}`)] : []),
     ]
   }
 
   field.addEventListener('input', () => { draw(); if (body.parentElement) body.parentElement.scrollTop = 0 })
-  body.addEventListener('pointerdown', () => { clearTimeout(release); pressed = true })
-  for (const type of ['pointerup', 'pointercancel'] as const) {
-    window.addEventListener(type, () => {
-      if (!pressed) return
-      clearTimeout(release)
-      release = window.setTimeout(() => { pressed = false; if (stale) later() }, RELEASE_MS)
-    }, { capture: true, signal: life.signal })
-  }
-  const watching = host.watch(later)
+  // The house changed: read again only when it is drawn.
+  const live = liveView(body, fn => host.watch(fn), () => { ;({ items, facets } = f.read()); draw() })
   draw()
   phoneDrawer.open(f.key, {
-    title: `${f.title} · ${items.length}`, body, foot: field, tall: true,
+    title: f.uncounted ? f.title : `${f.title} · ${items.length}`, body, foot: f.foot ? el('div', '', f.foot, field) : field, tall: true,
     onClose: () => {
-      watching.dispose()
-      life.abort()
-      cancelAnimationFrame(frame)
-      clearTimeout(release)
-      // A frame asked for after this would draw what nobody sees.
-      pressed = true
+      live.dispose()
+      f.closed?.(chosen)
     },
   })
 }
+
+const deskLead = (d: FunnelDesk | undefined): Node => (d?.icon ? icon(d.icon) : dot(d?.color))
 
 /** "Mesas". Opening it again is up to the bar (`phoneDrawer.key === DESKS_KEY`). */
 export function openDesksFunnel(host: FunnelHost): void {
@@ -304,11 +349,32 @@ export function openDesksFunnel(host: FunnelHost): void {
       looks = new Map(desks.map(d => [d.id, d]))
       return { items: deskItems(desks, host.visitedDesks()), facets: DESK_FACETS }
     },
-    lead: x => { const d = looks.get(x.id); return d?.icon ? icon(d.icon) : dot(d?.color) },
+    lead: x => deskLead(looks.get(x.id)),
     go: x => { host.goToDesk(x.id) },
     ...(host.deskMenu ? { menu: (x: FunnelItem, px: number, py: number) => { const kind = looks.get(x.id)?.kind; if (kind === 'mine' || kind === 'agent') host.deskMenu!(x.id, px, py) } } : {}),
     ...(host.createDesk ? { add: { label: 'Nova mesa', run: () => { host.createDesk!() } } } : {}),
   }, host)
+}
+
+/**
+ * Picks a desk to move something to, out of the desks of the row but `from`: the id of the one tapped, or undefined when the
+ * drawer closes any other way (or the window is not narrow). It shares the pinned blocks of "Mesas", not its cuts.
+ */
+export function pickDeskInFunnel(host: FunnelHost, o: { title: string; from: string }): Promise<string | undefined> {
+  if (!isNarrow()) return Promise.resolve(undefined)
+  return new Promise(resolve => {
+    let looks = new Map<string, FunnelDesk>()
+    openFunnel<FunnelItem>({
+      which: 'desks', key: PICK_DESK_KEY, title: o.title, uncounted: true, ownCuts: true, placeholder: 'Buscar mesa pelo nome', asleep: 'Hibernadas',
+      read: () => {
+        const desks = moveTargets(host.desks(), o.from)
+        looks = new Map(desks.map(d => [d.id, d]))
+        return { items: deskItems(desks, host.visitedDesks()), facets: MOVE_FACETS }
+      },
+      lead: x => deskLead(looks.get(x.id)),
+      closed: x => { resolve(x?.id) },
+    }, host)
+  })
 }
 
 /** "Conversas": the channels and the agents together. */
@@ -322,5 +388,15 @@ export function openChatsFunnel(host: FunnelHost): void {
     lead: x => (x.kind === 'channel' ? icon('chats-circle') : host.agentMark(x.ref) ?? dot(undefined)),
     starred: x => x.starred === true,
     go: x => { if (x.kind === 'channel') host.openChannel(x.ref); else host.openAgent(x.ref) },
+    ...(host.stopAgents ? { add: { label: 'Parar agentes…', icon: 'stop-circle' as const, run: () => { host.stopAgents!() } } } : {}),
+  }, host)
+}
+
+/** "Parar agentes": the funnel over the agents at work; a tap acts and the drawer stays (phone-stop.ts). */
+export function openStopFunnel(host: FunnelHost, o: Pick<Funnel<ChatItem>, 'key' | 'read' | 'tap' | 'head' | 'foot' | 'closed'>): void {
+  openFunnel<ChatItem>({
+    // The labels pinned in "Conversas" come first here too.
+    which: 'chats', ownCuts: true, uncounted: true, title: 'Parar agentes', placeholder: 'Buscar agente pelo nome', asleep: 'Dormindo',
+    lead: x => host.agentMark(x.ref) ?? dot(undefined), ...o,
   }, host)
 }

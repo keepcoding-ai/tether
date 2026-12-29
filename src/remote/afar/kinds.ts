@@ -56,3 +56,22 @@ export function pageOf<T>(rows: readonly T[], idOf: (r: T) => string, after: str
   }
   return { rows: out }
 }
+
+/**
+ * A list a device keeps, answered either way. Whole: by its pages, the first with the `mark` it was made at. To a device that gave
+ * back a mark (`since`): only what changed after it, the ids `gone`, and the mark it now holds; `more`: ask again with that one.
+ * The marks are those of the digest (./digest.ts). A list with `gone` is of what changed; one without is the whole.
+ */
+export interface ListSource { after?: string | undefined; mark?: string | undefined; news?: { mark: string; gone: readonly string[]; more?: true } | undefined }
+export function listOf<T>(name: string, rows: readonly T[], idOf: (r: T) => string, s: ListSource): Record<string, unknown> {
+  if (s.news) return { [name]: rows, gone: s.news.gone, mark: s.news.mark, ...(s.news.more ? { more: true } : {}) }
+  const p = pageOf(rows, idOf, s.after)
+  return { [name]: p.rows, ...(p.more ? { more: true } : {}), ...(s.after === undefined && s.mark !== undefined ? { mark: s.mark } : {}) }
+}
+
+/**
+ * Where an event of a list goes from and to, in marks: a device that holds `from` or later holds `mark` once it took it. `more`:
+ * another event of the same change follows, and only the last one moves the mark.
+ */
+export interface ListStep { from?: string; mark?: string; more?: true }
+export const stepOf = (s: ListStep): ListStep => (s.mark === undefined ? {} : { from: s.from!, mark: s.mark, ...(s.more ? { more: true as const } : {}) })

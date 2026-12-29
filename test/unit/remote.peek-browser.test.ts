@@ -343,6 +343,7 @@ describe('a photo through a real House', () => {
   test("tetherd's refusals by status: no app 0x08, not live 0x09, gone 0x06; an answer that is not a JPEG is refused", async () => {
     const cases: [unknown, number, string][] = [
       [new ReadError('refused', 'no-app'), RES_STATUS.noApp, 'no-app'],
+      [new ReadError('refused', 'extension-off'), RES_STATUS.failed, 'extension-off'],
       [new ReadError('refused', 'not-shown'), RES_STATUS.failed, 'not-shown'],
       [new ReadError('refused', 'unknown-pane'), RES_STATUS.notFound, 'unknown-pane'],
       [new ReadError('timeout'), RES_STATUS.failed, 'no-answer'],

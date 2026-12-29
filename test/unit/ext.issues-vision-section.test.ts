@@ -24,7 +24,7 @@ const ready = (description: string, whys: readonly (string | undefined)[] = WHYS
 const describeAs = (s: Scene, text: string): IssueEvent => { const e = s.set({ description: text } as never); s.description = text; return e }
 const vision = (r: ActsRig): FNode | undefined => r.el.querySelectorAll('.is-sec').find((e) => e.dataset.sec === 'vision')
 const did = (r: ActsRig, n: number): string => r.scene.items.deliverables[n]!.id
-const toggleOf = (r: ActsRig, id: string): FNode => r.by(r.row(id), '.is-vs')
+const listOf = (r: ActsRig, id: string): FNode | null => r.row(id).querySelector('.is-vd')
 const texts = (e: FNode, selector: string): string[] => e.querySelectorAll(selector).map((x) => x.textContent)
 
 /** A host that counts the texts painted. */
@@ -42,7 +42,7 @@ describe('the section', () => {
     assert.equal(v.querySelector('.is-sh')!.getAttribute('aria-expanded'), 'true')
     assert.equal(v.querySelector('.is-vwho')!.textContent, 'de você')
     assert.equal(v.querySelector('.is-vf')!.textContent, 'Anotar sem perder o que eu fazia.')
-    assert.deepEqual(v.querySelectorAll('.is-it').map((e) => [e.dataset.id, e.querySelector('.is-vn')!.textContent, e.querySelector('.is-vs')!.textContent]), [['v1', '1', '3 entregas'], ['v3', '3', '2 entregas'], ['v4', '4', 'sem entrega']])
+    assert.deepEqual(v.querySelectorAll('.is-it').map((e) => [e.dataset.id, e.querySelector('.is-vn')!.textContent, e.querySelector('.is-ie')!.textContent]), [['v1', '1', '3 entregas'], ['v3', '3', '2 entregas'], ['v4', '4', 'sem entrega']])
     assert.equal(r.by(r.row('v4'), '.is-vn').classList.contains('no'), true, 'dashed')
     assert.equal(r.by(r.row('v1'), '.is-vn').classList.contains('no'), false)
     assert.equal(v.querySelector('.is-vr')!.hidden, true)
@@ -90,47 +90,46 @@ describe('the section', () => {
     assert.equal(v.querySelector('.is-sh')!.getAttribute('aria-expanded'), 'false')
     assert.equal(v.querySelector('.is-sh')!.textContent, 'Visão3 tópicos, 1 sem entrega')
     assert.equal(v.querySelector('.is-sb')!.hidden, true)
-    assert.equal(v.querySelector('.is-v1')!.hidden, false)
-    assert.equal(v.querySelector('.is-v1')!.textContent, 'Anotar sem perder o que eu fazia.')
-    v.querySelector('.is-v1')!.fire('click')
+    assert.equal(v.querySelector('.is-sl')!.hidden, false)
+    assert.equal(v.querySelector('.is-sl')!.textContent, 'Anotar sem perder o que eu fazia.')
+    v.querySelector('.is-sl')!.fire('click')
     assert.equal(v.querySelector('.is-sb')!.hidden, false)
-    assert.equal(v.querySelector('.is-v1')!.hidden, true)
+    assert.equal(v.querySelector('.is-sl')!.hidden, true)
   })
 
   test('a small issue has the section with its head, folds it too, and stays small', async () => {
     const r = await setupActs(ready(VISION, ['v1']))
     assert.equal(r.pane.snapshot().light, true)
-    assert.deepEqual(texts(r.el, '.is-sh-t'), ['Visão'], 'no other head')
+    assert.deepEqual(texts(r.el, '.is-sh-t'), ['Visão', 'Entregáveis'])
     vision(r)!.querySelector('.is-sh')!.fire('click')
     assert.equal(vision(r)!.querySelector('.is-sb')!.hidden, true)
   })
 })
 
 describe('between a topic and its deliverables', () => {
-  test('the count opens the list under the topic alone: no other row is redone; a topic with none says so', async () => {
+  test('the line opens the list under the topic alone: no other row is redone; a topic with none has nothing to open', async () => {
     const c = counting()
     const r = await setupActs(ready(VISION), { host: c.host })
     const painted = c.painted.length
-    toggleOf(r, 'v3').fire('click')
+    r.head('v3').fire('click')
     assert.equal(c.painted.length, painted, 'no text painted again')
-    assert.equal(toggleOf(r, 'v3').getAttribute('aria-expanded'), 'true')
-    const open = r.row('v3').parent!.querySelector('.is-vd')!
+    assert.equal(r.head('v3').getAttribute('aria-expanded'), 'true')
+    const open = listOf(r, 'v3')!
     assert.deepEqual(texts(open, '.is-vd-t'), ['Entrega 2', 'Entrega 4'])
     assert.deepEqual(texts(open, '.is-vd-w'), ['a fazer', 'a fazer'])
-    toggleOf(r, 'v4').fire('click')
-    assert.equal(r.row('v4').parent!.querySelector('.is-vd')!.textContent, 'Nenhuma entrega cuida deste tópico por enquanto.')
-    toggleOf(r, 'v3').fire('click')
-    assert.equal(r.row('v3').parent!.querySelector('.is-vd'), null)
+    assert.deepEqual([r.head('v4').tag, r.head('v4').getAttribute('aria-expanded'), listOf(r, 'v4')], ['div', null, null])
+    r.head('v3').fire('click')
+    assert.equal(listOf(r, 'v3'), null)
   })
 
   test('one of them leads to its row, opening the folded section; its topic leads back', async () => {
     const r = await setupActs(ready(VISION))
     r.el.querySelectorAll('.is-sh').find((h) => h.dataset.sec === 'deliv')!.fire('click')
-    toggleOf(r, 'v3').fire('click')
-    r.row('v3').parent!.querySelector('.is-vd')!.querySelector('[data-go]')!.fire('click')
+    r.head('v3').fire('click')
+    listOf(r, 'v3')!.querySelector('[data-go]')!.fire('click')
     const row = r.row(did(r, 1))
     assert.ok(row.classList.contains('hit') && row.scrolled.length === 1)
-    assert.ok(doc.activeElement === row, 'the keyboard goes along')
+    assert.ok(doc.activeElement === r.head(did(r, 1)), 'the keyboard goes along')
     vision(r)!.querySelector('.is-sh')!.fire('click')
     row.querySelectorAll('.is-svb').find((b) => b.dataset.go === 'v3')!.fire('click')
     assert.ok(r.row('v3').classList.contains('hit'))
@@ -183,14 +182,14 @@ describe('what a change redoes', () => {
     const c = counting()
     const r = await setupActs(ready(VISION), { host: c.host })
     const before = r.rows()
-    toggleOf(r, 'v1').fire('click')
-    const list = r.row('v1').parent!.querySelector('.is-vd')
+    r.head('v1').fire('click')
+    const list = listOf(r, 'v1')
     const painted = c.painted.length
     r.daemon.emit(describeAs(r.scene, VISION.replace('Acho depois', 'Acho pelo que lembro')))
     await tick()
     assert.deepEqual(c.painted.slice(painted).sort(), ['Acho pelo que lembro', 'Entrega 2', 'Entrega 4', 'dá para usar já'])
     assert.ok(r.rows().length === before.length && r.rows().every((e, i) => e === before[i]), 'the same rows')
-    assert.ok(r.row('v1').parent!.querySelector('.is-vd') === list, 'the open topic was not redone')
+    assert.ok(listOf(r, 'v1') === list, 'the open topic was not redone')
     assert.match(r.row(did(r, 3)).textContent, /Acho pelo que lembro/)
   })
 

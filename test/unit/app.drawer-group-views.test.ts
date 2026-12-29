@@ -38,7 +38,7 @@ interface DrawerLike { current: ReturnType<typeof fakeDesk>; set: Pick<DeskSet, 
 function drawerWith(desk: ReturnType<typeof fakeDesk>, saved: Record<string, unknown> = {}): DrawerLike {
   const info = { id: 'drawer', name: 'Gaveta', color: 'blue' }
   const mounted = new Map([['drawer', { desk }]])
-  const set = Object.assign(Object.create(DeskSet.prototype) as object, {
+  const set = Object.assign(Object.create(DeskSet.prototype) as object, { waiting: new Map(),
     row: [{ id: 'desk-1', name: 'Mesa 1', color: 'blue' }], activeId: 'desk-1', seq: 1, mru: ['desk-1'],
     system: new Map([['drawer', info]]), drawerIds: new Set(['drawer']), mounted, saved,
     paint: () => {},
@@ -108,7 +108,7 @@ describe('a group in a system desk keeps its view in the saved file', () => {
   test('DeskSet.toJSON writes groupViews and collapsed of a system desk', () => {
     const desk = fakeDesk()
     desk.groupViews.set('frame-1', '4', 'vertical')
-    const set = Object.assign(Object.create(DeskSet.prototype) as object, {
+    const set = Object.assign(Object.create(DeskSet.prototype) as object, { waiting: new Map(),
       row: [], activeId: 'sys', seq: 1, drawerIds: new Set(),
       system: new Map([['sys', { id: 'sys', name: 'Sistema' }]]),
       mounted: new Map([['sys', { desk }]]),

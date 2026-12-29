@@ -189,7 +189,7 @@ test('every channel is read, a pass at a time and one after the other, but not o
   }
   const ui = {
     daemon: { request, onEvent: () => ({ dispose() {} }), retrier: () => ({ failed: () => false, succeeded() {}, dispose() {} }) },
-    settings: { get: () => ME }, panes: { find: () => undefined }, test: { expose() {} },
+    settings: { get: () => ME }, panes: { find: () => undefined, deskOf: () => undefined }, test: { expose() {} },
   } as unknown as Parameters<typeof createMarks>[0]
   const marks = createMarks(ui, { list: () => list, refresh: async () => { refreshes++; return list } })
   const settle = (): Promise<void> => new Promise(r => setImmediate(r))
@@ -221,11 +221,13 @@ test('from afar the house counts every channel in one answer; only a channel on 
     const heard = new Map<string, (e: unknown) => void>()
     const ui = {
       daemon: { request, onEvent: (n: string, l: (e: unknown) => void) => { heard.set(n, l); return { dispose() {} } }, onConnected: (l: () => void) => { connected = l; return { dispose() {} } }, retrier: () => ({ failed: () => false, succeeded() {}, dispose() {} }) },
-      settings: { get: () => ME }, panes: { find: () => undefined }, test: { expose() {} },
+      settings: { get: () => ME }, panes: { find: () => undefined, deskOf: () => undefined }, test: { expose() {} },
     } as unknown as Parameters<typeof createMarks>[0]
     const marks = createMarks(ui, { list: () => list, refresh: async () => list })
     const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) { await new Promise(r => setImmediate(r)); t.mock.timers.tick(1000) } }
+    assert.equal(marks.counted, false, 'nothing came: a zero is not known to be one')
     await settle()
+    assert.equal(marks.counted, true)
     assert.deepEqual(asked, ['marks'])
     assert.deepEqual([marks.totals(), marks.firstCall('c9')?.text], [{ unread: 540, toMe: 360 }, 'a: b'])
     heard.get('line')!({ channelId: 'c9', line: say(9, 'a1') })

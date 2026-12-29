@@ -1,10 +1,12 @@
-// The pace of this device's requests, below what the house takes from one device (src/remoted/limits.ts: 120 requests and 30
+// The pace of this device's requests, below what a house of before takes from one device (120 requests and 30
 // gestures in a sliding minute, all its sessions together; 16 at once a session; 6 handshakes a minute per ticket). Over those the
 // house refuses, and closes the session of a device that insists: so nothing leaves here that would pass them.
 //   - Three ranks: what the person does (and who needs her), what the screen in front of her reads, and the rest. The rest has a small share of its own
 //     and never takes the last requests of the minute: those are always there for the other two.
 //   - The house counts per device, so the count is kept in the browser's storage: a reload, another tab and a new session go on
 //     from it. Without storage it is this page's alone.
+//   - A house that puts the requests in a line of its own, by what matters, says so in its digest (`queues`): then nothing is counted
+//     here, only how many are on their way. Until it says so, and again after a refusal for the limit, it is taken for one of before.
 // Keys typed and chunks of files have limits of their own at the house: they do not come here (./live.ts).
 // Pure: the clock, the timer and the storage are given.
 
@@ -17,6 +19,8 @@ export const PACE = {
   rest: 25, restUnder: 70,
   gestures: 26,
   inFlight: 8, restInFlight: 2,
+  /** With a house that queues; under the 16 at once of a session, with room for the keys and the chunks. */
+  queuedInFlight: 12, queuedRestInFlight: 6,
   /** Handshakes a minute. */
   dials: 5,
   /** After a refusal for the limit nothing leaves for this long, doubled while it goes on. */
@@ -52,6 +56,8 @@ export class Pace {
   #holdMs: number = PACE.holdMs
   /** The last answer was a refusal for the limit: one request at a time until one passes. */
   #refused = false
+  /** The house keeps the line itself. */
+  #queued = false
   #timer: unknown
 
   constructor(house: string, d: PaceDeps = {}) {
@@ -75,6 +81,7 @@ export class Pace {
     this.#flying--
     if (rank === 'rest') this.#restFlying--
     if (refused) {
+      this.#queued = false
       // Those that were together with it are refused with it: one wait for all.
       if (this.#heldUntil <= this.#now()) {
         this.#heldUntil = this.#now() + this.#holdMs
@@ -82,6 +89,15 @@ export class Pace {
       }
       this.#refused = true
     } else if (this.#heldUntil <= this.#now()) { this.#refused = false; this.#holdMs = PACE.holdMs }
+    this.wake()
+  }
+
+  get queues(): boolean { return this.#queued }
+
+  /** Whether the house itself puts the requests in line. */
+  queued(on: boolean): void {
+    if (on === this.#queued) return
+    this.#queued = on
     this.wake()
   }
 
@@ -134,7 +150,9 @@ export class Pace {
 
   /** Milliseconds until `t` may go; Infinity: once an answer comes. */
   #wait(t: Turn, book: Book, now: number): number {
-    if (this.#flying >= (this.#refused ? 1 : PACE.inFlight) || (t.rank === 'rest' && this.#restFlying >= PACE.restInFlight)) return Infinity
+    const q = this.#queued
+    if (this.#flying >= (this.#refused ? 1 : q ? PACE.queuedInFlight : PACE.inFlight) || (t.rank === 'rest' && this.#restFlying >= (q ? PACE.queuedRestInFlight : PACE.restInFlight))) return Infinity
+    if (q) return this.#heldUntil - now
     return Math.max(
       this.#heldUntil - now,
       room(book.all, t.rank === 'act' ? PACE.all : t.rank === 'screen' ? PACE.reads : PACE.restUnder, now),

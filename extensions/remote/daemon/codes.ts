@@ -20,10 +20,9 @@ export const CODE_CONFIRM_TRIES = 5
 
 /**
  * What the status says of the key, never the key: `none`, the person never confirmed one; `removed`, there was one (or its
- * file cannot be used); `on`. `pendingUntil`: a new one waits for its first code until then, whatever the state.
- * `blockedUntil`: too many wrong codes from afar. Both Unix ms.
+ * file cannot be used); `on`. `pendingUntil` (Unix ms): a new one waits for its first code until then, whatever the state.
  */
-export interface CodeStatus { state: 'none' | 'removed' | 'on'; madeAt?: string; blockedUntil?: number; pendingUntil?: number }
+export interface CodeStatus { state: 'none' | 'removed' | 'on'; madeAt?: string; pendingUntil?: number }
 /** The answer of `code.new`: the URI IS the key, for the QR of the screen that asked, this once. */
 export interface CodeMade { uri: string; expiresAt: number }
 export type CodeConfirmed = { confirmed: true } | { confirmed: false; why: 'wrong' | 'over'; triesLeft: number }
@@ -82,7 +81,7 @@ export class CodeStore {
     const pending = p ? { pendingUntil: p.expiresAt } : {}
     const f = this.#file
     if (!f) return { state: this.#had ? 'removed' : 'none', ...pending }
-    return { state: 'on', madeAt: f.madeAt, ...(f.tries.house.until > this.#d.now() ? { blockedUntil: f.tries.house.until } : {}), ...pending }
+    return { state: 'on', madeAt: f.madeAt, ...pending }
   }
 
   /** `code.new`: a key that waits for its first code, beside the one in use. Another that waited is over. */
@@ -144,14 +143,19 @@ export class CodeStore {
     await this.#save({ ...f, lastStep: a.step, tries: { ...f.tries, devices } })
   }
 
-  async wrong(a: Extract<PortalAsk, { ask: 'code-wrong' }>): Promise<void> {
+  /** `code-wrong`: the tries as the portal counted them. True: the portal warns of this device anew (src/remoted/codes.ts). */
+  async wrong(a: Extract<PortalAsk, { ask: 'code-wrong' }>): Promise<boolean> {
     const f = this.#inUse(a.keyId)
     if (!isDeviceTries(a.tries) || !isHouseTries(a.house)) throw new Error('tries malformed')
+    const mark = a.house.warned?.[a.deviceId]
+    const guessing = mark !== undefined && mark !== f.tries.house.warned?.[a.deviceId]
+    const warned = Object.fromEntries(Object.entries(a.house.warned ?? {}).filter(([id]) => this.#d.known(id)))
     const devices = Object.fromEntries(Object.entries({ ...f.tries.devices, [a.deviceId]: { wrong: a.tries.wrong, until: a.tries.until } }).filter(([id]) => this.#d.known(id)))
-    await this.#save({ ...f, tries: { devices, house: { at: a.house.at.map((x) => ({ t: x.t, device: x.device })), until: a.house.until, level: a.house.level, ...(a.house.by ? { by: a.house.by } : {}) } } })
+    await this.#save({ ...f, tries: { devices, house: { at: a.house.at.map((x) => ({ t: x.t, device: x.device })), until: a.house.until, level: a.house.level, ...(a.house.by ? { by: a.house.by } : {}), ...(Object.keys(warned).length ? { warned } : {}) } } })
+    return guessing
   }
 
-  /** A device was revoked: its guesses go, and the block it caused (the portal does the same in its memory). */
+  /** A device was revoked: its guesses go (the portal does the same in its memory). */
   async forget(deviceId: string): Promise<void> {
     if (this.#file) await this.#save({ ...this.#file, tries: triesWithout(this.#file.tries, deviceId) })
   }

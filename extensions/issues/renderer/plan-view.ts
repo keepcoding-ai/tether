@@ -10,14 +10,17 @@
 // more: the positions of the rows drawn (they correct the guesses, and give the scroll what keeps the row the person is
 // looking at where it was). That last reading is the layout the frame was going to do anyway, done once however many rows changed.
 import { icon } from '../../../app/renderer/icons.ts'
+import type { IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { PlanView } from '../plan-walk.ts'
+import { BlocksInSight, type Blocks } from './blocks.ts'
 import { sameData } from './doc-rules.ts'
+import type { Foldable } from './fold-parts.ts'
 import { flashArrivals, sameNews } from './news-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
 import { STATE_ICON, newsRing } from './marks.ts'
 import {
-  extentKey, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, spanAt, toggleFold, topsOf, WINDOW_OVER,
-  NO_MARKS, type HoldMarks, type MilestoneRow, type Piece, type PlanFolds, type PlanList, type PlanRow, type RowSays, type RowSpan, type Space, type TaskRow,
+  extentKey, foldEverything, foldState, isFold, OVERSCAN, piecesOf, planRows, reveal, rowAfter, rowDescription, rowName, spanAt, toggleFold, topsOf, WINDOW_OVER,
+  NO_MARKS, type HoldMarks, type MilestoneRow, type Piece, type PlanFolds, type PlanInside, type PlanList, type PlanRow, type RowSays, type RowSpan, type Space, type TaskRow,
 } from './plan-rows.ts'
 import { IMPEDE } from '../words.ts'
 
@@ -43,6 +46,8 @@ export interface PlanViewOptions {
   writing?(): readonly string[]
   /** A row was made or repainted (not a run of finished ones): the row's own parts for whoever adds a sign or a block to it. */
   onRow?(row: PlanRowHook): void
+  /** The markdown blocks: a task's opens and closes with its row. Absent, a block alone is nothing to open and only its sign shows it. */
+  blocks?: Pick<Blocks, 'show' | 'close' | 'elementOf' | 'open' | 'onDidFold'>
 }
 
 /** What the plan gives a row's decorator: the row's element, the box of its signs, whether the item has a block, and where a block goes (under the row). */
@@ -57,10 +62,10 @@ function el(tag: string, className: string, ...children: (Node | string)[]): HTM
 const classed = (svg: SVGSVGElement, name: string): SVGSVGElement => { svg.classList.add(name); return svg }
 const caret = (open: boolean): SVGSVGElement => classed(icon(open ? 'caret-down' : 'caret-right'), 'pa-car')
 
-/** One row drawn. `card` (and its `body`) only for a milestone. */
-interface Drawn { row: PlanRow; element: HTMLElement; main: HTMLElement; actions?: HTMLElement; card?: HTMLElement; body?: HTMLElement; why?: HTMLElement }
+/** One row drawn. `card` (and its `body`) only for a milestone; `inside` (the reason, what holds it) only for an open task. */
+interface Drawn { row: PlanRow; element: HTMLElement; main: HTMLElement; actions?: HTMLElement; card?: HTMLElement; body?: HTMLElement; why?: HTMLElement; inside?: HTMLElement }
 
-export class PlanAccordion {
+export class PlanAccordion implements Foldable {
   private readonly o: PlanViewOptions
   private view: PlanView | undefined
   private light = false
@@ -84,9 +89,21 @@ export class PlanAccordion {
   private flash = new Set<string>()
   private watching: { resize: ResizeObserver; spaces: IntersectionObserver } | undefined
   private disposed = false
+  /** The blocks of the open rows still to be seen. */
+  private readonly inSight: BlocksInSight | undefined
+  /** Open tasks whose block she closed by its sign or menu: the rest of the row stays open without it. */
+  private readonly quiet = new Set<string>()
+  private readonly sub: IDisposable | undefined
+  /** `foldState` of this plan, these folds and these marks. */
+  private state: { view: PlanView; folds: PlanFolds; marks: HoldMarks; light: boolean; is: { has: boolean; open: boolean } } | undefined
 
   constructor(options: PlanViewOptions) {
     this.o = options
+    const { blocks } = options
+    if (blocks) {
+      this.inSight = new BlocksInSight((id) => { blocks.show(id) })
+      this.sub = blocks.onDidFold((id, open) => { this.blockFolded(id, open) })
+    }
     this.openFolds = options.folds ?? {}
     this.visible = options.visible ?? true
     const { root } = options
@@ -97,6 +114,31 @@ export class PlanAccordion {
   }
 
   get folds(): PlanFolds { return this.openFolds }
+
+  private get inside(): PlanInside { return { marks: this.marks, blocks: this.o.blocks !== undefined } }
+
+  private foldsNow(): { has: boolean; open: boolean } {
+    const { view, openFolds: folds, marks, light } = this
+    if (!view) return { has: false, open: false }
+    const s = this.state
+    if (s && s.view === view && s.folds === folds && s.marks === marks && s.light === light) return s.is
+    const is = foldState(view, folds, light, this.inside)
+    this.state = { view, folds, marks, light, is }
+    return is
+  }
+  hasFolds(): boolean { return this.foldsNow().has }
+  anyOpen(): boolean { return this.foldsNow().open }
+
+  /** Everything open, or everything closed. A block that could not be saved stays open, with its row. */
+  foldAll(open: boolean): void {
+    const { view } = this
+    if (!view || this.disposed) return
+    this.quiet.clear()
+    this.keepFolds(foldEverything(view, open, this.light, this.inside))
+    this.redraw()
+    if (!open) for (const id of this.o.blocks?.open ?? []) if (view.at.has(id)) this.closeBlock(id)
+    this.o.onShown?.()
+  }
 
   /** The plan as it is now. `ids`: the items that changed (doc-rules `Applied.ids`; those of other sections do not matter here). */
   update(view: PlanView, ids: readonly string[], light = false, news: ReadonlySet<string> = this.news, again?: ReadonlySet<string>, marks: HoldMarks = NO_MARKS): void {
@@ -146,7 +188,7 @@ export class PlanAccordion {
   reveal(id: string): boolean {
     if (this.disposed || !this.view?.at.has(id)) return false
     if (!this.visible) { this.asked = id; return true }
-    const folds = reveal(this.view, this.openFolds, id)
+    const folds = reveal(this.view, this.openFolds, id, this.inside)
     this.active = id
     if (folds !== this.openFolds) { this.keepFolds(folds); this.relist(new Set(), undefined, id) }
     else this.draw({ with: id })
@@ -165,6 +207,8 @@ export class PlanAccordion {
     if (this.disposed) return
     this.disposed = true
     this.unwatch()
+    this.sub?.dispose()
+    this.inSight?.dispose()
     for (const [type, on] of this.handlers) this.o.root.removeEventListener(type, on)
     this.o.root.replaceChildren()
     this.drawn.clear()
@@ -193,8 +237,52 @@ export class PlanAccordion {
    */
   private foldsToDraw(view: PlanView, shut: PlanRow | undefined): PlanFolds {
     let folds = this.openFolds
-    for (const id of this.o.writing?.() ?? []) if (this.ownIndex(id) !== undefined && !(shut && holds(view, shut, id))) folds = reveal(view, folds, id)
+    for (const id of this.o.writing?.() ?? []) if (this.ownIndex(id) !== undefined && !(shut && holds(view, shut, id))) folds = reveal(view, folds, id, this.inside)
+    // An item that got its first block on show has it open already: its row is drawn open too, until she folds it.
+    for (const id of this.o.blocks?.open ?? []) if (folds[id] === undefined && isTask(view, id)) folds = { ...folds, [id]: true }
     return folds
+  }
+
+  /** The rows again after a change of the folds, at once or when the tab is back in sight. */
+  private redraw(hold?: string, shut?: PlanRow): void {
+    if (this.visible) this.relist(new Set(), hold, undefined, shut)
+    else this.stale = true
+  }
+
+  // ---- the blocks of the tasks -------------------------------------------------------------
+
+  /** The row opens and closes with its block, whoever moved it. A milestone's block has only its sign: what the milestone opens is its tasks. */
+  private blockFolded(id: string, open: boolean): void {
+    const { view } = this
+    if (!view || this.disposed || !isTask(view, id)) return
+    this.inSight?.drop(id)
+    if (open) { this.quiet.delete(id); this.unfold(id); return }
+    const { item, kids } = view.nodes[view.at.get(id)!]!
+    if (kids > 0 || item.why || this.marks.has(id)) { if (this.openFolds[id] !== false) this.quiet.add(id) } else if (this.openFolds[id] !== false) this.keepFolds({ ...this.openFolds, [id]: false })
+    const row = this.drawn.get(id)?.row
+    // It was drawn open only because its block was being written.
+    if (row?.kind === 'task' && row.open && this.openFolds[id] === false) this.redraw(id)
+  }
+
+  private unfold(id: string): void {
+    if (!this.view) return
+    const folds = reveal(this.view, this.openFolds, id, this.inside)
+    if (folds === this.openFolds) return
+    this.keepFolds(folds)
+    this.redraw(id)
+  }
+
+  /** Closing saves what is being written; what could not be saved keeps the block, and the row opens again with it. */
+  private closeBlock(id: string): void {
+    const { blocks } = this.o
+    if (!blocks?.elementOf(id)) return
+    void blocks.close(id).then(() => { if (!this.disposed && blocks.elementOf(id)) this.unfold(id) })
+  }
+
+  /** The block of an open task waits for its row to be seen. */
+  private lookFor({ row, element }: Drawn): void {
+    if (row.kind === 'task' && row.open && row.block && !this.quiet.has(row.key) && !this.o.blocks?.elementOf(row.key)) this.inSight?.want(row.key, element)
+    else this.inSight?.drop(row.key)
   }
 
   /** The rows again, from the plan and the folds. `hold`: the row that must not move (what was folded); else the first in view. `shut`: the row she folds. */
@@ -203,7 +291,7 @@ export class PlanAccordion {
     if (!view) return
     this.stale = false
     const old = this.list
-    this.list = planRows(view, this.foldsToDraw(view, shut), this.light, this.news, this.marks)
+    this.list = planRows(view, this.foldsToDraw(view, shut), this.light, this.news, this.marks, this.o.blocks !== undefined)
     this.o.root.classList.toggle('light', this.light)
     const focused = this.o.root.contains(document.activeElement)
     if (this.active !== undefined && this.ownIndex(this.active) === undefined) {
@@ -350,6 +438,7 @@ export class PlanAccordion {
       if (keep.has(key)) continue
       ;(d.card ?? d.element).remove()
       this.drawn.delete(key)
+      this.inSight?.drop(key)
       if (this.hit === key) this.hit = undefined
     }
     for (const [key, e] of this.spaces) if (!spaces.has(key)) { this.watching?.spaces.unobserve(e); e.remove(); this.spaces.delete(key) }
@@ -368,6 +457,7 @@ export class PlanAccordion {
       element.setAttribute('role', 'treeitem')
       element.tabIndex = -1
       element.dataset.key = row.key
+      element.dataset.line = ''
       d = { row, element, main }
       if (row.kind !== 'run') {
         d.actions = this.o.strips.make(row.key)
@@ -383,6 +473,7 @@ export class PlanAccordion {
       const { element, card } = d
       this.o.onRow({ id: row.key, element, actions: d.actions, block: row.block === true, mount: (node) => { if (card) element.after(node); else element.append(node) } })
     }
+    if (touched) this.lookFor(d)
     return d
   }
 
@@ -409,7 +500,7 @@ export class PlanAccordion {
       main.replaceChildren(caret(row.open), classed(STATE_ICON.done(), 'pa-g'), ...(row.news ? [newsRing()] : []), el('b', '', row.label), ...(row.open ? [] : [el('span', 'pa-peek', row.peek)]))
       return
     }
-    element.className = `it pa-r pa-${row.state}${row.kind === 'task' ? ' pa-t' : ''}${hit}`
+    element.className = `it pa-r pa-${row.state}${row.kind === 'task' ? ` pa-t${row.open === false ? ' shut' : ''}` : ''}${hit}`
     if (row.kind === 'milestone') this.paintMilestone(d, row)
     else this.paintTask(d, row)
   }
@@ -447,22 +538,34 @@ export class PlanAccordion {
     else d.element.style.removeProperty('--pa-in')
     const text = el('span', 'pa-tx')
     if (row.news) text.append(newsRing())
-    if (row.open === undefined) text.append(this.o.linkify(row.text))
-    else {
-      const title = el('span', 'pa-tt', this.o.linkify(row.text), el('span', 'pa-n', `${row.counts!.done}/${row.counts!.all}`), caret(row.open))
-      title.dataset.fold = ''
-      text.append(title, ...row.says.map(says))
-    }
+    text.append(el('span', 'pa-tt', this.o.linkify(row.text)), ...(row.counts ? [el('span', 'pa-n', `${row.counts.done}/${row.counts.all}`)] : []), ...row.says.map(says))
+    // One line while closed: the whole of it is in the tip.
+    if (row.open === false) text.title = row.text
     d.main.className = row.mark ? 'pa-main marked' : 'pa-main'
+    if (row.open === undefined) delete d.main.dataset.fold
+    else d.main.dataset.fold = ''
+    d.main.replaceChildren(
+      ...(row.open === undefined ? [] : [caret(row.open)]), classed(STATE_ICON[row.state](), 'pa-g'), text,
+      ...(row.word ? [Object.assign(el('span', 'pa-st', row.word), { title: row.word })] : []),
+    )
+    this.paintInside(d, row)
+  }
+
+  /** What an open task says under its line: what holds it, else its reason. Its block goes after it (blocks.ts). */
+  private paintInside(d: Drawn, row: TaskRow): void {
+    if (!row.open || (!row.mark && !row.why)) {
+      d.inside?.remove()
+      delete d.inside
+      return
+    }
+    if (!d.inside) { d.inside = el('div', 'pa-in'); d.element.insertBefore(d.inside, d.main.nextElementSibling) }
+    if (!row.mark) { d.inside.replaceChildren(el('span', 'pa-why', this.o.linkify(row.why!))); return }
     // Taken by the list that holds the plan (sections.ts), which knows where the block is.
-    if (row.mark) {
-      const b = Object.assign(el('button', 'pa-why pa-see', row.mark) as HTMLButtonElement, { type: 'button', title: IMPEDE.see })
-      b.dataset.see = row.key
-      b.setAttribute('aria-label', `${IMPEDE.see}: ${row.mark}`)
-      b.tabIndex = this.active === row.key ? 0 : -1
-      text.append(b)
-    } else if (row.why) text.append(el('span', 'pa-why', this.o.linkify(row.why)))
-    d.main.replaceChildren(classed(STATE_ICON[row.state](), 'pa-g'), text, ...(row.word ? [Object.assign(el('span', 'pa-st', row.word), { title: row.word })] : []))
+    const b = Object.assign(el('button', 'pa-why pa-see', row.mark) as HTMLButtonElement, { type: 'button', title: IMPEDE.see })
+    b.dataset.see = row.key
+    b.setAttribute('aria-label', `${IMPEDE.see}: ${row.mark}`)
+    b.tabIndex = this.active === row.key ? 0 : -1
+    d.inside.replaceChildren(b)
   }
 
   // ---- gestures -----------------------------------------------------------------------------
@@ -478,7 +581,7 @@ export class PlanAccordion {
       const index = k === key ? 0 : -1
       if (d.element.tabIndex !== index) d.element.tabIndex = index
       if (d.actions) this.o.strips.tab(d.actions, index)
-      if (d.row.kind === 'task' && d.row.mark) { const see = d.main.querySelector<HTMLElement>('.pa-see'); if (see) see.tabIndex = index }
+      if (d.row.kind === 'task' && d.row.mark && d.inside) (d.inside.firstElementChild as HTMLElement).tabIndex = index
     }
   }
 
@@ -488,7 +591,12 @@ export class PlanAccordion {
     this.keepFolds(toggleFold(this.view, this.openFolds, row))
     this.active = row.key
     this.relist(new Set(), row.key, undefined, opens ? undefined : row)
+    this.quiet.delete(row.key)
     if (opens) this.drawn.get(row.key)?.body?.classList.add('in')
+    // A milestone's block has only its sign: it stays with the card.
+    if (!opens) { if (row.kind === 'task') this.closeBlock(row.key) }
+    // She opened this one: its block comes now, with no wait for the row to be seen.
+    else if (row.kind === 'task' && row.block) this.o.blocks?.show(row.key)
     this.o.onShown?.()
   }
 
@@ -531,18 +639,22 @@ export class PlanAccordion {
     if (index === undefined || !row) return
     // On a link or on the sign, Enter and Space are theirs.
     const inside = (e.target as HTMLElement).dataset.key === undefined
+    const last = this.list.rows.length - 1
+    // At the edge of the plan the arrows are left alone: the list around it (line-keys.ts) goes on from here.
     switch (e.key) {
-      case 'ArrowDown': this.go(index + 1); break
-      case 'ArrowUp': this.go(index - 1); break
-      case 'Home': this.go(0); break
-      case 'End': this.go(this.list.rows.length - 1); break
+      case 'ArrowDown': if (index === last) return; this.go(index + 1); break
+      case 'ArrowUp': if (index === 0) return; this.go(index - 1); break
+      // The first and the last line are the page's, not the plan's. The plan may be what ends the page: its last row is drawn, to be found there.
+      case 'Home': return
+      case 'End': if (!this.drawn.has(this.list.rows[last]!.key)) this.draw({ with: this.list.rows[last]!.key }); return
       case 'ArrowRight':
         if (row.open === false) this.toggle(row)
-        else if (row.open) this.go(index + 1)
+        else if (row.open) { if (index === last) return; this.go(index + 1) }
         break
       case 'ArrowLeft':
         if (row.open) this.toggle(row)
-        else if (row.up !== undefined) this.go(this.list.at.get(row.up) ?? index)
+        else if (row.up === undefined) return
+        else this.go(this.list.at.get(row.up) ?? index)
         break
       case 'Enter': case ' ':
         if (inside || !isFold(row)) return
@@ -580,13 +692,17 @@ const says = (s: RowSays): HTMLElement => el('span', `pa-ln ${s.state}`,
   el('b', '', `${s.label}${s.more > 0 ? ` ${s.more + 1}` : ''}`), ` ${s.text}`,
   ...(s.why ? [el('span', '', `: ${s.why}`)] : []), ...(s.more > 0 ? [el('span', '', ` e mais ${s.more}`)] : []))
 
-/** Folding this row hides the item: one of a run, or under one of it, or under the group. */
+/** Folding this row hides what is written on the item: it is the row's own, one of a run, or under one of them. */
 function holds(view: PlanView, row: PlanRow, id: string): boolean {
   const own = row.kind === 'run' ? row.ids : [row.key]
-  for (let cur: string | undefined = id; cur !== undefined; cur = view.nodes[view.at.get(cur) ?? -1]?.item.parent) {
-    if (own.includes(cur) && (cur !== id || row.kind === 'run')) return true
-  }
+  for (let cur: string | undefined = id; cur !== undefined; cur = view.nodes[view.at.get(cur) ?? -1]?.item.parent) if (own.includes(cur)) return true
   return false
+}
+
+/** An item of the plan drawn as a task: all but the milestones. */
+function isTask(view: PlanView, id: string): boolean {
+  const node = view.nodes[view.at.get(id) ?? -1]
+  return node !== undefined && !(node.depth === 1 && node.kids > 0)
 }
 
 /** The children of `parent` become these, in this order; one already in its place is not moved (a move would take the focus from it). */

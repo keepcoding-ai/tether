@@ -14,6 +14,7 @@
 // How tetherd knows the app left: the lease. The open app renews it every LEASE_MS; a tree not renewed for STALE_MS is
 // the app's last (the app closed, crashed or hangs). No connection hook is needed, and a reload simply publishes again.
 import { toDisposable, type IDisposable } from '../../app/shared/vscode-lifecycle.ts'
+import { readExtensionsSettings } from '../../app/shared/vscode-configuration-registry.ts'
 import { remoteBenchOn } from '../../src/core/paths.ts'
 import { DoorError } from '../../src/daemon/door/port.ts'
 import type { TetherDaemon } from '../../src/daemon/ext-api.ts'
@@ -34,6 +35,7 @@ import {
 import { knownFolders, type KnownFolder } from '../../src/remote/folders.ts'
 import { SHOT_APP_CODES, SHOT_BRIDGE_MS, SHOT_EVENT, SHOT_REQUEST, shotOf, shotRequestArgs, type ShotCode, type ShotEvent, type ShotRequest } from '../../src/remote/peek-browser.ts'
 import { join } from 'node:path'
+import { EXT_ID } from './manifest.ts'
 import type { RegencyInput } from './model.ts'
 import {
   isLive, publishedTreeOf, regencyViewOf, signatureOf, STALE_MS, TREE_CHANGED as EVT_CHANGED, TREE_MAX_BYTES, TREE_REQ as REQ,
@@ -144,7 +146,8 @@ export class TreeKeeper {
 //      only a claim tetherd accepts lets the app act (so an act tetherd gave up on never runs, and nothing waits for an app
 //      that opens later: no claim in time is `no-app`, nothing kept);
 //   2. the app does it as its own gesture and answers `act.done { ask, ok, ... }` within the bridge's wait, else `no-answer`.
-// No app holding the tree's lease: `no-app` at once. One act at a time per target (a desk, a pane, a slot), and at most
+// The Regency off by the person's choice (this half runs for `remote`, the app's half does not): `extension-off` at once, the app
+// open or not. No app holding the tree's lease: `no-app` at once. One act at a time per target (a desk, a pane, a slot), and at most
 // APP_ACTS_PENDING_MAX waiting: `busy`. Memory: one entry and one timer per act waiting, bounded by that ceiling.
 
 /** How long the app has to claim an act: past it, there is no app to do it (`no-app`). */
@@ -161,6 +164,8 @@ export interface ActBridgeDeps {
   slots: Pick<DoorSlots, 'get' | 'userFree' | 'start'> & Partial<Pick<DoorSlots, 'list'>>
   /** The ceilings on what is made from afar (RR5 M-2): a wake of a slot made from afar holds the live one. Absent, AFAR_CAPS. */
   caps?: AfarCaps
+  /** Whether the person has the Regency on now: off, the app does nothing of this bridge. Absent: on. */
+  on?: () => boolean
   /** Whether an app holds the tree's lease now, and its connection (an answer comes only from it). */
   app: () => { live: boolean; conn?: number }
   emit: (name: string, payload: unknown) => void
@@ -225,6 +230,7 @@ export class ActBridge {
       } finally { woke() }
       return { state: 'done' }
     }
+    this.#needsRegency()
     if (!this.#d.app().live || !map) refuseAct('no-app', 'o app não está aberto; nada foi feito')
     // The slots the act runs again hold their places from the conference to the app's answer (the desk's panes, a reopened
     // session); nothing is awaited between the count and the hold.
@@ -248,6 +254,10 @@ export class ActBridge {
       deskId = out.deskId
       return out
     } finally { made?.(deskId); woke?.() }
+  }
+
+  #needsRegency(): void {
+    if (this.#d.on?.() === false) refuseAct('extension-off', 'a Regência está desligada; nada foi feito')
   }
 
   #takeDesk(args: unknown): (id?: string) => void {
@@ -289,7 +299,7 @@ export class ActBridge {
   /**
    * `shot { deskId, paneId }` (RR6, fio-spec 21): a photo of a browser tab, from the portal (`remote`) only. tetherd confers on
    * its own map that the tab is a browser tab of that desk and that neither the tab nor the desk sleeps (a photo never wakes
-   * anything: `not-shown`), refuses `no-app` at once without the app, and hands it to the app as an act is handed (the same
+   * anything: `not-shown`), refuses at once with the Regency off (`extension-off`) or without the app (`no-app`), and hands it to the app as an act is handed (the same
    * claim `act.take` and answer `act.done`, under the event `shot`). One photo at a time per tab (`busy`), apart from the acts
    * on it. Only the image goes back, checked on its bytes (src/remote/peek-browser.ts shotOf), never logged.
    */
@@ -299,6 +309,7 @@ export class ActBridge {
     if (typeof a === 'string') refuseAct('bad-request', 'foto fora da forma')
     const { deskId, paneId, person } = a as ShotRequest
     const map = this.#d.map()
+    this.#needsRegency()
     if (!this.#d.app().live || !map) refuseAct('no-app', 'o app não está aberto')
     const desk = this.#desk(map, deskId)
     const pane = desk.panes.find((p) => p.id === paneId) ?? refuseAct('unknown-pane', 'essa guia não está nessa mesa')
@@ -607,6 +618,12 @@ export function regencyBenchOn(env: NodeJS.ProcessEnv, home: string | undefined)
   return remoteBenchOn(env, home) && env.TETHER_TEST_REMOTE_REGENCY === '1'
 }
 
+/** Whether the person has the Regency on, by settings.json now: it is off until chosen, and a choice in both lists is off (ext-state.ts). */
+function chosenOn(api: Pick<TetherDaemon, 'settings'>): boolean {
+  const s = readExtensionsSettings(api.settings.get<unknown>('extensions'))
+  return s.enabled.includes(EXT_ID) && !s.disabled.includes(EXT_ID)
+}
+
 export function activateWith(
   api: TetherDaemon, extra: TreeKeeperDeps = {}, actsExtra: Partial<ActBridgeDeps> = {}, createExtra: Partial<CreateDeps> = {},
 ): { keeper: TreeKeeper; acts: ActBridge; creator: Creator; disposables: IDisposable[] } {
@@ -640,6 +657,7 @@ export function activateWith(
   const acts = new ActBridge({
     map: () => api.desks.map(),
     slots: api.slots,
+    on: () => chosenOn(api),
     app: () => keeper.liveApp(),
     emit: (name, payload) => api.events.emit(name, payload),
     mapChanged: (listener) => api.desks.onDidChange(() => listener()),

@@ -23,7 +23,7 @@ describe('a forgotten process ends its peeks', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, peek: panes,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     panes.sink = { output: (id, text) => bench.house.slotOutput(id, text), resized: (id, c, r) => bench.house.slotResized(id, c, r) }
     await registerAndUnlock(bench.fresh, bench.device.kD.pub)

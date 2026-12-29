@@ -18,6 +18,7 @@ import { b64url, base32, toHex } from '../../src/remote/bytes.ts'
 import { importTotpKey, totpCode, totpStep } from '../../src/remote/totp.ts'
 import type { FromPortal, PortalAsk, ToPortal } from '../../src/remoted/ipc.ts'
 import { KEY_FILES, TOTP_FILE } from '../../src/remoted/keyfiles.ts'
+import { LIMITS } from '../../src/remoted/limits.ts'
 import { NO_TRIES, parseTotpFile } from '../../src/remoted/totpfile.ts'
 import { keyOfUri } from './remote.authenticator-app.ts'
 import { removeHome } from './daemon.helpers.ts'
@@ -235,7 +236,7 @@ describe('what the person is told, and what a house remembers', () => {
   const file = join(home, 'remote', TOTP_FILE)
   const config = (): { hadCode?: boolean; mode?: string } => JSON.parse(readFileSync(join(home, 'remote', 'config.json'), 'utf8')) as { hadCode?: boolean }
 
-  test('a key in use or removed, a way gained (never one taken), and the house blocked, naming the device; its revocation unblocks', async () => {
+  test('a key in use or removed, a way gained (never one taken), and a device that guesses, named, once; its revocation takes its guesses', async () => {
     await seed(home, [entry(A), entry(B, { ways: ['lock', 'code'], name: 'Navegador (Linux)' })])
     const { svc, notices, ask, portal } = start(home)
     await svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, app)
@@ -253,15 +254,40 @@ describe('what the person is told, and what a house remembers', () => {
     assert.deepEqual(told(), [])
 
     const { keyId } = parseTotpFile(readFileSync(file, 'utf8'))!
-    const until1 = Date.now() + 3600_000
-    const house = { at: [], until: until1, level: 1, by: B }
-    assert.equal(await ask({ ask: 'code-wrong', deviceId: B, keyId, tries: { wrong: 1, until: 0 }, house }), undefined)
-    assert.equal(await ask({ ask: 'code-wrong', deviceId: B, keyId, tries: { wrong: 2, until: 0 }, house }), undefined)
-    assert.match(told().join('|'), /^Muitos códigos errados[^|]*“Navegador \(Linux\)”[^|]*$/, 'once for the block, naming who caused it')
-    const blockedUntil = async () => ((await svc.handle('remote.status', {}, app)) as { code: { blockedUntil?: number } }).code.blockedUntil
-    assert.equal(await blockedUntil(), until1)
+    // `mark`: when the portal last warned of B (src/remoted/codes.ts).
+    const wrong = async (n: number, mark?: number, until = 0, to = ask): Promise<string[]> => {
+      const at = Array.from({ length: n }, () => ({ t: Date.now(), device: B }))
+      const warned = mark === undefined ? {} : { warned: { [B]: mark } }
+      assert.equal(await to({ ask: 'code-wrong', deviceId: B, keyId, tries: { wrong: n, until: 0 }, house: { at, until, level: 0, ...(until ? { by: B } : {}), ...warned } }), undefined)
+      return told()
+    }
+    assert.deepEqual(await wrong(LIMITS.codeGuessWarn - 1), [])
+    assert.match((await wrong(LIMITS.codeGuessWarn, 1_000)).join('|'), /^Muitos códigos errados[^|]*“Navegador \(Linux\)”[^|]*: 10 em 24 horas\.[^|]*revogue esse aparelho[^|]*$/, 'naming who guesses')
+    // `until`: the block of the house that a file of before may carry.
+    assert.deepEqual(await wrong(LIMITS.codeGuessWarn + 1, 1_000, Date.now() + 3600_000), [], 'once for one mark')
+    assert.deepEqual(parseTotpFile(readFileSync(file, 'utf8'))!.tries.house.warned, { [B]: 1_000 })
+
+    // A service that starts again knows what was said; a mark that advanced is said.
+    const again = start(home)
+    await again.svc.handle('remote.on', { relayUrl: 'ws://localhost:9/v1/house' }, app)
+    again.portal()({ t: 'want-init' }); again.portal()({ t: 'ready', pid: 4250 })
+    again.notices.length = 0
+    await wrong(LIMITS.codeGuessWarn + 2, 1_000, 0, again.ask)
+    assert.deepEqual(again.notices, [])
+    await wrong(LIMITS.codeGuessWarn + 3, 2_000, 0, again.ask)
+    assert.equal(again.notices.length, 1)
+
+    // A right code takes neither the wrong ones of the day nor the warning.
+    const held = parseTotpFile(readFileSync(file, 'utf8'))!.tries.house
+    assert.equal(await again.ask({ ask: 'code-spent', deviceId: B, keyId, step: parseTotpFile(readFileSync(file, 'utf8'))!.lastStep + 1 }), undefined)
+    const ended = parseTotpFile(readFileSync(file, 'utf8'))!.tries
+    assert.deepEqual([ended.devices[B], ended.house], [undefined, held])
+    for (const bad of [{ [B]: -1 }, { nobody: 1 }, []]) {
+      assert.throws(() => parseTotpFile(JSON.stringify({ ...parseTotpFile(readFileSync(file, 'utf8')), tries: { devices: {}, house: { at: [], until: 0, level: 0, warned: bad } } })), /malformado/)
+    }
+    const { code } = await svc.handle('remote.status', {}, app) as { code: Record<string, unknown> }
+    assert.deepEqual([code.state, 'blockedUntil' in code], ['on', false], 'no block of the house is said')
     await svc.handle('device.revoke', { device: B }, app)
-    assert.equal(await blockedUntil(), undefined)
     assert.deepEqual(parseTotpFile(readFileSync(file, 'utf8'))!.tries, NO_TRIES())
     await svc.handle('remote.off', {}, app)
     assert.equal(config().hadCode, true, 'the mark outlives a change of the config')

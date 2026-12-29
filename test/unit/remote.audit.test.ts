@@ -8,7 +8,7 @@ import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } fro
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { agentExecutor } from '../../src/agents/agent-exec.ts'
-import { OPS } from '../../src/remote/index.ts'
+import { CLOSE, encodeOuter, opByName, OPS } from '../../src/remote/index.ts'
 import { audited } from '../../src/remoted/house.ts'
 import {
   AUDIT_FILES_MAX, AUDIT_MAX_BYTES, AUDIT_SECURITY_FILES_MAX, AuditLog, auditField, auditFile, securityFile, securityLine, type AuditDeps,
@@ -18,7 +18,7 @@ import type { RemoteRequest } from '../../extensions/remote/rules.ts'
 import type { DaemonIo } from '../../src/daemon/ext-api.ts'
 import { removeHome } from './daemon.helpers.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
-import { benchHome } from './remoted.helpers.ts'
+import { benchHome, until, type DeviceSession } from './remoted.helpers.ts'
 
 const realIo: AuditDeps['io'] = {
   appendText: (p, t) => appendFile(p, t),
@@ -175,6 +175,34 @@ describe('the audited cannot rotate the audit away (M-3 of the RR2 gate)', () =>
       await log.flush()
       assert.deepEqual(lines(join(dir, 'audit.jsonl')).map((l) => [l.device, l.n ?? 1]), [[DEV, 1], [OTHER, 1], [DEV, 4], [DEV, 1]])
     } finally { await removeHome(dir) }
+  })
+
+  // As the page leaves at pairing (remote/web/src/main.ts goHome): its two sessions close, and the app's own screen opens a third.
+  test('two sessions closed by the device: one line at once and `n:1` when the window ends, with the third session open all along', async () => {
+    const dir = benchHome('remote-audit-')
+    const bench = await startHouseBench()
+    try {
+      const log = new AuditLog({ dir, io: realIo, now: Date.now, log: (m) => assert.fail(m), coalesceMs: 1_000 })
+      const ends = (): Record<string, unknown>[] => (existsSync(join(dir, 'audit.jsonl')) ? lines(join(dir, 'audit.jsonl')) : []).filter((l) => l.act === 'session.end')
+      const second = await bench.connect()
+      const from = bench.notes.length
+      const close = async (s: DeviceSession): Promise<void> => { for (const e of await s.session.close(CLOSE.normal, Date.now())) if (e.t === 'send') s.leg.send(encodeOuter({ type: 'DATA', inner: e.frame })) }
+      await Promise.all([close(bench.fresh), close(second)])
+      const heard = await until(() => { const a = bench.audits().filter((n) => n.act === 'session.end'); return a.length === 2 ? a : undefined }, 5_000, 'the two ends')
+      const third = await bench.connect()
+      for (const n of heard) log.record({ act: n.act, result: n.result, ...(n.deviceId ? { device: n.deviceId } : {}) })
+      await until(() => ends().length === 1 || undefined, 900, 'the line of the first')
+      assert.equal(ends()[0]!.n, undefined)
+      const at = Date.now()
+      await until(() => ends().length === 2 || undefined, 5_000, 'the count')
+      assert.ok(Date.now() - at > 500, 'written when the window ends, not when the session ended')
+      const [first, late] = ends()
+      assert.deepEqual(late, { ...first, ts: late!.ts, n: 1 })
+      assert.equal(first!.result, 'closed-by-the-peer')
+      assert.equal((await third.request(opByName('session.info')!.code)).status, 0)
+      assert.equal(third.closed, undefined)
+      assert.equal(bench.notes.slice(from).filter((n) => n.note === 'audit' && n.act === 'session.end').length, 2, 'no other session ended')
+    } finally { await bench.stop(); await removeHome(dir) }
   })
 
   test('which lines are security lines', () => {

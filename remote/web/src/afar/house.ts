@@ -1,23 +1,35 @@
 // The device's half of the family `house` (src/remote/afar/house.ts): the agents, the desks and what the house keeps on them.
 // Everything the renderer asks again and again (`list`, `desks-get`, `object-get`, `pause-get`) is answered from what is held
-// here, read whole once a session and kept by the events; so a renderer that redraws costs the phone's network nothing.
+// here, read whole once and kept by the events; so a renderer that redraws costs the phone's network nothing. After a time away the slots,
+// the desks and the keys come by what changed meanwhile.
 import type { AttentionState } from '../../../../app/shared/os-notify.ts'
 import { AttentionHistory } from '../../../../app/shared/os-notify.ts'
 import { slotLabel } from '../../../../app/shared/tray.ts'
 import type { TetherApi } from '../../../../app/shared/api.ts'
 import type { DeskMap, SlotState } from '../../../../src/daemon/protocol.ts'
 import type { PauseBatch } from '../../../../src/daemon/pause.ts'
-import { type HouseAsk, type HouseDesk, type HouseLabel, type HouseMapRest, type HouseObject, type HouseProc, type HouseProfile, type HouseSlot } from '../../../../src/remote/afar/house.ts'
+import { type HouseAsk, type HouseDesk, type HouseLabel, type HouseLink, type HouseMapRest, type HouseObject, type HouseProc, type HouseProfile, type HouseSlot } from '../../../../src/remote/afar/house.ts'
 import { ASK_ITEMS_EVENT, type AskItemsEvent } from '../../../../app/shared/ask-rules.ts'
 import { runQuery, type SessionsQuery } from '../../../../src/daemon/sessions-query.ts'
 import { SessionsIndex } from '../../../../src/daemon/sessions-index.ts'
 import type { ProcState } from '../../../../src/daemon/procs.ts'
 import { APP_ACT_FIELDS, appActAnswer, parseAppAct, seenName, type AppActOp } from '../../../../src/remote/app-acts.ts'
-import { Mirror, pages, Refused, type AfarWire, type DeviceFamily } from './kinds.ts'
+import type { HouseDigest } from './digest.ts'
+import { listed, Refused, single, type AfarWire, type DeviceFamily } from './kinds.ts'
 
 type HouseApi = Pick<TetherApi, 'attentionGet' | 'onAttention' | 'attentionSeen' | 'listProfiles'>
 
 const objectId = (o: Pick<HouseObject, 'kind' | 'id' | 'key'>): string => `${o.kind}/${o.id}/${o.key}`
+
+/** An order brought up to date: each desk still there after the one it came after, or the one `links` says it comes after now. */
+function ordered(order: readonly string[], links: ReadonlyMap<string, string>, has: (id: string) => boolean): string[] {
+  const next = new Map<string, string>()
+  order.forEach((id, i) => { if (has(id) && !links.has(id)) next.set(order[i - 1] ?? '', id) })
+  for (const [id, after] of links) if (has(id)) next.set(after, id)
+  const out: string[] = []
+  for (let id = next.get(''); id !== undefined && out.length < next.size; id = next.get(id)) out.push(id)
+  return out
+}
 
 /** The acts of the PC's desks this screen sends (HOUSE_ASKS `ext regency/act`). */
 const SENT: ReadonlySet<string> = new Set(Object.keys(APP_ACT_FIELDS).filter((n) => /^(desks|owners)\./.test(n) || /^panes\.(hibernate|suspend|move|close)$/.test(n)) as AppActOp[])
@@ -25,7 +37,7 @@ const SENT: ReadonlySet<string> = new Set(Object.keys(APP_ACT_FIELDS).filter((n)
 /** What only the device decides about the bell. */
 export interface BellMute { until(): number | undefined; onChange(listener: () => void): void }
 
-export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseApi> {
+export function houseFamily(wire: AfarWire, mute: BellMute, digest?: Pick<HouseDigest, 'onAgents'>): DeviceFamily<HouseApi> {
   const { call, act, emit } = wire
   // ---- the bell: who finished or waits, as the slots say it; what was looked at in its menu is this screen's
   const bell = new AttentionHistory()
@@ -43,59 +55,75 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
   }
 
   // ---- the slots
-  const slots = new Mirror<HouseSlot>((put) => pages(wire, 'house.slots', {}, (p) => {
-    const rows = p.slots as HouseSlot[]
-    for (const s of rows) put(s.slotId, s)
-    return rows[rows.length - 1]?.slotId
-  }))
+  const slots = listed<HouseSlot>(wire, 'house.slots', 'slots', (s) => s.slotId)
   /** The renderer reads a slot as tetherd says it; what a device does not get is simply not there. */
   const asState = (s: HouseSlot): SlotState => s as unknown as SlotState
 
+  // Until the slots come, or come again, the bell rings by the digest: it brings who needs the person before all the others.
+  digest?.onAgents((rows, whole) => {
+    if (slots.whole) return
+    let rang = false
+    const had = new Map(bell.list().map((e) => [e.slotId, e.kind]))
+    if (whole) for (const id of had.keys()) if (!rows.has(id)) { bell.remove(id); rang = true }
+    for (const a of [...rows.values()].sort((x, y) => x.since.localeCompare(y.since))) {
+      // A question is no attention of the slot's, and one that failed rings nothing: the slots say the rest of both.
+      const kind = a.state === 'stopped' ? 'done' : a.state === 'waiting' && a.asks === undefined ? 'waiting' : undefined
+      if (!kind || had.get(a.id) === kind) continue
+      bell.add({ slotId: a.id, label: a.name, kind }, Date.parse(a.since) || Date.now())
+      rang = true
+    }
+    if (rang) bellSay()
+  })
+
   // ---- the desks
-  let rest: HouseMapRest | undefined
-  const desks = new Mirror<HouseDesk>((put) => pages(wire, 'house.desks', {}, (p) => {
-    if (p.rest) rest = p.rest as HouseMapRest
-    const rows = p.desks as HouseDesk[]
-    for (const d of rows) put(d.id, d)
-    return rows[rows.length - 1]?.id
-  }))
+  /** The rest of the map is held among them, under an id no desk has: it changes with them, by the same mark. */
+  const REST = '/rest'
+  type MapRow = HouseDesk | (HouseMapRest & { id: typeof REST })
+  const isDesk = (r: MapRow): r is HouseDesk => r.id !== REST
+  const restOf = (at: ReadonlyMap<string, MapRow>): HouseMapRest | undefined => { const r = at.get(REST); return r && !isDesk(r) ? r : undefined }
+  /** The desks that changed place since the mark, by the one each comes after now. */
+  let links = new Map<string, string>()
+  const desks = listed<MapRow>(wire, 'house.desks', 'desks', (d) => d.id, {
+    also: (p, h, end) => {
+      const was = restOf(h.at)
+      if (!Array.isArray(p.gone)) { links = new Map(); if (p.rest) h.at.set(REST, { ...p.rest as HouseMapRest, id: REST }); return }
+      if (!was) return false
+      const { order } = was
+      const now = p.rest ? { ...p.rest as Omit<HouseMapRest, 'order'>, order } : was
+      for (const l of (p.links ?? []) as HouseLink[]) links.set(l.id, l.after)
+      if (!end) { h.at.set(REST, { ...now, id: REST }); return }
+      const next = ordered(order, links, (id) => h.at.has(id))
+      links = new Map()
+      if (next.length !== h.at.size - 1) return false
+      h.at.set(REST, { ...now, order: next, id: REST })
+      return
+    },
+  })
   const mapNow = (): DeskMap | undefined => {
-    if (!rest) return undefined
-    const { order, ...more } = rest
+    const rest = desks.at.get(REST)
+    if (!rest || isDesk(rest)) return undefined
+    const { order, id: _, ...more } = rest
     const all = labels.at.get('')
     return { desks: order.flatMap((id) => desks.at.get(id) ?? []), ...more, ...(all ? { labels: all } : {}) } as unknown as DeskMap
   }
   const sayMap = (): void => { const map = desks.whole ? mapNow() : undefined; if (map) emit({ t: 'desks', map }) }
 
   // ---- the catalog of labels, in the map: the app reads it beside the desks. Its icon stays home, so each has the plain one
-  const labels = new Mirror<Record<string, string>[] | undefined>(async (put) => { put('', iconed((await call('house.labels')).labels)) })
+  const labels = single<Record<string, string>[] | undefined>(async () => iconed((await call('house.labels')).labels))
   const iconed = (v: unknown): Record<string, string>[] | undefined => (Array.isArray(v) ? (v as HouseLabel[]).map((l) => ({ ...l, icon: 'tag' })) : undefined)
 
   // ---- what an extension keeps on them
-  const objects = new Mirror<HouseObject>((put) => pages(wire, 'house.objects', { ext: 'for-agents' }, (p) => {
-    const rows = p.objects as HouseObject[]
-    for (const o of rows) put(objectId(o), o)
-    const last = rows[rows.length - 1]
-    return last && objectId(last)
-  }))
+  const objects = listed<HouseObject>(wire, 'house.objects', 'objects', objectId, { body: { ext: 'for-agents' } })
 
   // ---- the pause
-  const pause = new Mirror<PauseBatch | null>(async (put) => { put('', (await call('house.pause')).pause as PauseBatch | null) })
+  const pause = single<PauseBatch | null>(async () => (await call('house.pause')).pause as PauseBatch | null)
 
   // ---- what an agent tells or asks the person
-  const asks = new Mirror<HouseAsk>((put) => pages(wire, 'house.asks', {}, (p) => {
-    const rows = p.asks as HouseAsk[]
-    for (const a of rows) put(a.id, a)
-    return rows[rows.length - 1]?.id
-  }))
+  const asks = listed<HouseAsk>(wire, 'house.asks', 'asks', (a) => a.id)
   const asksNow = (): AskItemsEvent => ({ items: [...asks.at.values()] })
 
   // ---- the background processes
-  const procs = new Mirror<HouseProc>((put) => pages(wire, 'house.procs', {}, (p) => {
-    const rows = p.procs as HouseProc[]
-    for (const r of rows) put(r.name, r)
-    return rows[rows.length - 1]?.name
-  }))
+  const procs = listed<HouseProc>(wire, 'house.procs', 'procs', (p) => p.name)
   const asProc = (p: HouseProc): ProcState => p as unknown as ProcState
   /** A process after an act: as the house tells it here, never by the act's own answer, which is another screen's. */
   const procBody = (name: unknown): { proc?: ProcState } => { const p = procs.at.get(String(name)); return p ? { proc: asProc(p) } : {} }
@@ -118,7 +146,7 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
   // ---- the owners' gestures of the app's menus, as the acts of the PC's desks
   /** Where a target is, and the desk's name as this screen shows it. */
   const placeOf = async (kind: unknown, target: unknown): Promise<{ deskId: string; seen: string; paneId?: string }> => {
-    const all = [...(await desks.all()).values()]
+    const all = [...(await desks.all()).values()].filter(isDesk)
     const desk = kind === 'desk' ? all.find((d) => d.id === target) : all.find((d) => d.panes.some((p) => p.id === target))
     if (!desk) throw new Refused(kind === 'desk' ? 'unknown-desk' : 'unknown-pane')
     return { deskId: desk.id, seen: seenName(desk.name), ...(kind === 'desk' ? {} : { paneId: String(target) }) }
@@ -158,9 +186,13 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
         return { sessions: runQuery({ index: at, slot: (id) => { const s = slots.at.get(id); return s && asState(s) }, slots: () => [...slots.at.values()].map(asState) }, (query ?? {}) as SessionsQuery, Date.now()) }
       },
       'pause-start': async ({ slotIds, deadlineMs, release }) => {
-        // From afar the pause is of every agent at work, with the house's own deadline.
-        if (slotIds !== undefined || deadlineMs !== undefined || release !== undefined) throw new Refused('not-implemented')
-        await act('house.pause-start')
+        // From afar the pause is of every agent at work.
+        if (slotIds !== undefined || release !== undefined) throw new Refused('not-implemented')
+        try { await act('house.pause-start', deadlineMs === undefined ? {} : { deadlineMs }) } catch (e) {
+          // A house of before knows no deadline and does nothing: whoever asked may pause without one, and say so.
+          if (deadlineMs !== undefined && e instanceof Refused && e.code === 'bad-request') throw new Refused('not-implemented')
+          throw e
+        }
         return {}
       },
       'pause-resume': async ({ slotIds }) => { if (slotIds !== undefined) throw new Refused('not-implemented'); await act('house.pause-resume'); return {} },
@@ -230,28 +262,32 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
     events: {
       'house.slots.changed': (b) => {
         let rang = false
+        const was = new Map((b.slots as HouseSlot[]).map((s) => [s.slotId, slots.at.get(s.slotId)]))
+        slots.tell((at) => { for (const s of b.slots as HouseSlot[]) at.set(s.slotId, s); for (const id of b.gone as string[]) at.delete(id) }, b)
         for (const s of b.slots as HouseSlot[]) {
-          rang = ring(s, slots.at.get(s.slotId), s.slotId) || rang
-          slots.set(s.slotId, s)
+          rang = ring(s, was.get(s.slotId), s.slotId) || rang
           index?.upsert(asState(s))
           emit({ t: 'state', slot: asState(s) })
         }
-        for (const id of b.gone as string[]) { rang = ring(undefined, undefined, id) || rang; slots.set(id, undefined); index?.remove(id); emit({ t: 'removed', slotId: id }) }
+        for (const id of b.gone as string[]) { rang = ring(undefined, undefined, id) || rang; index?.remove(id); emit({ t: 'removed', slotId: id }) }
         if (index) emit({ t: 'sessions-changed', v: index.summaryVersion })
         if (rang) bellSay()
       },
       'house.desks.changed': (b) => {
-        for (const d of b.desks as HouseDesk[]) desks.set(d.id, d)
-        if (b.rest) {
-          rest = b.rest as HouseMapRest
-          for (const id of [...desks.at.keys()]) if (!rest.order.includes(id)) desks.set(id, undefined)
-        }
+        desks.tell((at) => {
+          for (const d of b.desks as HouseDesk[]) at.set(d.id, d)
+          if (!b.rest) return
+          const rest = b.rest as HouseMapRest, left = new Set(at.keys())
+          for (const id of rest.order) left.delete(id)
+          for (const id of left) at.delete(id)
+          at.set(REST, { ...rest, id: REST })
+        }, b)
         sayMap()
       },
       'house.labels.changed': (b) => { labels.set('', iconed(b.labels)); sayMap() },
       'house.objects.changed': (b) => {
+        objects.tell((at) => { for (const o of b.objects as HouseObject[]) if ('value' in o) at.set(objectId(o), o); else at.delete(objectId(o)) }, b)
         for (const o of b.objects as HouseObject[]) {
-          objects.set(objectId(o), 'value' in o ? o : undefined)
           emit({ t: 'object', ext: o.ext, kind: o.kind, objectId: o.id, key: o.key, ...('value' in o ? { value: o.value } : {}) })
         }
       },
@@ -275,6 +311,6 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
         try { return { profiles: ((await call('house.profiles')).profiles as HouseProfile[]) as never } } catch { return { profiles: [] } }
       },
     },
-    lost: () => { for (const m of [slots, desks, labels, objects, pause, asks, procs]) m.lost(); rest = undefined; index = undefined },
+    lost: () => { for (const m of [slots, desks, labels, objects, pause, asks, procs]) m.lost(); index = undefined },
   }
 }

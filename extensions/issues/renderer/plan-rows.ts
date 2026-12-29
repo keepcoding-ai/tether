@@ -2,7 +2,8 @@
 // each with a key that stays the same while its item lives; what opening, closing and revealing do to the folds; and the
 // arithmetic of the window (which rows stay in the DOM and how tall the space of the others is). plan-view.ts draws it.
 //
-// What is open: milestones open by themselves while they are the current one or blocked; everything else starts closed. What
+// What is open: milestones open by themselves while they are the current one or blocked, a task with something inside (parts, a reason,
+// a block, what holds it) while it is blocked, and a run of finished ones never. What
 // the person opened or closed (a key in the folds) wins over that, and lasts through any change of the plan.
 import { getRenderRange, type IRangeMapQuery } from '../../../app/renderer/vscode-list-view.ts'
 import type { PlanView } from '../plan-walk.ts'
@@ -38,7 +39,7 @@ interface RowBase {
   news?: true
 }
 export interface MilestoneRow extends RowBase { kind: 'milestone'; text: string; why?: string; state: PlanState; word: string; open: boolean; here: boolean; counts: RowCounts; says: RowSays[] }
-/** `open` and `counts` only when it has parts. `indent`: steps to the right (0 for a milestone's own tasks). */
+/** `open` only when it has something inside: parts, a reason, a block, what holds it; `counts` only with parts. `indent`: steps to the right (0 for a milestone's own tasks). */
 export interface TaskRow extends RowBase { kind: 'task'; text: string; why?: string; state: PlanState; word: string; indent: number; open?: boolean; counts?: RowCounts; says: RowSays[]; /** What holds it, in short: it leads to "O que impede", and stands in the place of the reason. */ mark?: string }
 /** Two or more finished neighbours in one line. */
 export interface RunRow extends RowBase { kind: 'run'; ids: string[]; label: string; peek: string; open: boolean }
@@ -84,9 +85,16 @@ export function currentMilestone(view: PlanView): string | undefined {
 const runKey = (id: string): string => `${id}+`
 /** A run is open when it was opened under any of its items: it goes on open when a neighbour joins or leaves it. */
 const runOpen = (folds: PlanFolds, ids: readonly string[]): boolean => ids.some((id) => folds[runKey(id)] === true)
-function groupOpen(view: PlanView, folds: PlanFolds, i: number, here: string | undefined): boolean {
+function itemOpen(view: PlanView, folds: PlanFolds, i: number, here: string | undefined): boolean {
   const { item, depth, state } = view.nodes[i]!
-  return folds[item.id] ?? (depth === 1 && (item.id === here || state === 'blocked'))
+  return folds[item.id] ?? (state === 'blocked' || (depth === 1 && item.id === here))
+}
+
+/** What decides whether an item has something inside. `blocks`: a markdown block counts (false where nothing can show one). */
+export interface PlanInside { marks?: HoldMarks; blocks?: boolean }
+const hasInside = (view: PlanView, i: number, { marks = NO_MARKS, blocks = true }: PlanInside): boolean => {
+  const { item, kids } = view.nodes[i]!
+  return kids > 0 || Boolean(item.why) || marks.has(item.id) || (blocks && Boolean(item.block))
 }
 
 function countsOf(view: PlanView, kids: readonly number[], parked: boolean): RowCounts {
@@ -121,7 +129,7 @@ export type HoldMarks = ReadonlyMap<string, HoldMark>
 export const NO_MARKS: HoldMarks = new Map()
 
 /** The rows on show, in order. `light`: the form of a small issue, one plain line per item. `marks`: the steps "O que impede" has a block of. */
-export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, news: ReadonlySet<string> = NO_NEWS, marks: HoldMarks = NO_MARKS): PlanList {
+export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, news: ReadonlySet<string> = NO_NEWS, marks: HoldMarks = NO_MARKS, blocks = true): PlanList {
   const rows: PlanRow[] = []
   const at = new Map<string, number>()
   const here = currentMilestone(view)
@@ -145,7 +153,7 @@ export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, n
     const node = view.nodes[i]!
     const { id, text, why } = node.item
     // A folded group answers for what is inside it; the rows of an open one carry their own.
-    const shut = node.kids > 0 && !groupOpen(view, folds, i, here)
+    const shut = node.kids > 0 && !itemOpen(view, folds, i, here)
     let hasNews = news.has(id)
     if (!hasNews && shut && news.size > 0) for (let k = i + 1; k < node.end && !hasNews; k++) hasNews = news.has(view.nodes[k]!.item.id)
     const common = { key: id, ...base, text, ...(why ? { why } : {}), ...(node.item.block ? { block: true as const } : {}), ...(hasNews ? { news: true as const } : {}), state: node.state }
@@ -154,10 +162,10 @@ export function planRows(view: PlanView, folds: PlanFolds = {}, light = false, n
       const mark = marks.get(id)
       const word = mark?.word ?? (light ? planRow(node.item, node.state).word : node.state === 'done' || node.state === 'planned' ? '' : name)
       const { why: _why, ...bare } = common
-      push({ kind: 'task', ...(mark ? { ...bare, mark: mark.text } : common), word, indent: place.indent, says: [] })
+      push({ kind: 'task', ...(mark ? { ...bare, mark: mark.text } : common), word, indent: place.indent, ...(hasInside(view, i, { marks, blocks }) ? { open: itemOpen(view, folds, i, here) } : {}), says: [] })
       return
     }
-    const open = groupOpen(view, folds, i, here)
+    const open = itemOpen(view, folds, i, here)
     const kids = childrenOf(view, i)
     const counts = countsOf(view, kids, node.state === 'parked')
     const says = open ? [] : saysOf(view, i, marks)
@@ -230,8 +238,8 @@ export function toggleFold(view: PlanView, folds: PlanFolds, row: PlanRow): Plan
   return next
 }
 
-/** The folds with the way open down to an item (the same folds when it already is, or when the plan has no such item). */
-export function reveal(view: PlanView, folds: PlanFolds, id: string): PlanFolds {
+/** The folds with the way open down to an item, and the item itself when it has something inside (the same folds when it already is, or when the plan has no such item). */
+export function reveal(view: PlanView, folds: PlanFolds, id: string, inside: PlanInside = {}): PlanFolds {
   if (!view.at.has(id)) return folds
   const way: number[] = []
   for (let i = view.at.get(id); i !== undefined; ) {
@@ -241,7 +249,7 @@ export function reveal(view: PlanView, folds: PlanFolds, id: string): PlanFolds 
   }
   const here = currentMilestone(view)
   const next: Record<string, boolean> = {}
-  for (const i of way.slice(0, -1)) if (!groupOpen(view, folds, i, here)) next[view.nodes[i]!.item.id] = true
+  for (const i of way) if (hasInside(view, i, inside) && !itemOpen(view, folds, i, here)) next[view.nodes[i]!.item.id] = true
   // Finished neighbours are folded together on the first two levels.
   for (const [k, i] of way.slice(0, 2).entries()) {
     const run = withRuns(view, k === 0 ? firstLevel(view) : childrenOf(view, way[0]!)).find((e) => typeof e !== 'number' && e.includes(i)) as number[] | undefined
@@ -249,6 +257,35 @@ export function reveal(view: PlanView, folds: PlanFolds, id: string): PlanFolds 
     if (ids && !runOpen(folds, ids)) next[runKey(ids[0]!)] = true
   }
   return Object.keys(next).length > 0 ? { ...folds, ...next } : folds
+}
+
+/** The runs of finished neighbours: on the first level (not in the light form) and among a milestone's tasks. */
+function runsOf(view: PlanView, light: boolean): string[][] {
+  const lists = firstLevel(view).filter((i) => view.nodes[i]!.kids > 0).map((i) => childrenOf(view, i))
+  if (!light) lists.push(firstLevel(view))
+  return lists.flatMap((l) => withRuns(view, l)).flatMap((e) => (typeof e === 'number' ? [] : [e.map((i) => view.nodes[i]!.item.id)]))
+}
+
+/** Whether anything in the plan folds, and whether any of it is open (what is inside a closed group counts too). One pass. */
+export function foldState(view: PlanView, folds: PlanFolds, light = false, inside: PlanInside = {}): { has: boolean; open: boolean } {
+  const here = currentMilestone(view)
+  const runs = runsOf(view, light)
+  let has = runs.length > 0
+  let open = runs.some((ids) => runOpen(folds, ids))
+  for (let i = 0; i < view.nodes.length && !(has && open); i++) {
+    if (!hasInside(view, i, inside)) continue
+    has = true
+    open ||= itemOpen(view, folds, i, here)
+  }
+  return { has, open }
+}
+
+/** The folds with everything open, or everything closed. */
+export function foldEverything(view: PlanView, open: boolean, light = false, inside: PlanInside = {}): PlanFolds {
+  const next: Record<string, boolean> = {}
+  for (const [i, n] of view.nodes.entries()) if (hasInside(view, i, inside)) next[n.item.id] = open
+  if (open) for (const ids of runsOf(view, light)) next[runKey(ids[0]!)] = true
+  return next
 }
 
 // ---- the window ------------------------------------------------------------------------------
@@ -263,17 +300,17 @@ export const TOP_GAP = 5
 /** What comes after a card's last row: padding, border and the gap (plan.css `.pa-b`, `.pa-m`). */
 export const CARD_END = 6 + 1 + TOP_GAP
 
-/** Until a row is measured: one line of text, as plan.css draws it. */
+/** Until a row is measured: one line for each text, as plan.css draws it. What an open task says inside counts, a closed one's does not; its block has no height to guess. */
 export function guessExtent(rows: readonly PlanRow[], i: number): number {
   const row = rows[i]!
   const outside = row.card === undefined ? TOP_GAP : rows[i + 1]?.card === row.card ? 0 : CARD_END
   if (row.kind === 'run') return outside + (row.card === undefined ? 30 : 26)
   if (row.kind === 'milestone') return row.open ? 35 + 5 + (row.why ? 21 : 0) : 35 + 18 * row.says.length + (row.state === 'planned' && row.why ? 18 : 0) + TOP_GAP
-  return outside + 24 + (row.why || row.mark ? 17 : 0) + 18 * row.says.length
+  return outside + 24 + (row.open && (row.why || row.mark) ? 19 + 7 : 0) + 18 * row.says.length
 }
 
 /** The measured extent is kept by row and by how it is folded. */
-export const extentKey = (row: PlanRow): string => (row.kind === 'milestone' && row.open ? `${row.key}*` : row.key)
+export const extentKey = (row: PlanRow): string => (row.kind !== 'run' && row.open ? `${row.key}*` : row.key)
 
 /** Where each row's top is, from the plan's: `tops[rows.length]` is the end. */
 export function topsOf(rows: readonly PlanRow[], measured: ReadonlyMap<string, number>): Float64Array {

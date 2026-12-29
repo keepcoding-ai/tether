@@ -256,15 +256,35 @@ describe('remote admission: deny list and renewal', () => {
     assert.deepEqual(d.apply({ entries: [{ ticketId: id(1), exp: NOW + 100 }, { ticketId: id(2), exp: NOW + 200 }], overflow: false }, NOW), { ok: true })
     assert.deepEqual(d.apply({ entries: [{ ticketId: id(1), exp: NOW + 50 }, { ticketId: id(3), exp: NOW + 300 }], overflow: false }, NOW), { ok: true })
     assert.equal(d.size, 3)
-    assert.equal(d.has(id(1)) && d.has(id(2)) && d.has(id(3)), true)
-    assert.equal(d.has(id(4)), false)
+    assert.equal(d.has(id(1), NOW) && d.has(id(2), NOW) && d.has(id(3), NOW), true)
+    assert.equal(d.has(id(4), NOW), false)
     d.prune(NOW + 100 + CLOCK_SKEW_S)
-    assert.equal(d.has(id(1)), true, 'the larger exp was kept, and the skew still covers it')
+    assert.equal(d.has(id(1), NOW + 100 + CLOCK_SKEW_S), true, 'the larger exp was kept, and the skew still covers it')
     d.prune(NOW + 100 + CLOCK_SKEW_S + 1)
-    assert.equal(d.has(id(1)), false)
+    assert.equal(d.has(id(1), NOW), false)
     assert.equal(d.size, 2)
     assert.deepEqual(d.apply({ entries: [{ ticketId: id(9), exp: NOW - CLOCK_SKEW_S - 1000 }], overflow: false }, NOW), { ok: true })
-    assert.equal(d.has(id(9)), false, 'an entry already past its exp is not stored')
+    assert.equal(d.has(id(9), NOW), false, 'an entry already past its exp is not stored')
+  })
+
+  test('a denied ticket is refused up to exp + CLOCK_SKEW and admitted one second later, with no apply nor prune in between', async () => {
+    const h = await home()
+    const kA = (await generateRoleKey('admission')).key
+    const ticket = await issueAdmitTicket(h.kT, { certT: h.certT, pubA: kA.pub, aud: AUD, notBefore: NOW - 60, exp: NOW + 86_400 })
+    const nR = randomBytes(32)
+    const admit = decodeOuter('device', 'end', await buildDeviceAdmit({ ticket, aud: AUD, nR, kA }), { preAuth: true })
+    assert.ok(admit.type === 'D_ADMIT')
+    const house = await admitted(h)
+    const deny = new DenyList()
+    const exp = NOW + 600
+    deny.apply({ entries: [{ ticketId: parseAdmitTicket(ticket).ticketId, exp }], overflow: false }, NOW)
+    const at = async (nowS: number): Promise<AdmitCheck[] | 'ok'> => {
+      const v = await verifyDeviceAdmit({ admit, nR, aud: AUD, nowS, house, deny })
+      return v.ok ? 'ok' : v.failed
+    }
+    assert.deepEqual(await at(exp + CLOCK_SKEW_S), ['not-denied'])
+    assert.equal(await at(exp + CLOCK_SKEW_S + 1), 'ok')
+    assert.equal(deny.size, 1, 'the entry is still there: only its deadline passed')
   })
 
   test('51 (E-6): an H_DENY that would pass DENY_MAX is refused whole with R_NOTICE 0x02; the list stays flat', () => {
@@ -273,7 +293,7 @@ describe('remote admission: deny list and renewal', () => {
     assert.deepEqual(d.apply(batch(0, DENY_MAX - 1), NOW), { ok: true })
     assert.deepEqual(d.apply(batch(5000, 2), NOW), { ok: false, notice: NOTICE.limit })
     assert.equal(d.size, DENY_MAX - 1, 'atomic: nothing of the refused frame entered')
-    assert.equal(d.has(id(5000)), false)
+    assert.equal(d.has(id(5000), NOW), false)
     assert.deepEqual(d.apply(batch(0, 10), NOW), { ok: true }, 'entries already present do not count twice')
     assert.deepEqual(d.apply(batch(5000, 1), NOW), { ok: true })
     assert.equal(d.size, DENY_MAX)

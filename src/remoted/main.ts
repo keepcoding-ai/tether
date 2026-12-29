@@ -34,6 +34,7 @@ import { pipeWrites } from './writes.ts'
 import { pipeActs } from './acts.ts'
 import { APP_ACT_PORTAL_MS } from '../remote/app-acts.ts'
 import { PortalFiles } from './files.ts'
+import { withSavedLabels } from './afar/house.ts'
 import { audOf, RelayLink } from './relay.ts'
 import { pipePeek, slotHasEnded } from './terminal.ts'
 import { procKey } from '../remote/peek.ts'
@@ -185,7 +186,6 @@ async function main(): Promise<void> {
   })
 
   let link: RelayLink | undefined // the house writes through it; it is made right after the house
-  const idleMs = knob('TETHER_TEST_REMOTE_IDLE_MS')
   const renewDenyAfterMs = knob('TETHER_TEST_REMOTE_DENY_AFTER_MS')
   const channelsGap = knob('TETHER_TEST_REMOTE_CHANNELS_GAP_MS')
   const regencyGap = knob('TETHER_TEST_REMOTE_REGENCY_GAP_MS')
@@ -214,7 +214,7 @@ async function main(): Promise<void> {
     keys, aud, houseName: init.houseName, attention, ask, log, now: Date.now, rp: rpOf(init.webUrl),
     // The class `ext-read` of PIPE_REACH: the only paths from a device to tetherd's extensions, the reads (./reads.ts) and,
     // apart, with slots of their own, the person's speech (./writes.ts).
-    reads: pipeReads((body) => client.request(body)),
+    reads: withSavedLabels(pipeReads((body) => client.request(body)), home),
     writes: pipeWrites((body) => client.request(body), { log, onStuck: () => leave(PORTAL_EXIT.pipe, 'tetherd does not answer the writes') }),
     // The class `op`: the management acts (RR5 5.2), one pipe message each, by tetherd's own rule (./acts.ts).
     acts: pipeActs((msg) => client.request(msg as never) as Promise<Record<string, unknown>>, { log }),
@@ -243,7 +243,6 @@ async function main(): Promise<void> {
     buffered: () => link?.buffered ?? 0,
     note: (n) => send({ t: 'note', ...n }),
     notice: makeNotice(bench ? process.env : {}, log),
-    ...(idleMs !== undefined ? { idleMs } : {}),
     ...(renewDenyAfterMs !== undefined ? { renewDenyAfterMs } : {}),
   })
   feed = house
@@ -306,7 +305,14 @@ async function main(): Promise<void> {
   }
 
   const tickMs = knob('TETHER_TEST_REMOTE_TICK_MS') ?? 1_000
-  setInterval(() => { void house.tick().catch((e: Error) => log(`tick: ${e.message}`)) }, tickMs)
+  // How late each tick runs tells the house its event loop is behind. By a clock no adjustment of the machine's moves.
+  let due = performance.now() + tickMs
+  setInterval(() => {
+    const at = performance.now()
+    const late = Math.max(0, at - due)
+    due = at + tickMs
+    void house.tick(late).catch((e: Error) => log(`tick: ${e.message}`))
+  }, tickMs)
   relay.start()
   log(`started pid ${process.pid}, home ${home}, relay ${aud}`)
   send({ t: 'ready', pid: process.pid })

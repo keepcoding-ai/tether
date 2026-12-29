@@ -175,6 +175,11 @@ export interface WaitingSlot { slotId: string; place?: string; rel?: string; loc
 export interface AfarStore {
   loadArrangement(): Promise<unknown>
   saveArrangement(arrangement: unknown): Promise<void>
+  /**
+   * How many need the person, as the house said in one small answer before the lists: the agents that wait for her and the channels
+   * that call her. A half it did not say, or cannot, is absent. `onChange` lives with the page.
+   */
+  waiting?: { now(): { agents?: number; rooms?: number }; onChange(listener: () => void): void }
   /** What the person decides about the device itself; absent where the screen is no paired device (a test's page). */
   device?: AfarDevice
 }

@@ -24,6 +24,7 @@ describe('which tab offers a photo, and what the person reads', () => {
 
   test('the sentences of the RR5 acts and of a tab not live; the pace says nothing and keeps the photo', () => {
     assert.equal(shotWords('no-app'), 'O tether não está aberto na máquina.')
+    assert.equal(shotWords('extension-off'), 'A Regência, que tira esta foto, está desligada no computador. Ligue-a lá, em Configurações > Extensões.')
     assert.equal(shotWords('not-shown'), 'A guia não está à vista na máquina.')
     assert.equal(shotWords('busy'), undefined)
     assert.equal(shotWords('slow-down'), undefined)

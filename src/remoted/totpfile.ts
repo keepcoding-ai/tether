@@ -12,9 +12,10 @@ import { fromB64url } from '../remote/index.ts'
 export interface DeviceTries { wrong: number; until: number }
 /**
  * The wrong codes of every device together: when each came (Unix ms) and from which device, until when none is looked at, how
- * many blocks in a row, and the device that sent most of the wrong ones of the last block.
+ * many blocks in a row, and the device that sent most of the wrong ones of the last block. `warned`: when (Unix ms) the person
+ * was last warned of each device (./codes.ts).
  */
-export interface HouseTries { at: { t: number; device: string }[]; until: number; level: number; by?: string }
+export interface HouseTries { at: { t: number; device: string }[]; until: number; level: number; by?: string; warned?: Record<string, number> }
 export interface CodeTries { devices: Record<string, DeviceTries>; house: HouseTries }
 
 export interface TotpKeyFile { v: 1; role: 'totp'; keyId: string; secret: string; madeAt: string; lastStep: number; tries: CodeTries }
@@ -34,13 +35,21 @@ export function isHouseTries(v: unknown): v is HouseTries {
   const x = rec(v)
   return !!x && Array.isArray(x.at) && x.at.length <= 1000 && x.at.every((a) => count(rec(a)?.t) && DEVICE.test(String(rec(a)?.device)))
     && count(x.until) && count(x.level) && (x.by === undefined || DEVICE.test(String(x.by)))
+    && (x.warned === undefined || isWarned(x.warned))
+}
+function isWarned(v: unknown): boolean {
+  const x = rec(v)
+  return !!x && Object.keys(x).length <= 1000 && Object.entries(x).every(([id, t]) => DEVICE.test(id) && count(t))
 }
 
-/** The tries once a device is revoked: its guesses are gone with it, and so is the block it caused. */
+/** The tries once a device is revoked: its guesses are gone with it, and so are its warning and the block it caused. */
 export function triesWithout(t: CodeTries, deviceId: string): CodeTries {
   const { [deviceId]: _gone, ...devices } = t.devices
   const at = t.house.at.filter((a) => a.device !== deviceId)
-  return { devices, house: t.house.by === deviceId ? { at, until: 0, level: 0 } : { ...t.house, at } }
+  const { [deviceId]: _warned, ...warned } = t.house.warned ?? {}
+  const { warned: _all, ...house } = t.house
+  const kept = Object.keys(warned).length ? { warned } : {}
+  return { devices, house: t.house.by === deviceId ? { at, until: 0, level: 0, ...kept } : { ...house, at, ...kept } }
 }
 
 /** The key in the file, undefined when it says there is none; throws with a short reason (never the content) when malformed. */

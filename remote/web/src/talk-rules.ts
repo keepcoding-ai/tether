@@ -62,6 +62,8 @@ export interface OutItem {
   to: string[]
   at: number
   state: 'sending' | 'sent' | 'failed'
+  /** The portal's birth it first left under (./birth.ts); '': a house that tells none. Absent: it did not leave, or a page of before wrote it. */
+  born?: string
   /** Where it landed (`sent`). */
   seq?: number
   /** Why it did not go (`failed`): the portal's code, or `unknown` when it is too late to ask the house about it. */
@@ -108,6 +110,7 @@ export function parseOutbox(raw: string | null): OutItem[] {
       : []
     out.push({
       id: x.id, channel: x.channel, text: x.text, to, at: x.at, state: x.state, ...(files.length ? { files } : {}),
+      ...(typeof x.born === 'string' && /^([0-9a-f]{16})?$/.test(x.born) ? { born: x.born } : {}),
       ...(typeof x.seq === 'number' && Number.isSafeInteger(x.seq) && x.seq >= 1 ? { seq: x.seq } : {}),
       ...(typeof x.why === 'string' && x.why.length <= 40 ? { why: x.why } : {}),
     })
@@ -147,6 +150,7 @@ export const confirmUpTo = (items: readonly OutItem[], channel: string, last: nu
 export function whyText(why: string | undefined): string {
   switch (why) {
     case 'unknown': return 'Não sei se chegou: a máquina não respondeu a tempo.'
+    case 'unsure': return 'Não sei se chegou. Confira a conversa antes de repetir.'
     case 'slow-down': return 'Muitas falas seguidas: espere um pouco.'
     case 'busy': return 'A máquina está ocupada agora.'
     case 'closed': return 'O canal está encerrado.'

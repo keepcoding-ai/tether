@@ -265,6 +265,8 @@ export const DIRECT_TEXT = {
   start: 'Início da conversa',
   empty: 'Nada ainda nesta conversa.',
   degraded: 'O Direto não está disponível para este agente: a conversa dele não pode ser lida.',
+  stopped: 'Esta conversa parou de se atualizar: outra foi aberta no lugar dela.',
+  follow: 'Voltar a acompanhar',
   failed: (m: string) => `Não foi possível abrir o Direto: ${m}`,
   /** A speech's tooltip: its date and time in full. */
   when: (at: string) => new Date(at).toLocaleString('pt-BR'),

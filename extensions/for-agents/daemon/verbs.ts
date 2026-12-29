@@ -11,9 +11,11 @@
 // Wiring in daemon.ts, one line after `wire` builds the pieces:   `disposables.push(...registerVerbs(api, { store, gate }))`
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import type { TetherDaemon, VerbCaller, VerbResult } from '../../../src/daemon/ext-api.ts'
+import { PAUSE_LOOK_REQUEST } from '../../../src/daemon/pause.ts'
 import { LAST_ANSWER_REQUEST } from '../../../src/remote/peek.ts'
 import { DESK_VERB_NS, VERB_NS } from '../manifest.ts'
 import { readLastAnswer } from './last-answer-read.ts'
+import { lookForPause } from './pause-look.ts'
 import { createScreenReaders } from '../screen/index.ts'
 import type { WriteGate } from './guard.ts'
 import { markBeing } from './owner.ts'
@@ -133,6 +135,9 @@ export function registerVerbs(api: VerbApi & Pick<TetherDaemon, 'verbs' | 'onSlo
   }
   // The last answer as a read of the portal (RR6 6.4): one request beside the verbs, reached only through EXT_READS.
   out.push(api.requests.handle(LAST_ANSWER_REQUEST, (args) => readLastAnswer(deps, args)))
+  // The look of the pause at an agent ordered to stop: tetherd's own, no client reaches it. Only the screen is read, never its history.
+  const lookers = createScreenReaders({ joinWrapped: false, scrollback: 0 })
+  out.push(api.requests.handle(PAUSE_LOOK_REQUEST, (args, ctx) => lookForPause({ api, gate: wiring.gate, readers: lookers }, args, ctx)), toDisposable(() => lookers.dispose()))
   out.push(api.verbs.instructions(INSTRUCTIONS, SUMMARY))
   return out
 }

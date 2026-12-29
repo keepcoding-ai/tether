@@ -153,7 +153,7 @@ function rectOf(e: El): { top: number; bottom: number; height: number } {
   return { top, bottom: top + b.height, height: b.height }
 }
 
-type Tell = (e: { isIntersecting: boolean }[]) => void
+type Tell = (e: { isIntersecting: boolean; target: El }[]) => void
 class Observer {
   static live = new Set<Observer>()
   readonly seen = new Set<El>()
@@ -229,7 +229,7 @@ export function mount(o: Partial<PlanViewOptions> & { heights?: (key: string) =>
       layout()
       for (const ob of [...Observer.live]) {
         if (!(ob instanceof Spaces)) continue
-        ob.tell([...ob.seen].filter((e) => boxes.has(e)).map((e) => { const r = rectOf(e); return { isIntersecting: r.bottom > 0 && r.top < page.height } }))
+        ob.tell([...ob.seen].filter((e) => boxes.has(e)).map((e) => { const r = rectOf(e); return { target: e, isIntersecting: r.bottom > 0 && r.top < page.height } }))
       }
     },
     key: (name, at) => (at ?? doc.activeElement).fire('keydown', { key: name }),

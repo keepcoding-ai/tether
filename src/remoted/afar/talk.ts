@@ -2,16 +2,18 @@
 // Direto no line of today gives (src/remoted/direct.ts and ../house.ts answer the rest). The list of channels is read from
 // tetherd once and kept by its events; the lines go as they are said, whole for the channels some screen has open and only
 // their beginning for the others, which need it for the marks alone.
+import { randomBytes } from 'node:crypto'
 import { DIRECT_EVENT, DIRECT_TEXT_MAX } from '../../remote/direct.ts'
 import type { AfarOp } from '../../remote/afar/index.ts'
 import { PAGE_CHARS } from '../../remote/afar/kinds.ts'
-import { controlAllowed, isCall, isCursor, lastAtOf, roundCounts, soulLine, soulView, type SoulLineBody, type SoulNews, TALK_EVT, TALK_PAGE_MAX, TALK_WRITES, talkAsks, talkChannel, talkLine, talkPoll, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../remote/afar/talk.ts'
+import { controlAllowed, isCall, isCursor, lastAtOf, roundCounts, soulLine, soulView, type SoulLineBody, type SoulNews, TALK_EVT, TALK_PAGE_MAX, TALK_WRITES, talkAsks, talkChannel, talkLine, talkPoll, type TalkChannel, type TalkMark, type TalkMoved, type TalkSaid, type TalkState } from '../../remote/afar/talk.ts'
 import { arr, int, iso, label, multiline, name64, rec } from '../../remote/clean.ts'
 import { RES_STATUS } from '../../remote/index.ts'
 import { isTalkRefusal, SAY_TEXT_MAX, TALK_REFUSALS } from '../../remote/talk.ts'
 import { ReadError, SharedRead } from '../reads.ts'
 import { WriteError } from '../writes.ts'
-import { answer, badRequest, Changes, notImplemented, parts, refusal, refused, type AfarAnswer, type AfarDue, type AfarFamily, type AfarHouse, type AfarNews } from './kinds.ts'
+import { Ledger } from './digest.ts'
+import { answer, badRequest, listAnswer, notImplemented, parts, refusal, refused, steps, type AfarAnswer, type AfarDue, type AfarFamily, type AfarHouse, type AfarNews } from './kinds.ts'
 
 const ID = /^[\w.:-]{1,64}$/
 const ASK = /^[a-z0-9]{1,64}$/
@@ -63,13 +65,15 @@ function told(e: unknown, target?: string): AfarAnswer {
 
 export function talkFamily(h: AfarHouse): AfarFamily {
   // ---- the channels, whole once and then by tetherd's events
-  let channels: Map<string, TalkChannel> | undefined
+  const channels = new Ledger<TalkChannel>(randomBytes(4).toString('hex'))
+  let known = false
   /** The person's name in the channels, as the last read of the list said it. */
   let moderator: string | undefined
   /** What changed while the list was on its way: the event is newer. */
   let ahead: Map<string, TalkChannel> | undefined
   let flight: Promise<void> | undefined
-  const rows = new Changes<TalkChannel>()
+  /** The channels whose record changed since the last event; of the others that changed, only the last speech or what the person saw did. */
+  const renewed = new Set<string>()
   /** An event's record may not say when the channel was last used (its first message is yet to come, or was not looked for): what the list said stays. */
   const dated = (row: TalkChannel, was: TalkChannel | undefined): TalkChannel => (row.lastAt === undefined && was?.lastAt !== undefined ? { ...row, lastAt: was.lastAt } : row)
   const readChannels = (): Promise<void> => {
@@ -81,8 +85,9 @@ export function talkFamily(h: AfarHouse): AfarFamily {
       // Who is in each: the marks say it for every open channel in one read; without them the screen asks channel by channel.
       const marks = await h.reads!.read('channels.marks', {}).catch(() => undefined)
       const ids = new Map(arr(rec(marks).channels, 4096).map((m) => [rec(m).channel, arr(rec(m).members, 1024).filter(isId)]))
-      channels = new Map(arr(list, 4096).flatMap((c) => { const row = talkChannel(c, h.home, ids.get(rec(c).id)); return row ? [[row.id, row] as const] : [] }))
+      channels.all(arr(list, 4096).flatMap((c) => { const row = talkChannel(c, h.home, ids.get(rec(c).id)); return row ? [[row.id, row] as const] : [] }))
       for (const [id, row] of ahead!) channels.set(id, dated(row, channels.get(id)))
+      known = true
     })().finally(() => { flight = undefined; ahead = undefined }))
   }
 
@@ -155,12 +160,17 @@ export function talkFamily(h: AfarHouse): AfarFamily {
     try {
       switch (op) {
         case 'talk.list': {
-          if (!channels) await readChannels()
+          if (body.since !== undefined && typeof body.since !== 'string') return badRequest()
+          if (!known) await readChannels()
           heard = true
-          if (channel === undefined) { rows.read(); return answer(op, { channels: [...channels!.values()], after, moderator }, { follow: CHANNEL_EVENTS }) }
+          if (channel === undefined) {
+            channels.follow()
+            const { rows, ...at } = listAnswer(channels, body)
+            return answer(op, { channels: rows, ...at, moderator }, { follow: CHANNEL_EVENTS })
+          }
           if (!isId(channel)) return badRequest()
-          const row = channels!.get(channel)
-          return row ? answer(op, { channels: [row] }) : refused(RES_STATUS.notFound, 'unknown-channel')
+          const row = channels.get(channel)
+          return row ? answer(op, { channels: [row], mark: channels.mark }) : refused(RES_STATUS.notFound, 'unknown-channel')
         }
         case 'talk.marks': return answer(op, { marks: await marks.get(), after })
         case 'talk.page': {
@@ -237,9 +247,9 @@ export function talkFamily(h: AfarHouse): AfarFamily {
       const row = talkChannel(p.channel, h.home)
       if (!row) return
       ahead?.set(row.id, row)
-      if (!channels) return
+      if (!known) return
       channels.set(row.id, dated(row, channels.get(row.id)))
-      rows.mark(row.id)
+      renewed.add(row.id)
       return
     }
     const id = p.channelId
@@ -247,15 +257,14 @@ export function talkFamily(h: AfarHouse): AfarFamily {
     if (name === 'seen') {
       const at = int(p.seenByUser)
       if (at === undefined) return
-      const row = channels?.get(id)
-      if (row) channels!.set(id, { ...row, seenByUser: at })
+      const row = channels.get(id)
+      if (row) channels.set(id, { ...row, seenByUser: at })
       if (heard) seen.set(id, at)
       return
     }
     if (name === 'line') {
-      // Kept for who reads the list next; who has it moves its own by the line (remote/web/src/afar/talk.ts).
-      const row = channels?.get(id), lastAt = row && lastAtOf(p.line, row.lastAt)
-      if (row && lastAt) channels!.set(id, { ...row, lastAt })
+      const row = channels.get(id), lastAt = row && lastAtOf(p.line, row.lastAt)
+      if (row && lastAt) channels.set(id, { ...row, lastAt })
     }
     if (!heard) return
     switch (name) {
@@ -265,7 +274,7 @@ export function talkFamily(h: AfarHouse): AfarFamily {
         const brief = !open.has(id), line = talkLine(p.line, h.home, brief)
         if (!line) return
         const poll = p.poll ? talkPoll(p.poll) : undefined
-        said.push({ what: name, channelId: id, room: channels?.get(id)?.name ?? '', line, ...(poll ? { poll } : {}), ...(brief ? { brief: true } : {}) })
+        said.push({ what: name, channelId: id, room: channels.get(id)?.name ?? '', line, ...(poll ? { poll } : {}), ...(brief ? { brief: true } : {}) })
         return
       }
       case 'read': {
@@ -300,8 +309,14 @@ export function talkFamily(h: AfarHouse): AfarFamily {
       else for (const src of soulNews()) due.push({ line: talkSoul, src })
       if (followed(talkControl.name)) for (const payload of controls) due.push({ line: talkControl, src: { payload, home: h.home } })
       controls = []
-      if (!followed(talkLines.name)) { rows.forget(); if (heard) { heard = false; forget() } return due }
-      for (const part of parts(rows.take((id) => channels?.get(id)).changed, PAGE_CHARS)) due.push({ line: talkChannels, src: { channels: part } })
+      if (!followed(talkLines.name)) { channels.unfollow(); renewed.clear(); if (heard) { heard = false; forget() } return due }
+      const n = channels.news()
+      if (n) {
+        const moved = n.rows.filter((c) => !renewed.has(c.id)).map((c): TalkMoved => ({ id: c.id, seenByUser: c.seenByUser, ...(typeof c.lastAt === 'string' ? { lastAt: c.lastAt } : {}) }))
+        const srcs = [...parts(n.rows.filter((c) => renewed.has(c.id)), PAGE_CHARS).map((channels) => ({ channels })), ...parts(moved, PAGE_CHARS).map((m) => ({ channels: [], moved: m }))]
+        for (const src of steps<{ channels: TalkChannel[]; moved?: TalkMoved[] }>(srcs, n)) due.push({ line: talkChannels, src })
+      }
+      renewed.clear()
       for (const part of parts(said, PAGE_CHARS)) due.push({ line: talkLines, src: { said: part } })
       const state: TalkState = {
         seen: [...seen].map(([channelId, seenByUser]) => ({ channelId, seenByUser })),

@@ -56,6 +56,7 @@ export function activate(ui: TetherUi): Disposable[] {
       const first = marks.firstCall(id)
       return { ...marks.sums(id), ...(first ? { first } : {}) }
     },
+    counted: () => marks.counted,
     onDidChange: marks.onDidChange,
     mount: (host, channelId, opts) => panes.mountEmbed(host, channelId, opts),
     // The Direto's screen: one host of conversations of two for the window, made on the first one; on the PC it attaches files.

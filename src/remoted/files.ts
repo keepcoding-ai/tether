@@ -13,10 +13,12 @@
 // copies them under the safe name) and the temporary ones go. A repeat of a chunk changes nothing (the offset already
 // passed answers what is held); a device that comes back after a cut goes on from `received`. Abandoned uploads go after
 // UPLOAD_IDLE_MS; what a previous portal left goes at start. Memory: one chunk per request in flight, never a whole file;
-// at most UPLOADS_MAX uploads at once for the portal and UPLOADS_PER_DEVICE_MAX for one device, FILE_READS_MAX reads.
+// at most UPLOADS_MAX uploads at once for the portal and UPLOADS_PER_DEVICE_MAX for one device (over either, the device's own
+// oldest idle one gives its place), FILE_READS_MAX reads (over it, a read waits its turn).
 import { lstat, mkdir, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { join, relative, sep, isAbsolute } from 'node:path'
 import { FILE_CHUNK_BYTES, FILE_MAX_BYTES, FILES_PER_SAY_MAX, SNIFF_BYTES, sniffType, UPLOAD_IDLE_MS, type FileType, type UploadArgs } from '../remote/files.ts'
+import { PIPE_READ_TIMEOUT_MS, Slots } from './reads.ts'
 
 /** Chunks read at once, every device together. */
 export const FILE_READS_MAX = 4
@@ -73,6 +75,8 @@ interface Upload {
   touchedMs: number
   /** The writes of this upload, one after the other. */
   lane: Promise<unknown>
+  /** Chunks being written or waiting in `lane`. */
+  writing: number
 }
 
 export type UploadOutcome = { received: number; done: boolean } | 'busy' | 'not-found' | 'bad-request' | 'secret-file' | 'failed'
@@ -80,7 +84,7 @@ export type UploadOutcome = { received: number; done: boolean } | 'busy' | 'not-
 export class PortalFiles {
   readonly #d: PortalFilesDeps
   readonly #uploads = new Map<string, Upload>()
-  #reads = 0
+  readonly #reads = new Slots(FILE_READS_MAX)
 
   constructor(d: PortalFilesDeps) { this.#d = d }
 
@@ -131,10 +135,9 @@ export class PortalFiles {
     } catch { return undefined }
   }
 
-  /** One chunk of the file at `path` of the line (already the line's), from `offset`. */
+  /** One chunk of the file at `path` of the line (already the line's), from `offset`. `busy` only when no read ended for as long as one may take. */
   async chunk(channel: string, path: string, offset: number): Promise<ChunkRead | FileReadRefusal> {
-    if (this.#reads >= FILE_READS_MAX) return 'busy'
-    this.#reads++
+    if (!(await this.#reads.take(PIPE_READ_TIMEOUT_MS))) return 'busy'
     try {
       const real = await this.resolve(channel, path)
       if (!real) return 'not-found'
@@ -158,7 +161,7 @@ export class PortalFiles {
         }
         return { size: st.size, type: sniffType(head), offset, data: buf.subarray(0, got).toString('base64url') }
       } finally { await h.close().catch(() => undefined) }
-    } finally { this.#reads-- }
+    } finally { this.#reads.free() }
   }
 
   // ---- uploads
@@ -174,8 +177,6 @@ export class PortalFiles {
     if (!u) {
       // An upload the portal does not hold starts at 0: a device that comes back after a restart starts that file over.
       if (a.offset !== 0) return { received: 0, done: false }
-      if (this.#uploads.size >= UPLOADS_MAX) return 'busy'
-      if ([...this.#uploads.values()].filter((x) => x.device === device).length >= UPLOADS_PER_DEVICE_MAX) return 'busy'
       const folder = await this.#channelFolder(a.channel, true)
       if (!folder) return 'not-found'
       const staging = join(folder, UPLOAD_DIR)
@@ -187,18 +188,39 @@ export class PortalFiles {
       // Another request of the same file may have made it meanwhile.
       u = this.#uploads.get(key)
       if (!u) {
+        // Counted and placed with no wait between, so uploads begun together never pass the ceiling.
+        let left: Promise<void> | undefined
+        if (this.#uploads.size >= UPLOADS_MAX || [...this.#uploads.values()].filter((x) => x.device === device).length >= UPLOADS_PER_DEVICE_MAX) {
+          const oldest = this.#oldestIdle(device, a.act)
+          if (oldest === undefined) return 'busy'
+          left = this.#drop(oldest)
+        }
         u = {
           device, act: a.act, file: a.file, channel: a.channel, name: a.name, size: a.size, received: 0,
-          tmp: join(staging, `${a.act}-${a.file}-${device.slice(0, 8)}.part`), state: 'part', touchedMs: this.#d.now(), lane: Promise.resolve(),
+          tmp: join(staging, `${a.act}-${a.file}-${device.slice(0, 8)}.part`), state: 'part', touchedMs: this.#d.now(), lane: Promise.resolve(), writing: 0,
         }
         this.#uploads.set(key, u)
-        u.lane = rm(u.tmp, { force: true }).catch(() => undefined)
+        u.lane = Promise.all([rm(u.tmp, { force: true }).catch(() => undefined), left])
       }
     }
     const up = u
-    const run = up.lane.then(() => this.#write(key, up, a))
+    up.writing++
+    const run = up.lane.then(() => this.#write(key, up, a)).finally(() => { up.writing-- })
     up.lane = run.catch(() => undefined)
     return run
+  }
+
+  /**
+   * The device's upload that may give its place: touched longest ago, not handed to a speech, not being written, and not of
+   * the speech `act` itself (its files would push each other out).
+   */
+  #oldestIdle(device: string, act: string): string | undefined {
+    let oldest: [string, Upload] | undefined
+    for (const [key, u] of this.#uploads) {
+      if (u.device !== device || u.act === act || u.state === 'said' || u.writing > 0) continue
+      if (!oldest || u.touchedMs < oldest[1].touchedMs) oldest = [key, u]
+    }
+    return oldest?.[0]
   }
 
   async #write(key: string, u: Upload, a: UploadArgs): Promise<UploadOutcome> {

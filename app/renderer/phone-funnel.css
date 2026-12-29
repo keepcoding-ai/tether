@@ -33,3 +33,18 @@
 .fun-add { margin-top: 8px; }
 
 .fun-field { display: block; box-sizing: border-box; width: calc(100% - 32px); height: 48px; margin: 12px 16px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-3); color: var(--fg); font: 16px var(--ui); }
+
+/* "Parar agentes" (phone-stop.ts): what stays over the list, how far a stop got, and what was said, over the search field. */
+.fun-top { position: sticky; top: 0; z-index: 1; padding: 2px 0 6px; background: var(--bg-2); }
+.fun-stop, .fun-resume { display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 32px); min-height: 52px; margin: 0 16px; padding: 0 14px; border: 0; border-radius: 12px; font: 600 16px var(--ui); touch-action: manipulation; }
+.fun-stop, .fun-stop:hover { background: var(--err); color: #fff; }
+.fun-stop > .ph { width: 20px; height: 20px; }
+.fun-resume, .fun-resume:hover { background: var(--bg-3); color: var(--accent); }
+.fun-stop:disabled, .fun-resume:disabled { opacity: .6; }
+.fun-far { margin: 0; padding: 4px 16px 8px; font-size: 18px; font-weight: 600; }
+.fun-gone { margin: 0; padding: 4px 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fun-act { flex: none; min-width: 44px; min-height: 44px; padding: 0 14px; border: 1px solid var(--err); border-radius: 10px; background: none; color: var(--err); font: 500 14px var(--ui); touch-action: manipulation; }
+.fun-act[aria-disabled="true"] { opacity: .5; }
+.fun-said { display: flex; align-items: center; gap: 12px; padding: 10px 16px; font-size: 14px; }
+.fun-said[hidden] { display: none; }
+.fun-said > span { flex: 1; min-width: 0; }

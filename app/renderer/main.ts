@@ -42,7 +42,7 @@ import { agentRows, type PaletteAgent } from './palette-agents.ts'
 import { editSetting, TERMINAL_FONT_KEY, TERMINAL_THEME_KEY, terminalEntries } from './palette-settings.ts'
 import { beginPaneDrag, boardAct, unfoldPane, type BoardAct, type Desk, deskHolding, type DeskHost, draggedPaneId, groupView, placeStats, transferFrame, transferPanel } from './desk.ts'
 import { boardStats } from './boards.ts'
-import { DeskSet } from './desk-set.ts'
+import { DeskSet, type PaneFacts } from './desk-set.ts'
 import { activeDeskOf, activeDeskSender } from '../shared/active-desk.ts'
 import { type LinkAct, defaultDesk, linkDesk, personBirth, rememberedDesk } from './person-desk-rules.ts'
 import { mergeFolders, mergeProfiles, suggestFolder, suggestNoteDestination, suggestProfile, type HabitSet } from '../../src/core/desk-habits.ts'
@@ -158,11 +158,13 @@ import { applyFollow } from './afar-follow.ts'
 import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
 import { byTouch, isNarrow, Narrow, type NarrowDesk } from './narrow.ts'
-import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel } from './phone-funnel.ts'
+import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel, pickDeskInFunnel } from './phone-funnel.ts'
+import { openStopAgents, stopAgent, type StopHost } from './phone-stop.ts'
+import { offersStopNow, withStopRow } from './phone-stop-rules.ts'
 import { afarPins, windowPins } from './phone-pins.ts'
 import { PcActs } from './afar-acts.ts'
 import { seenName } from '../../src/remote/app-acts.ts'
-import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
+import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, painted, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { beingIdentity, onDidChangeBeings } from '../../extensions/for-agents/renderer/owner-name.ts'
 import { isBeingId } from '../../src/being-id.ts'
@@ -278,14 +280,14 @@ const afar = device ? new AfarScreen({
   wide: () => window.innerWidth >= WIDE_PX,
 }) : undefined
 /** The acts on the PC's desks, asked of it; undefined on the PC. */
-const pc = afar && new PcActs({ ask: body => window.tether.request(body), tell: text => showToast({ text }).dismiss })
+const pc = afar && new PcActs({ ask: body => window.tether.request(body), tell: (text, front) => showToast({ text, ...(front ? { front } : {}) }).dismiss })
 /** The agent door's renderer side (app/renderer/door/host.ts): main.ts only hands it its seams. */
 const door = new DoorHost({
   desksElsewhere: afar !== undefined,
   headsChanged: id => repaintPinnedHeads(id),
   layoutRestored: () => layoutRestored,
-  hasPane: id => !!findPanel(id),
-  desk: id => (desks.desk(id) ? { asleep: desks.desks.find(d => d.id === id)?.asleep === true } : undefined),
+  hasPane,
+  desk: id => (desks.has(id) ? { asleep: desks.desks.find(d => d.id === id)?.asleep === true } : undefined),
   // The pane a daemon request asked for: in the asked desk, not active, and the desk stays where it is.
   addPane: (slot, deskId, asleep) => {
     slots.set(slot.slotId, slot)
@@ -328,7 +330,7 @@ const door = new DoorHost({
   },
   hibernateDesk: (deskId, spare) => hibernateDeskFor(deskId, spare),
   wakeDesk: async (deskId, spare) => {
-    if (!desks.desk(deskId) || desks.isSystem(deskId)) return { state: 'no-desk', panes: [] }
+    if (!desks.has(deskId) || desks.isSystem(deskId)) return { state: 'no-desk', panes: [] }
     const was = desks.desks.find(d => d.id === deskId)?.asleep === true
     const started = wakeDesk(deskId, new Set(spare))
     return { state: was || started.length > 0 ? 'woke' : 'already', panes: started }
@@ -352,8 +354,8 @@ const requestSeals = new Map<string, number>()
 /** What the panes need from the person (`TetherUi.panes.setRequests`): docked on the pane, or on the corner card. */
 const paneRequests = new PaneRequests({
   shellOf: id => paneShells.get(id),
-  exists: id => slots.has(id) || findPanel(id) !== undefined,
-  titleOf: id => findPanel(id)?.api.title ?? askIdentityOf(id).name,
+  exists: id => slots.has(id) || hasPane(id),
+  titleOf: id => paneFacts(id)?.title ?? askIdentityOf(id).name,
   identityOf: askIdentityOf,
   openAgent: id => revealPane(id),
   reveal: id => revealPane(id),
@@ -448,7 +450,7 @@ function setFocusedPad(pad: FramesPad | undefined): void {
   renderSystemPills()
   schedulePlaceNote()
   scheduleKeyboardTab()
-  for (const id of desks.allDeskIds) desks.desk(id)?.paintFocus()
+  for (const desk of desks.mountedDesks) desk.paintFocus()
   for (const p of framePads) p.desk.paintFocus()
 }
 
@@ -618,7 +620,7 @@ function commandContext(): CommandContext {
   const pad = sidebars?.current()
   const activeSlot = activeId ? slots.get(activeId) : undefined
   return {
-    pane: !!activeId, ...(activeId && paneRequests.has(activeId) ? { request: true } : {}), ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, drawerFull: drawer.mounted && canConvertDrawer(drawer.desk.panels.map(p => p.id)), peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
+    pane: !!activeId, ...(activeId && paneRequests.has(activeId) ? { request: true } : {}), ...(type ? { paneType: type.id } : {}), flags, ...(activeSlot ? { unread: !!activeSlot.attentionHeld } : {}), ...(activeSlot && activeSlot.kind !== 'shell' ? { noSuspend: suspended.isNoSuspend(activeSlot.slotId) } : {}), desks: desks.commonDesks.length, drawerOpen: drawer.isOpen, drawerFull: drawer.mounted && canConvertDrawer(desks.panesOf(drawer.id).map(p => p.id)), peekOpen: !!peekCard?.isOpen, focus, ...(keybindings ? { keybindings } : {}),
     pads: offeredPads().length, ...(pad ? { pad, padMoved: sidebars!.isMoved(pad) } : {}),
   }
 }
@@ -1017,6 +1019,7 @@ function setupDock(): void {
     ...(afar ? { followed: true } : {}),
     deskHost: deskId => deskHost('desk', deskId),
     onDesksChange: () => { renderStrip(); sidebars?.syncDesks(desks.allDeskIds); scheduleSave() },
+    onDeskMounted: desk => { for (const p of desk.panels) { const s = slots.get(p.id); if (s) retitle(s) } },
     onBeforeSwitch: () => { surfaceHosts.suspendAll() },
     onSwitch: id => {
       // The desk's side bars arrangement (its own, else the general one) in the same pass, before anything else draws them.
@@ -1103,6 +1106,11 @@ function goToDeskNarrow(id: string): void {
   else desks.switchTo(id)
 }
 
+/** Afar: how many wait for the person, said by the house before the lists. */
+const ahead = afarStore()?.waiting
+/** tetherd's list of the slots came, once at least. */
+let slotsListed = false
+
 /** What the phone's funnel (phone-funnel.ts) reads and does: read again at each drawing, nothing kept. */
 function funnelHost(): FunnelHost {
   const deskOf = (d: DeskInfo, special: boolean, kind: FunnelDesk['kind'], name?: IconName): FunnelDesk => {
@@ -1118,7 +1126,7 @@ function funnelHost(): FunnelHost {
       ...desks.commonDesks.map(d => deskOf(d, false, 'mine')),
       ...desks.agentDesks.map(d => deskOf(d, true, 'agent')),
       ...desks.systemDesks.filter(d => offers(d.id)).map(d => deskOf(d, true, d.id === 'browser.desk' ? 'browser' : undefined, systemIcons.get(d.id))),
-      ...desks.drawerDesks.filter(d => d.id === desks.activeDeskId || (desks.desk(d.id)?.panels.length ?? 0) > 0).map(d => deskOf(d, true, 'drawer', 'lightning')),
+      ...desks.drawerDesks.filter(d => d.id === desks.activeDeskId || desks.panesOf(d.id).length > 0).map(d => deskOf(d, true, 'drawer', 'lightning')),
     ],
     visitedDesks: () => [...new Set(paneVisits.list().flatMap(id => desks.deskOf(id) ?? framePadOf(id)?.deskId ?? []))],
     goToDesk: goToDeskNarrow,
@@ -1135,6 +1143,10 @@ function funnelHost(): FunnelHost {
         }
       })
     },
+    ...(ahead ? { ahead: () => {
+      const { agents, rooms } = ahead.now()
+      return { ...(agents === undefined || slotsListed ? {} : { agents }), ...(rooms === undefined || channelEmbeds.counted() ? {} : { rooms }) }
+    } } : {}),
     agentsWaiting: () => { let n = 0; for (const s of slots.values()) if (s.kind !== 'shell' && paneAttention(s.slotId) === 'waiting') n++; return n },
     channels: () => channelEmbeds.list().filter(c => !c.closed).map(c => {
       const m = channelEmbeds.marksOf(c.id)
@@ -1142,20 +1154,42 @@ function funnelHost(): FunnelHost {
       const at = Date.parse(c.lastAt ?? '') || undefined
       return {
         id: c.id, name: channelLabel(c), paneId, starred: c.starred === true, unread: m.unread, calls: m.toMe + m.asks + m.owed,
-        labels: [...new Set([...labelIdsOf(undefined, findPanel(paneId)?.params), ...(c.memberIds ?? []).flatMap(id => slots.get(id)?.labels ?? [])])],
+        labels: [...new Set([...labelIdsOf(undefined, paneFacts(paneId)?.params), ...(c.memberIds ?? []).flatMap(id => slots.get(id)?.labels ?? [])])],
         ...(at !== undefined ? { at } : {}), ...(m.first ? { call: m.first.text } : {}),
       }
     }),
     labels: () => allLabels().map(l => ({ id: l.id, name: l.name, color: `var(--x-${l.color})` })),
     agentMark: id => { const s = slots.get(id); return s ? markOf(menuRowIdentity(s, emblemOfPanel(id))) : undefined },
-    openAgent: id => { if (deskHolding(id)) revealPane(id, false); else peekPane(id) },
+    openAgent: id => { if (hasPane(id)) revealPane(id, false); else peekPane(id) },
     openChannel: id => { openChannelLink(id) },
     visited: () => paneVisits.list(),
+    stopAgents: () => { openStopAgents(stopHost()) },
     watch: fn => {
       stripListeners.add(fn)
       const channels = channelEmbeds.onDidChange(fn)
       return { dispose: () => { stripListeners.delete(fn); channels.dispose() } }
     },
+  }
+}
+
+/** What "Parar agentes" of the phone (phone-stop.ts) reads and does. */
+function stopHost(): StopHost {
+  const funnel = funnelHost()
+  return {
+    funnel: {
+      ...funnel,
+      watch: fn => {
+        const house = funnel.watch(fn)
+        pauseListeners.add(fn)
+        return { dispose: () => { pauseListeners.delete(fn); house.dispose() } }
+      },
+    },
+    request: body => window.tether.request(body),
+    ask: spec => askDialog(spec),
+    toast: spec => { showToast(spec) },
+    pause: () => pauseBatch,
+    nameOf: id => { const s = slots.get(id); return s ? panelTitle(s) : 'Agente sem nome' },
+    busySince: id => Date.parse(slots.get(id)?.busySince ?? '') || undefined,
   }
 }
 
@@ -1169,6 +1203,7 @@ function setupNarrow(): Narrow {
     return d && { id: d.id, name: d.name, color: deskTokensOf(d, !common).fill, ...(name ? { icon: name } : {}) }
   }
   channelEmbeds.onDidChange(() => { narrow?.refresh() }) // the number of "Conversas"
+  ahead?.onChange(() => { narrow?.refresh() })
   return new Narrow($('toolbar'), $('workbench'), $('btn-bell'), {
     desk: () => desks.active,
     front,
@@ -1269,7 +1304,7 @@ let lastActivePane: string | undefined
 
 function paneSources(): PaneSource[] {
   // The creation folder (`folder`), not `cwd`: the binding's folder moves with a `cd` reported by a later SessionStart.
-  return allPanels().map(p => { const s = slots.get(p.id); return s ? { id: p.id, kind: s.kind, cwd: s.folder ?? s.cwd } : { id: p.id } })
+  return allPanes().map(p => { const s = slots.get(p.id); return s ? { id: p.id, kind: s.kind, cwd: s.folder ?? s.cwd } : { id: p.id } })
 }
 
 /** Re-derives the folders from the panes, the slots and the pinned roots; listeners hear only a real change. */
@@ -1302,7 +1337,7 @@ function moveProject(path: string, dir: 'up' | 'down'): void {
 }
 
 function describePane(id: string | undefined): PaneInfo | undefined {
-  if (!id || !findPanel(id)) return undefined
+  if (!id || !hasPane(id)) return undefined
   const slot = slots.get(id)
   const cwd = paneCwdOf(id)
   const file = liveTypeOf(paneTypes, id)?.fileOf?.(id)
@@ -1713,7 +1748,7 @@ function renderSlot(slotId: string): void {
 /** The panes of a desk: its own and those of the frame pads that belong to it (a desk pad's, and its panels' pads). */
 function deskPanes(deskId: string): { id: string }[] {
   // A desk pad's panes are the desk's: its mark counts them too.
-  return [...(desks.desk(deskId)?.panels ?? []), ...[...framePads].filter(x => x.deskId === deskId || (x.panelId !== undefined && desks.deskOf(x.panelId) === deskId)).flatMap(x => x.desk.panels)]
+  return [...desks.panesOf(deskId), ...[...framePads].filter(x => x.deskId === deskId || (x.panelId !== undefined && desks.deskOf(x.panelId) === deskId)).flatMap(x => x.desk.panels)]
 }
 
 /** How many panes of a desk finished their turn / wait for the user. */
@@ -1889,7 +1924,7 @@ function toggleTarget(id: string): void {
   placeTimer = undefined
   const step = toggleStep(returnPlaces, target, targets, { ...(layoutRestored ? { now: placeNow() } : {}), limit: desks.allDeskIds.length, inFront: targetInFront(target, targets), world: {
     queue: desks.commonDesks, system: [...desks.systemDesks, ...desks.drawerDesks].map(d => d.id), returnDesk: desks.returnDeskId,
-    panes: desk => desks.desk(desk)?.panels.map(p => p.id) ?? [],
+    panes: desk => desks.panesOf(desk).map(p => p.id),
     active: desk => desks.desk(desk)?.activePanel?.id,
     inPad: (pane, desk, deskPane) => {
       const pad = framePadOf(pane)
@@ -2357,7 +2392,7 @@ function recolorDeskTo(id: string, color: DeskHue): void {
 function deskViews(): DeskView[] {
   return desks.desks.map(d => {
     const padPanes = [...framePads].filter(p => p.deskId === d.id || (p.panelId !== undefined && desks.deskOf(p.panelId) === d.id)).flatMap(p => p.desk.panels.map(x => x.id))
-    return { id: d.id, name: d.name, color: d.color, asleep: d.asleep === true, ...(d.agent ? { agent: true } : {}), panes: [...(desks.desk(d.id)?.panels ?? []).map(p => p.id), ...padPanes] }
+    return { id: d.id, name: d.name, color: d.color, asleep: d.asleep === true, ...(d.agent ? { agent: true } : {}), panes: [...desks.panesOf(d.id).map(p => p.id), ...padPanes] }
   })
 }
 
@@ -2368,16 +2403,16 @@ function drawerNames(): { id: string; name: string }[] {
 
 /** What the tree shows of one pane (TetherUi.desks.tree). */
 function treeFactsOf(id: string): TreePaneFacts | undefined {
-  const panel = findPanel(id)
-  if (!panel) return undefined
+  const pane = paneFacts(id)
+  if (!pane) return undefined
   const s = slots.get(id)
-  const type = liveTypeOf(paneTypes, id)
+  const type = typeOfPane(id)
   const lines = attentionLines(s?.attention, seals.messages(id), s?.attentionHeld)
   const attention = paneAttention(id)
   return {
     type: type?.id ?? 'unknown',
     icon: s ? KIND_ICON[s.kind] ?? 'terminal-window' : (type?.icon as IconName | undefined) ?? 'question',
-    title: panel.api.title ?? id,
+    title: pane.title ?? id,
     ...(attention ? { attention } : {}),
     lines,
     busy: s?.turn === 'busy',
@@ -2393,11 +2428,11 @@ function deskTree(): DeskTree {
   const source = (d: DeskInfo, icon?: string) => ({ id: d.id, name: d.name, color: d.color, ...(d.asleep ? { asleep: true } : {}), ...(icon ? { icon } : {}), panes: deskPanes(d.id).map(p => p.id) })
   // An extension may read the tree from its `activate`, or from a reply that lands before the dock is built (`setupDock` runs after an await): no desks yet.
   // The drawer does not exist while the first desk is built either.
-  const meta = drawer?.mounted ? drawer.desk.meta : undefined
+  const meta = drawer?.mounted ? desks.drawerDesks.find(d => d.id === drawer.id) : undefined
   return deskTreeOf({
     queue: (desks?.desks ?? []).map(d => source(d)),
     system: (desks?.systemDesks ?? []).map(d => source(d, systemIcons.get(d.id))),
-    drawer: meta ? { id: meta.id, name: meta.name, color: meta.color, panes: drawer.desk.panels.map(p => p.id) } : undefined,
+    drawer: meta ? { id: meta.id, name: meta.name, color: meta.color, panes: desks.panesOf(meta.id).map(p => p.id) } : undefined,
     pane: treeFactsOf,
     labels: allLabels(),
   })
@@ -2499,6 +2534,15 @@ function findPanel(slotId: string): IDockviewPanel | undefined {
   return desks.getPanel(slotId) ?? framePadOf(slotId)?.desk.getPanel(slotId)
 }
 
+/** What is known of a pane, and whether there is one, in a desk nobody opened yet too (desk-set.ts `waiting`): neither mounts that desk, as `findPanel` does. */
+function paneFacts(slotId: string): PaneFacts | undefined { return desks.paneFacts(slotId) ?? framePadOf(slotId)?.desk.getPanel(slotId) }
+function hasPane(slotId: string): boolean { return desks.deskOf(slotId) !== undefined || framePadOf(slotId) !== undefined }
+function typeOfPane(id: string): PaneType | undefined {
+  const live = liveTypeOf(paneTypes, id)
+  const pane = live || desks.mountedPanel(id) ? undefined : desks.paneFacts(id)
+  return pane ? paneTypes.bySaved({ id, params: pane.params }) : live
+}
+
 /**
  * Every tab the toolbar's search finds: any kind of pane, in any place (desks, drawer, live pads), with its title (a
  * slot's as its tab shows it) and the extra text its type offers (a browser's URL, a note's or preview's file).
@@ -2523,7 +2567,7 @@ function endedSearchableTabs(open: ReadonlySet<string>): SearchTab[] {
 
 /** The panes kept in pad frames whose view was never mounted (only the saved layout knows them). */
 function savedFrameTabs(): SavedFramePane[] {
-  try { return savedFramePanes(frameSourcesOf(layoutJSON()), id => !!findPanel(id)) } catch (err) { console.error('savedFrameTabs', err); return [] }
+  try { return savedFramePanes(frameSourcesOf(layoutJSON()), hasPane) } catch (err) { console.error('savedFrameTabs', err); return [] }
 }
 
 /**
@@ -2616,16 +2660,21 @@ function jumpToTab(id: string): void {
 }
 
 function liveSearchableTabs(): SearchTab[] {
-  return allPanels().map(p => {
+  return allPanes().map(p => {
     const slot = slots.get(p.id)
-    const type = liveTypeOf(paneTypes, p.id)
+    const type = typeOfPane(p.id)
     let extra: string | undefined
     try { extra = type?.searchTextOf?.(p.id) ?? type?.fileOf?.(p.id) } catch (err) { console.error('searchTextOf', err) }
     return { id: p.id, title: slot ? panelTitle(slot) : (p.title ?? ''), extra, ...(slot && sessionStateOf(slot) === 'ended' ? { ended: true as const } : {}) }
   })
 }
 
-/** Every pane there is; none while the dock is not built yet (an extension may ask that early, as in `deskTree`). */
+/** Every pane there is, as what is known of it; none while the dock is not built yet (an extension may ask that early, as in `deskTree`). */
+function allPanes(): PaneFacts[] {
+  return [...(desks?.panes ?? []), ...[...framePads].flatMap(p => p.desk.panels)]
+}
+
+/** The panels of what is mounted: from afar a desk is, once opened. */
 function allPanels(): IDockviewPanel[] {
   return [...(desks?.panels ?? []), ...[...framePads].flatMap(p => p.desk.panels)]
 }
@@ -2682,7 +2731,7 @@ function removeAnyPanel(panel: IDockviewPanel): void {
 }
 
 function drawerAttention(id: string = drawer.id): DeskAttention {
-  return countAttention((desks.desk(id)?.panels ?? []).map(p => paneAttention(p.id)))
+  return countAttention(desks.panesOf(id).map(p => paneAttention(p.id)))
 }
 
 /** Which ⚡ the capsule shows now (drawers-rules.ts stripBolts): the active drawer's, or one per drawer in use. */
@@ -2692,7 +2741,7 @@ function drawerBolts(): ReturnType<typeof stripBolts> {
   return stripBolts({
     mode: prefs.mode, defaultId: drawerIdOf(prefs.default), activeId: drawer.id, onScreen: desks.activeDeskId,
     // Emptiness only counts inline (the menu mode shows the active drawer whatever it holds).
-    drawers: desks.drawerDesks.map(d => ({ id: d.id, empty: inline && isEmptyDrawer((desks.desk(d.id)?.panels ?? []).map(p => p.id)) })),
+    drawers: desks.drawerDesks.map(d => ({ id: d.id, empty: inline && isEmptyDrawer(desks.panesOf(d.id).map(p => p.id)) })),
   })
 }
 
@@ -2735,7 +2784,7 @@ function renderDrawerButtons(): void {
 
 /** One ⚡: every write skipped when the value is already there (this runs on every daemon state event). */
 function paintDrawerBolt(btn: HTMLElement, id: string, open: boolean, tinted: boolean): void {
-  const panels = desks.desk(id)?.panels ?? []
+  const panels = desks.panesOf(id)
   const badge = btn.querySelector<HTMLElement>('.drawer-badge')!
   const att = drawerAttention(id)
   const mark = markWith(att, panels)
@@ -2916,7 +2965,7 @@ function openDrawersMenu(focusNumber?: number): void {
   for (const d of desks.drawerDesks) {
     const n = drawerNumberOf(d.id) ?? 1
     const open = desks.activeDeskId === d.id
-    const empty = isEmptyDrawer((desks.desk(d.id)?.panels ?? []).map(p => p.id))
+    const empty = isEmptyDrawer(desks.panesOf(d.id).map(p => p.id))
     const lead = document.createElement('span'); lead.className = 'drawer-dot'
     lead.style.setProperty('--c', specialDeskTokens().fill)
     items.push({
@@ -3108,7 +3157,7 @@ function closePeek(): void { peekCard?.dismiss() }
 async function pickPeek(): Promise<void> {
   const now = Date.now()
   const items: PickItem<string>[] = []
-  for (const panel of allPanels()) {
+  for (const panel of allPanes()) {
     const id = panel.id
     const facts = treeFactsOf(id)
     if (!facts) continue
@@ -3123,7 +3172,7 @@ async function pickPeek(): Promise<void> {
     }
   }
   for (const s of slots.values()) {
-    if (findPanel(s.slotId) || peekRoute(s, false) !== 'card') continue
+    if (hasPane(s.slotId) || peekRoute(s, false) !== 'card') continue
     const h = peekHeader(s, now)
     const emblem = emblemOfPanel(s.slotId)
     items.push({ value: s.slotId, label: h.title, detail: h.text, group: 'Sem guia', engine: s.kind, icon: KIND_ICON[s.kind] ?? 'terminal-window', letter: letterOf(h.title), ...(emblem ? { emblem } : {}), hue: hueOf(s.slotId) })
@@ -3244,7 +3293,7 @@ function peekNew(typeId: string, spec?: PeekNewSpec, from?: HTMLElement): string
       return id
     }
   } else {
-    const tab = allPanels().find(p => type.has(p.id))
+    const tab = allPanes().find(p => typeOfPane(p.id) === type)
     if (tab) { peekCard.close({ restoreFocus: false }); revealPane(tab.id); return tab.id }
     const shown = peekCard.screenType === typeId ? peekCard.screenId : undefined
     if (shown) { requestAnimationFrame(() => type.focus?.(shown)); return shown }
@@ -3324,7 +3373,7 @@ function openScreenTab(typeId: string, deskId?: string): string | undefined {
   if (!type) return undefined
   // A screen peekNew built from a spec becomes the tab of that spec (one per id); a plain screen, one per type.
   const made = peekNewPane?.typeId === typeId ? peekNewPane : undefined
-  const live = made?.id !== undefined ? findPanel(made.id) : allPanels().find(p => type.has(p.id))
+  const live = made?.id !== undefined ? findPanel(made.id) : allPanes().find(p => typeOfPane(p.id) === type)
   if (live) { if (!deskId) revealPane(live.id); return live.id }
   const options = type.optionsOf({
     id: made?.id ?? `${type.idPrefix}${Date.now().toString(36)}`,
@@ -3494,7 +3543,7 @@ function moveFrameToDrawer(slotId: string): void {
 
 /** Drawer `drawerId` holds something it can become a desk with (drawer-convert-rules.ts). */
 function drawerConvertible(drawerId: string): boolean {
-  return desks.isDrawer(drawerId) && canConvertDrawer((desks.desk(drawerId)?.panels ?? []).map(p => p.id))
+  return desks.isDrawer(drawerId) && canConvertDrawer(desks.panesOf(drawerId).map(p => p.id))
 }
 
 /** "Converter gaveta em mesa": the name first (Esc changes nothing), then the conversion. */
@@ -3642,7 +3691,7 @@ function frameSourcesOf(layout: Layout): FrameSource[] {
 /** The panels alive now, anywhere in the window: their tab's name and their desk. */
 function livePanelMap(): Map<string, { label: string; deskId?: string }> {
   const out = new Map<string, { label: string; deskId?: string }>()
-  for (const p of allPanels()) { const deskId = desks.deskOf(p.id); out.set(p.id, { label: p.api.title ?? p.id, ...(deskId ? { deskId } : {}) }) }
+  for (const p of allPanes()) { const deskId = desks.deskOf(p.id); out.set(p.id, { label: p.title ?? p.id, ...(deskId ? { deskId } : {}) }) }
   return out
 }
 
@@ -3900,15 +3949,21 @@ async function openMove(slotId: string, mode?: MoveMode, target?: string): Promi
   if (op) await runMove(op, slotId)
 }
 
-/** Afar: "Mover…" picks the desk; the place in it is the PC's to give. */
+/** Afar: "Mover…" picks the desk (narrow: in the funnel of "Mesas"); the place in it is the PC's to give. */
 async function moveOnPc(paneId: string): Promise<void> {
   const from = pcDeskOf(paneId)
   if (from === undefined) return
-  const items = desks.desks.filter(d => d.id !== from).map((d): PickItem<string> => ({ value: d.id, label: d.name, icon: d.asleep ? 'moon' : 'cards', group: d.asleep ? 'Mesas hibernadas' : 'Mesas' }))
-  const to = await door.pickList<string>({ title: `Mover ${findPanel(paneId)?.api.title ?? 'a guia'} para`, placeholder: 'Buscar mesa…', items: items.sort((a, b) => Number(a.icon === 'moon') - Number(b.icon === 'moon')), emptyText: 'Nenhuma outra mesa.' })
+  const title = `Mover ${findPanel(paneId)?.api.title ?? 'a guia'} para`
+  const to = isNarrow() ? await pickDeskInFunnel(funnelHost(), { title, from }) : await pickDeskInList(title, from)
   if (to === undefined) return
   if (!(await settledContent(paneId))) { showToast({ text: 'Esta guia tem algo escrito que ainda não foi salvo: ela fica onde está.' }); return }
   await pc!.act({ act: 'panes.move', deskId: from, paneId, to }, 'A guia não foi movida.')
+}
+
+/** The desks a pane of `from` can go to, in one list: the sleeping ones last. */
+function pickDeskInList(title: string, from: string): Promise<string | undefined> {
+  const items = desks.desks.filter(d => d.id !== from).map((d): PickItem<string> => ({ value: d.id, label: d.name, icon: d.asleep ? 'moon' : 'cards', group: d.asleep ? 'Mesas hibernadas' : 'Mesas' }))
+  return door.pickList<string>({ title, placeholder: 'Buscar mesa…', items: items.sort((a, b) => Number(a.icon === 'moon') - Number(b.icon === 'moon')), emptyText: 'Nenhuma outra mesa.' })
 }
 
 /**
@@ -4133,12 +4188,7 @@ function applyState(slot: SlotState): void {
   }
   applySuspend(slot.slotId, suspended.stateChanged(before, slot))
   applyWantMark(slot.slotId, wantMark(before, slot))
-  const panel = findPanel(slot.slotId)
-  if (panel) {
-    const title = panelTitle(slot)
-    if (panel.title !== title) panel.api.setTitle(title)
-    updateHint(slot)
-  }
+  retitle(slot)
   // Its panel pad's header: the name, or the shell that became an agent.
   sidebars?.repaintPanel(slot.slotId)
   // Every queued pane's position may have moved.
@@ -4188,7 +4238,7 @@ function onDaemonEvent(ev: DaemonEvent): void {
       door.slotRemoved(ev.slotId)
       startErrors.delete(ev.slotId)
       if (peekCard?.slotId === ev.slotId) peekCard.dropSlot(ev.slotId)
-      const panel = findPanel(ev.slotId)
+      const panel = mountedPanelOf(ev.slotId)
       // Afar the desks are the PC's: the pane says its terminal is gone, and leaves when the PC takes it out.
       if (afar) followDesks()
       else if (panel) removeAnyPanel(panel)
@@ -4206,6 +4256,7 @@ async function refreshSlots(): Promise<void> {
   slots.clear()
   queue.clear()
   for (const s of reply.slots ?? []) { slots.set(s.slotId, s); agentNames.learn(s); queue.update(s.slotId, s.status === 'queued') }
+  slotsListed = true
   door.slotsListed(reply.slots ?? [])
   if (paneFaces.size > 0) repaintStripBars() // a face's header toggle goes by the pane's agent, known now
   // The names of agents that are gone (one request; a daemon that does not know it answers an error, which is just no history).
@@ -4233,9 +4284,19 @@ function togglePaneDetails(slotId: string): void {
   scheduleSave()
 }
 
+/** The tab of a slot says what the slot is now; a pane not mounted yet takes it when it is (`onDeskMounted`). */
+function retitle(slot: SlotState): void {
+  const panel = mountedPanelOf(slot.slotId)
+  if (!panel) return
+  const title = panelTitle(slot)
+  if (panel.title !== title) panel.api.setTitle(title)
+  updateHint(slot)
+}
+const mountedPanelOf = (id: string): IDockviewPanel | undefined => desks.mountedPanel(id) ?? framePadOf(id)?.desk.getPanel(id)
+
 /** Keeps the pane's layout hint (kind, folder, profile) in step with the slot, so the next launch paints it before the daemon answers. */
 function updateHint(slot: SlotState): void {
-  const panel = findPanel(slot.slotId)
+  const panel = mountedPanelOf(slot.slotId)
   if (!panel) return
   const params = (panel.params ?? {}) as { slotId?: string; hint?: PaneHint }
   const hint = hintOf(slot)
@@ -4256,9 +4317,9 @@ function updateHint(slot: SlotState): void {
 const emblemHost: EmblemHost = {
   wearers: () => [
     ...[...slots.values()].map(s => ({ id: s.slotId, emblem: s.emblem })),
-    ...allPanels().filter(p => !slots.has(p.id)).map(p => ({ id: p.id, emblem: emblemParam(p.params) })),
+    ...allPanes().filter(p => !slots.has(p.id)).map(p => ({ id: p.id, emblem: emblemParam(p.params) })),
   ],
-  emblemIdOf: id => emblemIdOf(slots.get(id), findPanel(id)?.params),
+  emblemIdOf: id => emblemIdOf(slots.get(id), paneFacts(id)?.params),
   setEmblem: (id, emblem) => {
     if (slots.has(id)) { setSlotIdentity(id, { emblem: emblem ?? null }); return }
     findPanel(id)?.api.updateParameters({ emblem })
@@ -4273,7 +4334,7 @@ const emblemHost: EmblemHost = {
   menu: (x, y, rows, onClose, surface) => { showContextMenu(x, y, rows.map((r): MenuEntry => (r === 'sep' || 'heading' in r ? r : { ...r, icon: r.icon ?? ('' as IconName) })), undefined, onClose, { id: surface, level: 'fixo' }) },
 }
 // The hue every mark of an agent wears (agent-hue.ts): its slot's chosen one, else the layout's hint before the daemon answers.
-bindChosenHue(id => chosenHueOf(slots.get(id), slots.has(id) ? undefined : findPanel(id)?.params))
+bindChosenHue(id => chosenHueOf(slots.get(id), slots.has(id) ? undefined : paneFacts(id)?.params))
 
 /**
  * Writes the agent's emblem and/or hue into its slot (`null` removes one). The local state takes it at once, so the tab and
@@ -4306,8 +4367,8 @@ function setSlotIdentity(slotId: string, change: { emblem?: string | null; hue?:
 bindLabels({
   catalog: () => afar ? (afar.map as { labels?: unknown } | undefined)?.labels : layoutFile.labels, // afar, the PC's comes with its desks
   saveCatalog: labels => { layoutFile = { ...layoutFile, labels }; scheduleSave() },
-  paneIds: () => [...slots.keys(), ...allPanels().filter(p => !slots.has(p.id)).map(p => p.id)],
-  idsOf: id => labelIdsOf(slots.get(id), findPanel(id)?.params),
+  paneIds: () => [...slots.keys(), ...allPanes().filter(p => !slots.has(p.id)).map(p => p.id)],
+  idsOf: id => labelIdsOf(slots.get(id), paneFacts(id)?.params),
   setIds: (id, labels) => {
     const s = slots.get(id)
     if (!s) { findPanel(id)?.api.updateParameters({ labels }); scheduleSave(); return }
@@ -4449,15 +4510,17 @@ function followDesks(): void {
   }
   const plan = afar.follow()
   if (!plan) return
+  const now = afar.layoutNow()
+  if (now) desks.refreshWaiting(deskSetLayout(now)) // a desk not opened yet has nothing to touch: it only holds the news
   const el = document.activeElement
   const drafts = new Map<string, unknown>()
   const memories = new Map<string, DeskMemory>()
   applyFollow(plan, {
     front: () => ({ desk: desks.activeDeskId, ...(desks.activePanel ? { pane: desks.activePanel.id } : {}) }),
     goTo: id => desks.switchTo(id),
-    remember: id => { const desk = desks.desk(id); if (desk) memories.set(id, rememberDesk(desk)) },
+    remember: id => { const desk = desks.isWaiting(id) ? undefined : desks.desk(id); if (desk) memories.set(id, rememberDesk(desk)) },
     take: (id, back) => {
-      const panel = findPanel(id)
+      const panel = mountedPanelOf(id)
       if (!panel) return
       const work = back ? workOf(liveTypeOf(paneTypes, id)?.work, paneContentOf(id)) : undefined
       if (work) {
@@ -4466,8 +4529,8 @@ function followDesks(): void {
       removeAnyPanel(panel)
     },
     setRow: row => desks.setRow(row),
-    arrange: (id, frames, optionsOf) => { const desk = desks.desk(id); if (desk) arrangeDesk(desk, frames, optionsOf, memories.get(id) ?? rememberDesk(desk)) },
-    setTitle: (id, title) => { const panel = findPanel(id); if (panel && panel.title !== title) panel.api.setTitle(title) },
+    arrange: (id, frames, optionsOf) => { const desk = desks.isWaiting(id) ? undefined : desks.desk(id); if (desk) arrangeDesk(desk, frames, optionsOf, memories.get(id) ?? rememberDesk(desk)) },
+    setTitle: (id, title) => { const panel = mountedPanelOf(id); if (panel && panel.title !== title) panel.api.setTitle(title) },
     setNoSuspend: (id, on) => { if (slots.has(id)) applySuspend(id, suspended.setNoSuspend(id, on)) },
     tell: text => { showToast({ text }) },
   })
@@ -4493,7 +4556,7 @@ function paintGeometry(): Promise<ReturnType<typeof migrateLayout>> {
     if (result && !layoutRestored) asleepPanes = new Set(result.layout.asleepPanes ?? [])
     if (result && !layoutRestored) suspended.load(result.layout.suspendedPanes, id => !asleepPanes.has(id))
     if (result && !layoutRestored) suspended.loadNoSuspend(result.layout.noSuspendPanes, () => true)
-    if (result && !layoutRestored) { desks.load(deskSetLayout(result.layout)); sidebars?.load(result.layout.sidebars, deskPadsOf(result.layout)) }
+    if (result && !layoutRestored) { desks.load(deskSetLayout(result.layout), afar !== undefined); sidebars?.load(result.layout.sidebars, deskPadsOf(result.layout)) }
     if (result && !layoutRestored) deskSleptPanes = loadDeskSlept(result.layout.deskSleptPanes, () => true)
     return result
   }, err => { console.error(afar ? 'as mesas do computador não vieram' : 'layout.json ilegível', err); return null })
@@ -4537,6 +4600,8 @@ async function onConnection(state: ConnectionState): Promise<void> {
   void readPause()
   await refreshSlots()
   if (afar && !afar.drawing) { layoutRestored = false; geometry = undefined } // the desks did not come on an earlier connection
+  // How many wait for the person is known: on a phone she sees it before the desks, which take the page whole while they mount.
+  if (afar && !layoutRestored) { narrow?.refresh(); await painted() }
   if (!layoutRestored) {
     await restoreLayout()
     daemonIsReady = true
@@ -4621,7 +4686,7 @@ function paneFaceToggle(paneId: string): ContextMenuItem | undefined {
 function paneFaceOf(paneId: string): string | undefined {
   if (!panels.has(paneId)) return undefined
   if (afar) return faceAfar(paneId, paneFaces)
-  const f = (findPanel(paneId)?.params as Record<string, unknown> | undefined)?.face
+  const f = (paneFacts(paneId)?.params as Record<string, unknown> | undefined)?.face
   return typeof f === 'string' ? f : undefined
 }
 /** The extensions' feet of terminal panes (`TetherUi.panes.setFoot`). */
@@ -4739,6 +4804,8 @@ function startSuspendSweep(): void {
 }
 
 let pauseBatch: PauseBatch | null = null
+/** Who follows the pause while open (the phone's "Parar agentes"). */
+const pauseListeners = new Set<() => void>()
 
 /**
  * The pause is the tetherd's (it keeps it in pause.json across restarts): the window asks for it at each connection and follows its
@@ -4756,6 +4823,7 @@ function setPause(batch: PauseBatch | null): void {
   quickMenu?.onPauseChanged()
   paintPauseBand()
   for (const t of paneTabs.values()) t.refresh()
+  for (const fn of [...pauseListeners]) fn()
 }
 
 /** The band at the top of the window while a pause is on: what it holds, "Retomar" and "Ver quem parou". */
@@ -4820,7 +4888,7 @@ function refreshSessions(): void {
 const closedListeners = new Set<() => void>()
 let closedSeen = ''
 function closedSessions(limit?: number): readonly ClosedSession[] {
-  return closedSessionsOf(slots.values(), id => findPanel(id) !== undefined, limit)
+  return closedSessionsOf(slots.values(), hasPane, limit)
 }
 function notifyClosedSessions(): void {
   if (closedListeners.size === 0) return
@@ -4859,7 +4927,7 @@ function setupSessionsMenu(): void {
   sessionsMenu = createSessionsMenu({
     slots: () => slots.values(),
     profileExtensions: profileExtensionsOf,
-    hasTab: id => findPanel(id) !== undefined,
+    hasTab: hasPane,
     batch: () => pauseBatch,
     titleOf: slotId => { const s = slots.get(slotId); return s ? panelTitle(s) : undefined },
     rename: (slotId, name) => { void renameSlot(slotId, name) },
@@ -4898,7 +4966,7 @@ function openPauseDialog(): void {
   openSessionsDialog({
     slots: () => slots.values(),
     batch: () => pauseBatch,
-    hasTab: id => findPanel(id) !== undefined,
+    hasTab: hasPane,
     placeOf,
     titleOf: slotId => { const s = slots.get(slotId); return s ? panelTitle(s) : undefined },
     request: async body => { const r = await window.tether.request(body); return r.t === 'error' ? r.message : undefined },
@@ -4916,7 +4984,7 @@ function profileExtensionsOf(profileId: string): Record<string, unknown> | undef
 
 /** Where a session's tab is ("Mesa 1", "Gaveta", a pad's title), or undefined when it has none. */
 function placeOf(slotId: string): string | undefined {
-  if (!findPanel(slotId)) return undefined
+  if (!hasPane(slotId)) return undefined
   const pad = framePadOf(slotId)
   return inDrawer(slotId) ? deskName(desks.deskOf(slotId)!) : pad ? padRegistry.get(pad.padId)?.title ?? 'Prancheta' : deskName(desks.deskOf(slotId) ?? desks.activeDeskId)
 }
@@ -5023,7 +5091,7 @@ function agentPaneFor(slotId: string): AgentPane | undefined {
   const slot = slots.get(slotId)
   if (!slot || slot.kind === 'shell') return undefined
   // A pane anywhere (a desk, the drawer, a pad) makes it a pane's entry; a live agent no pane shows is a loose one.
-  return deskHolding(slotId) ? agentPaneAt(slot) : loosePaneOf(slot)
+  return hasPane(slotId) ? agentPaneAt(slot) : loosePaneOf(slot)
 }
 
 /** Every pane that shows an agent's slot, with where it lives now. */
@@ -5033,7 +5101,7 @@ function agentPanes(): AgentPane[] {
   // Walks the open panes, not every slot on disk (hundreds of closed ones): each findPanel of a slot without a pane
   // searched every desk, the drawer and every pad, on every state event.
   const seen = new Set<string>()
-  for (const panel of allPanels()) {
+  for (const panel of allPanes()) {
     if (seen.has(panel.id)) continue
     seen.add(panel.id)
     const slot = slots.get(panel.id)
@@ -6251,8 +6319,11 @@ function padSubmenu(id: string): MenuItem | undefined {
 function slotGroupedEntries(slot: SlotState): MenuEntry[] {
   const r = slotMenuRows(slot)
   const pane = describePane(slot.slotId)
+  const stopNow: MenuEntry[] = offersStopNow(isNarrow(), slot)
+    ? [{ id: 'phone.stop-agent', icon: 'stop-circle', label: 'Parar agora', run: () => { void stopAgent(stopHost(), slot.slotId, panelTitle(slot)) } }]
+    : []
   return groupedTabMenu<MenuEntry>({
-    top: tidyRows(fromExtMenu(door.paneMenuTop(pane))),
+    top: [...stopNow, ...tidyRows(fromExtMenu(door.paneMenuTop(pane)))],
     identity: [r.rename, r.peek, r.move, ...r.restart, ...r.unread],
     core: {
       new: r.newPanel,
@@ -6542,7 +6613,7 @@ addChooserSource('screen', {
     const type = paneTypes.get(id)
     if (!type) return { error: 'Esta tela não está ligada.' }
     // A screen is one: an open tab of it is brought forward instead of a second.
-    const tab = allPanels().find(p => type.has(p.id))
+    const tab = allPanes().find(p => typeOfPane(p.id) === type)
     if (tab) { revealPane(tab.id); return { done: true } }
     return { options: type.optionsOf({ id: `${type.idPrefix}${Date.now().toString(36)}` }) }
   },
@@ -7366,7 +7437,7 @@ function leaveBuilder(): void {
 
 /** A double click on a frame in the builder mode: leaves it with that frame in focus (its active pane takes the keyboard). */
 function leaveBuilderInto(frame: HTMLElement): void {
-  const places = [...desks.allDeskIds.map(id => desks.desk(id)), ...[...framePads].map(p => p.desk)]
+  const places = [...desks.mountedDesks, ...[...framePads].map(p => p.desk)]
   for (const desk of places) {
     const frameId = desk?.frameIdAt(frame)
     if (!desk || !frameId) continue
@@ -7847,12 +7918,13 @@ function appMenuEntries(ctx: CommandContext): MenuEntry[] {
       run: () => { void commands.run(r.command, 'menu') },
     }]
   }
-  return appMenuRows(menuRegistry.build(MenuId.App, ctx), id => commands.get(id)?.title).flatMap((r): MenuEntry[] => {
+  const rows = appMenuRows(menuRegistry.build(MenuId.App, ctx), id => commands.get(id)?.title).flatMap((r): MenuEntry[] => {
     if (r === 'sep') return [SEP]
     if ('heading' in r) return [r]
     if ('submenu' in r) return [{ icon: (r.icon ?? '') as IconName, label: r.label, data: { submenu: r.submenu }, children: r.children.flatMap(row), run: () => {} }]
     return row(r)
   })
+  return withStopRow<MenuEntry>(rows, isNarrow(), e => e === SEP, () => ({ id: 'phone.stop-agents', icon: 'stop-circle', label: 'Parar agentes…', run: () => { openStopAgents(stopHost()) } }))
 }
 
 function setupMenu(): void {
@@ -8555,12 +8627,12 @@ function setupTestHooks(): void {
     inject: (slotId, data) => panels.get(slotId)?.terminal()?.write(data),
     termMounted: slotId => panels.get(slotId)?.term !== undefined,
     termsMounted: () => { let n = 0; for (const p of panels.values()) if (p.term) n++; return n },
-    desks: () => desks.desks.map(d => ({ ...d, panes: (desks.desk(d.id)?.panels ?? []).map(p => p.id), attention: deskAttention(d.id) })),
+    desks: () => desks.desks.map(d => ({ ...d, panes: desks.panesOf(d.id).map(p => p.id), attention: deskAttention(d.id) })),
     activeDesk: () => desks.activeDeskId,
     declareSystemDesk,
     disposeExtension: id => { contributionStores.get(id)?.dispose() },
     toggleSystemDesk: id => desks.toggleSystem(id),
-    systemDesks: () => desks.systemDesks.map(d => ({ id: d.id, name: d.name, panes: (desks.desk(d.id)?.panels ?? []).map(p => p.id), active: d.id === desks.activeDeskId })),
+    systemDesks: () => desks.systemDesks.map(d => ({ id: d.id, name: d.name, panes: desks.panesOf(d.id).map(p => p.id), active: d.id === desks.activeDeskId })),
     deskOf: slotId => desks.deskOf(slotId),
     switchDesk: id => desks.switchTo(id),
     createDesk: (side, relativeTo) => desks.create(side, relativeTo),
@@ -8999,7 +9071,7 @@ function activateRendererExtensions(): void {
         move: paneId => { void openMove(paneId) },
         beginDrag: (paneId, ev) => !afar && beginPaneDrag(paneId, ev),
         beginDragOf: (options, ev) => !afar && beginDragOf(options, ev),
-        all: () => allPanels().map(p => describePane(p.id)).filter((x): x is PaneInfo => x !== undefined),
+        all: () => allPanes().map(p => describePane(p.id)).filter((x): x is PaneInfo => x !== undefined),
         describe: paneId => describePane(paneId),
         onDidChangeActive: listener => { activePaneListeners.add(listener); return add(toDisposable(() => { activePaneListeners.delete(listener) })) },
         setEmblem: (paneId, emblem) => door.setEmblem(id, paneId, emblem),
@@ -9018,7 +9090,7 @@ function activateRendererExtensions(): void {
         tabLine: paneId => door.tabLineOf(paneId),
         onDidChangeMarks: listener => add(door.onMarksChange(listener)),
         slotFacts: paneId => door.slotFacts(paneId),
-        personEmblem: paneId => (findPanel(paneId) || slots.has(paneId) ? emblemOfPanel(paneId) : undefined),
+        personEmblem: paneId => (hasPane(paneId) || slots.has(paneId) ? emblemOfPanel(paneId) : undefined),
         emblemMenu: (paneId, x, y) => { if (findPanel(paneId) || slots.has(paneId)) openEmblemMenu(paneId, x, y) },
         identityMenu: (paneId, opts) => toExtEntries(identityRows(paneId, {
           ...(opts?.rename ? { rename: opts.rename } : {}),
@@ -9299,7 +9371,7 @@ function activateRendererExtensions(): void {
       attention: {
         raise: opts => {
           const paneId = opts.paneId ?? opts.slotId
-          if (!paneId || !(findPanel(paneId) || slots.has(paneId))) throw new Error(`painel desconhecido: ${String(paneId)}`)
+          if (!paneId || !(hasPane(paneId) || slots.has(paneId))) throw new Error(`painel desconhecido: ${String(paneId)}`)
           const seal = seals.raise(id, paneId, opts.message, opts.sticky === true)
           markSeenIfWatched()
           const gone = (): void => { sealActivations.delete(seal.id) }

@@ -39,6 +39,8 @@ export type { RemotePersonState, UserRef }
 // ---- shapes a device receives ------------------------------------------------------------------------------------
 
 export interface SessionInfo {
+  /** The birth of this portal, 16 hex: an act carries it (content.ts Req `born`), so the next portal knows it was not its own. */
+  born: string
   house: string
   name: string
   deviceId: string
@@ -157,6 +159,8 @@ export const ITEMS_ERROR_CODES = [
 ] as const
 export const ERROR_CODES = [
   'unknown-op', 'bad-request', 'not-implemented', 'failed', 'refused', 'too-large',
+  // The act left and what came of it cannot be told: it may or may not have happened. Kept for its actId, never run again.
+  'unsure',
   // The extension that answers the read is off at tetherd (no handler for its pair): the device says which gesture needs it.
   'extension-off', ...TALK_ERROR_CODES,
   // Issues, boards and efforts from afar (tether de bolso, item 5).
@@ -179,12 +183,15 @@ export const ERROR_CODES = [
   // The code of the authenticator app (src/remoted/codes.ts): not a code of now, one already spent, too many wrong ones (of
   // this device or of the house: `uv.ways` says until when), a way this device may not use.
   'code-wrong', 'code-used', 'code-blocked', 'code-off',
+  // With status `locked` only, and only when the device locked for lack of use alone (src/remoted/uv.ts idleLocked).
+  'idle-lock',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 
 // ---- sources (what the portal holds; structural, so the pipe's types fit without being imported) -----------------
 
 export interface SessionInfoSource {
+  born: string
   house: string
   name: string
   deviceId: string
@@ -240,6 +247,7 @@ export interface ProfileSource {
 
 const KIND_RE = /^[a-z][a-z0-9-]{0,31}$/
 const HEX32_RE = /^[0-9a-f]{32}$/
+const HEX16_RE = /^[0-9a-f]{16}$/
 const B64URL_RE = /^[A-Za-z0-9_-]{1,4096}$/
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/
 /** At most this many items in one attention list: the rest is counted, not sent. */
@@ -257,6 +265,7 @@ const envNames = (env: Readonly<Record<string, string>> | undefined): string[] =
 
 export function sessionInfo(s: SessionInfoSource): SessionInfo {
   return {
+    born: typeof s.born === 'string' && HEX16_RE.test(s.born) ? s.born : '',
     house: text(s.house, 64) ?? '',
     name: name64(s.name),
     deviceId: typeof s.deviceId === 'string' && HEX32_RE.test(s.deviceId) ? s.deviceId : '',
@@ -1188,7 +1197,7 @@ export interface DirectCardBody {
 /** The agent's questions as data, answered all at once (`talk.reply`): whole or not at all, for an answer goes by the indexes. */
 export interface DirectAskBody { id: string; questions: { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }[]; changes?: string }
 export interface DirectOptionBody { id: string; label: string }
-export interface DirectAnswerSource { answer: unknown; home?: string }
+export interface DirectAnswerSource { answer: unknown; home?: string; /** `direct.open`: the slot the house let go to make room. */ released?: string }
 
 /** The most of one event's text a device gets (an agent's answer as the last answer gives it); `cut` says the rest stayed. */
 export const DIRECT_EVENT_TEXT_MAX = LAST_ANSWER_MAX_CHARS
@@ -1253,10 +1262,11 @@ function directCardOf(v: unknown, home: string | undefined): DirectCardBody {
 const directRefusal = (a: Record<string, unknown>): { ok: false; reason: string } =>
   ({ ok: false, reason: typeof a.reason === 'string' && REASON_RE.test(a.reason) ? a.reason : 'failed' })
 
-/** `direct.open`: whether the engine's transcript has a reader (`degraded`: none) and was found. Never who else reads. */
-function directOpened(s: DirectAnswerSource): { degraded: boolean; found: boolean } {
+/** `direct.open`: whether the engine's transcript has a reader (`degraded`: none) and was found. Never who else reads.
+ * `released`: the Direto of this device the house closed to open this one, by its slot. */
+function directOpened(s: DirectAnswerSource): { degraded: boolean; found: boolean; released?: string } {
   const a = rec(s.answer)
-  return { degraded: a.degraded === true, found: a.found === true }
+  return { degraded: a.degraded === true, found: a.found === true, ...(typeof s.released === 'string' && ID_RE.test(s.released) ? { released: s.released } : {}) }
 }
 /** `direct.read`: a page, chronological; `cursor` walks back, null at the start; `epoch` names the file the `pos` belong to. */
 function directPage(s: DirectAnswerSource): { events: DirectEventBody[]; cursor: string | null; degraded: boolean; epoch?: string } {

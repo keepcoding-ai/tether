@@ -25,7 +25,8 @@ const REQUEST_MS = 15_000
 /** What the house counts apart from the requests (src/remoted/house.ts): chunks of files and keys typed. They never wait here. */
 const APART: ReadonlySet<number> = new Set((['channels.file', 'channels.upload', 'peek.browser.part', 'peek.terminal.input'] as const).map((n) => opByName(n)!.code))
 /** Read before the rest of the screen: the way in, who needs the person, and what her acts stand on. */
-const FIRST: ReadonlySet<number> = new Set((['house.extensions', 'uv.ways', 'uv.challenge', 'session.info', 'session.visible', 'house.slots', 'house.asks', 'channels.marks'] as const).map((n) => opByName(n)!.code))
+const FIRST: ReadonlySet<number> = new Set((['house.extensions', 'uv.ways', 'uv.challenge', 'session.info', 'session.visible', 'digest.read', 'house.slots', 'house.asks', 'channels.marks'] as const).map((n) => opByName(n)!.code))
+const DIGEST = opByName('digest.read')!.code
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 /** A JSON body from the house: an object at the root, or nothing. Hostile text all the way down. */
@@ -43,6 +44,9 @@ export class Live {
   #reqId = 1
   #chain: Promise<void> = Promise.resolve()
   #ended: Ended | undefined
+  #sayOver: () => void = () => {}
+  /** Settles when the session ends, however it does: what waits on the person for this session stops then. */
+  readonly over: Promise<void> = new Promise((go) => { this.#sayOver = go })
   /** The pace its requests keep; absent: each leaves at once. */
   pace: Pace | undefined
   onEvent: (evt: number, body: Record<string, unknown>) => void = () => {}
@@ -101,6 +105,7 @@ export class Live {
     for (const w of this.#waiting.values()) w({ status: -1, body: {} })
     this.#waiting.clear()
     this.pace?.wake()
+    this.#sayOver()
     this.onEnded(e)
   }
 
@@ -126,11 +131,12 @@ export class Live {
 
   /**
    * One request. Resolves with the answer; status -1 when the session ended before it came. `body` given as bytes goes
-   * out as is (an act bound to a presence proof is hashed over these exact bytes); `actId` fixes the act's id. With a pace
+   * out as is (an act bound to a presence proof is hashed over these exact bytes); `actId` fixes the act's id, and
+   * `born` says the portal's birth it first left under (only to a house that tells it). With a pace
    * it waits for its turn (`rank`; by itself, an act's or the screen's), and a read the house refuses for being one too many is
    * asked again later; an act never is: whoever sent it has its actId, and says.
    */
-  async request(op: number, body: Record<string, unknown> | Bytes = {}, o: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void } = {}): Promise<Reply> {
+  async request(op: number, body: Record<string, unknown> | Bytes = {}, o: { mutates?: boolean; actId?: Bytes; born?: Bytes; uvProof?: UvProof; rank?: Rank; sent?(): void } = {}): Promise<Reply> {
     const pace = this.pace
     if (!pace || APART.has(op)) return this.#ask(op, body, o)
     const line = opByCode(op), gesture = line?.gesture === true
@@ -141,16 +147,19 @@ export class Live {
       o.sent?.()
       const r = await this.#ask(op, body, o)
       const over = r.status === RES_STATUS.limit && (r.body.error === undefined || r.body.error === 'slow-down')
+      if (op === DIGEST && r.status === RES_STATUS.ok) pace.queued(r.body.queues === true)
       pace.done(rank, over)
       if (!over || act) return r
     }
   }
 
-  #ask(op: number, body: Record<string, unknown> | Bytes, o: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<Reply> {
+  #ask(op: number, body: Record<string, unknown> | Bytes, o: { mutates?: boolean; actId?: Bytes; born?: Bytes; uvProof?: UvProof }): Promise<Reply> {
+    // Nobody is left to answer it: it does not hold its place in the pace until its time is over.
+    if (this.#ended) return Promise.resolve({ status: -1, body: {} })
     const reqId = this.#reqId++
     const actId = o.actId ?? (o.mutates ? randomBytes(16) : undefined)
     const bytes = body instanceof Uint8Array ? body : new TextEncoder().encode(JSON.stringify(body))
-    const content = encodeReq({ reqId, op, ...(actId ? { actId } : {}), ...(o.uvProof ? { uvProof: o.uvProof } : {}), body: bytes })
+    const content = encodeReq({ reqId, op, ...(actId ? { actId } : {}), ...(o.born ? { born: o.born } : {}), ...(o.uvProof ? { uvProof: o.uvProof } : {}), body: bytes })
     const got = new Promise<Reply>((resolve) => {
       this.#waiting.set(reqId, resolve)
       setTimeout(() => { if (this.#waiting.delete(reqId)) resolve({ status: -1, body: {} }) }, REQUEST_MS)

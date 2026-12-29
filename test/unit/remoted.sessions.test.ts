@@ -2,14 +2,15 @@
 // word of what it does (never content); `endSessions` closes the live sessions of one device with CLOSE(0x01) and nothing
 // else (no deny, no revocation), so the device connects again. A House in this process (remoted.house-bench.ts).
 import assert from 'node:assert/strict'
-import { after, before, describe, test } from 'node:test'
-import { RES_STATUS, toHex } from '../../src/remote/index.ts'
+import { after, afterEach, before, describe, test } from 'node:test'
+import { CLOSE, decodeOuter, HB_INTERVAL_MS, RES_STATUS, toHex } from '../../src/remote/index.ts'
+import { LIMITS, type Limits } from '../../src/remoted/limits.ts'
 import { LIVE_DOING, type PortalNote } from '../../src/remoted/ipc.ts'
 import { PortalError } from '../../src/remoted/house.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { until, type DeviceSession } from './remoted.helpers.ts'
 
-const OP = { info: 0x0001, watch: 0x0101 }
+const OP = { info: 0x0001, visible: 0x0009, watch: 0x0101 }
 
 describe('sessions per device', () => {
   let bench: HouseBench
@@ -70,5 +71,82 @@ describe('sessions per device', () => {
 
   test('a device the house does not know is refused', async () => {
     await assert.rejects(bench.house.endSessions('00'.repeat(16)), (e: unknown) => e instanceof PortalError && e.code === 'not-found')
+  })
+})
+
+describe('a paired device that proves itself always gets its session', () => {
+  let offsetMs = 0
+  let bench: HouseBench
+  const start = async (limits?: Partial<Limits>): Promise<void> => {
+    bench = await startHouseBench({ now: () => Date.now() + offsetMs, ...(limits ? { limits } : {}) })
+    await bench.house.endSessions(toHex(bench.device.result!.deviceId))
+    await until(() => bench.house.status().sessions === 0 || undefined, 5_000, 'the pairing session gone')
+  }
+  afterEach(async () => { await bench.stop() })
+  const open = (...all: DeviceSession[]): boolean[] => all.map((s) => s.closed === undefined)
+  const closed = (s: DeviceSession): Promise<unknown> => until(() => s.closed, 5_000, 'the session that yields')
+  /** The connection fell without a word: the page writes nothing more, and the relay does not know yet. */
+  const silence = (s: DeviceSession): void => { s.leg.send = () => {} }
+  const IDLE = { by: 'peer', code: CLOSE.idle }
+
+  test('it drops and comes back 10 times in a row, its dead sessions still there: a session each time, three at most, no H_DENY', async () => {
+    await start() // the limits of the portal
+    const all: DeviceSession[] = []
+    for (let i = 0; i < 10; i++) {
+      const s = await bench.connect()
+      assert.equal((await s.request(OP.info)).status, RES_STATUS.ok, `session ${i + 1}`)
+      silence(s)
+      all.push(s)
+      await until(() => bench.house.status().sessions <= LIMITS.sessionsPerDevice || undefined, 5_000, 'three at most')
+    }
+    for (const s of all.slice(0, 7)) await closed(s)
+    assert.deepEqual(all.slice(0, 7).map((s) => s.closed), Array(7).fill(IDLE), 'the code after which a page does not dial again by itself')
+    assert.deepEqual(open(...all.slice(7)), [true, true, true])
+    const denies = bench.relay.spy.filter((x) => x.dir === 'from-house').filter((x) => { try { return decodeOuter('house', 'end', x.bytes).type === 'H_DENY' } catch { return false } })
+    assert.equal(denies.length, 0)
+  })
+
+  test('which one yields: a silent one, then a hidden one, then the one with the oldest request', async () => {
+    await start()
+    const a = await bench.connect(), b = await bench.connect(), c = await bench.connect()
+    silence(b)
+    offsetMs += HB_INTERVAL_MS + 5_000
+    for (const s of [a, c]) assert.equal((await s.request(OP.info)).status, RES_STATUS.ok)
+    const d = await bench.connect()
+    assert.deepEqual(await closed(b), IDLE)
+    assert.deepEqual(open(a, c, d), [true, true, true])
+    assert.equal((await d.request(OP.visible, { visible: false })).status, RES_STATUS.ok)
+    const e = await bench.connect()
+    assert.deepEqual(await closed(d), IDLE, 'hidden, though its request is the newest')
+    assert.equal((await a.request(OP.info)).status, RES_STATUS.ok)
+    const f = await bench.connect()
+    assert.deepEqual(await closed(c), IDLE)
+    assert.deepEqual(open(a, e, f), [true, true, true])
+  })
+
+  test('at the ceiling of the house: the device that holds the most yields, never a device\'s only session; a silent one goes first', async () => {
+    await start({ sessionsMax: 3 })
+    const tv = await bench.pair('TV')
+    await bench.house.endSessions(toHex(tv.device.result!.deviceId))
+    const a1 = await bench.connect(), a2 = await bench.connect(), t1 = await bench.connect(tv.device)
+    const t2 = await bench.connect(tv.device)
+    assert.deepEqual(await closed(a1), IDLE)
+    assert.deepEqual(open(a2, t1, t2), [true, true, true])
+    silence(a2)
+    offsetMs += HB_INTERVAL_MS + 5_000
+    for (const s of [t1, t2]) assert.equal((await s.request(OP.info)).status, RES_STATUS.ok)
+    const t3 = await bench.connect(tv.device)
+    assert.deepEqual(await closed(a2), IDLE, 'silent, though it is the only one of its device')
+    assert.deepEqual(open(t1, t2, t3), [true, true, true])
+  })
+
+  test('at the ceiling of the house, one live session per device: none can yield, and the new one is closed as before', async () => {
+    await start({ sessionsMax: 2 })
+    const tv = await bench.pair('TV')
+    await bench.house.endSessions(toHex(tv.device.result!.deviceId))
+    const a = await bench.connect(), t = await bench.connect(tv.device)
+    const over = await bench.connect()
+    assert.deepEqual(await closed(over), { by: 'peer', code: CLOSE.limit })
+    assert.deepEqual(open(a, t), [true, true])
   })
 })

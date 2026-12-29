@@ -172,7 +172,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
     assert.deepEqual([...Object.keys(EXT_READS), ...Object.keys(EXT_WRITES)].sort(), emitters, 'one pair per line that emits ext-request, and no pair without one')
     assert.deepEqual(Object.keys(EXT_READS).filter(k => Object.hasOwn(EXT_WRITES, k)), [])
     assert.deepEqual(Object.keys(EXT_READS).sort(), [
-      'boards.issues', 'boards.list', 'boards.more', 'boards.read', 'channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options',
+      'boards.issues', 'boards.list', 'boards.more', 'boards.read', 'channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options', 'digest.read',
       'direct.card', 'direct.close', 'direct.open', 'direct.read', 'efforts.activity', 'efforts.list', 'efforts.read', 'house.asks', 'house.labels', 'issues.activity', 'issues.list', 'issues.read',
       'notes.list', 'notes.read', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree',
       'talk.asks', 'talk.controls', 'talk.list', 'talk.marks', 'talk.members', 'talk.page', 'talk.pins', 'talk.round', 'talk.soul', 'talk.soul-read', ...Object.keys(ITEMS_READS),
@@ -293,6 +293,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'talk.pins': { ext: 'channels', name: 'pins' },
       'talk.marks': { ext: 'channels', name: 'marks' },
       'talk.round': { ext: 'channels', name: 'round' },
+      'digest.read': { ext: 'channels', name: 'marks' },
       'talk.controls': { ext: 'for-agents', name: 'direct.controls' },
       'talk.soul': { ext: 'soul', name: 'chat.open' },
       'talk.soul-read': { ext: 'soul', name: 'chat.read' },

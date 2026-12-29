@@ -2,7 +2,7 @@
 // repaints, what stays in place and where the keyboard goes. Counts, never time.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mount, type Rig } from './issues-plan-rig.ts'
+import { El, mount, type Rig } from './issues-plan-rig.ts'
 import { derivePlan, type PlanView } from '../../extensions/issues/plan-walk.ts'
 import { OVERSCAN, type PlanFolds } from '../../extensions/issues/renderer/plan-rows.ts'
 import type { PlanItem, PlanState } from '../../extensions/issues/schema.ts'
@@ -200,10 +200,11 @@ test('the keyboard walks the window and survives being scrolled away', () => {
   assert.deepEqual([r.focused(), r.row('m2k19') === element, r.drawn().length <= MOST + 1], ['m2k19', true, true])
   r.key('ArrowUp'); r.frame()
   assert.equal(r.focused(), 'm2k18')
-  r.key('End'); r.frame()
-  assert.equal(r.focused(), 'm39k48')
-  r.key('Home'); r.frame()
-  assert.equal(r.focused(), 'm0')
+  assert.equal(r.drawn().includes('m39k48'), false)
+  assert.deepEqual([r.key('End').defaultPrevented, r.drawn().includes('m39k48'), r.focused()], [false, true, 'm2k18'], 'the end is the page\'s: the last row is only there to be found')
+  assert.equal(r.key('Home').defaultPrevented, false)
+  r.scrollTo(0)
+  r.row('m0').focus()
   r.key('ArrowLeft')
   assert.deepEqual([r.view.folds.m0, r.focused()], [false, 'm0'])
   r.key('ArrowRight'); r.key('ArrowRight')
@@ -368,4 +369,121 @@ test('news: a ringed row that changed again flashes again; the same drawing with
   r.row('a').fire('animationend', { animationName: 'pa-flash' })
   r.view.update(derivePlan(plan), ['a'], false, news, new Set())
   assert.equal(r.row('a').classList.contains('flash'), false)
+})
+
+// ---- what a task has inside ------------------------------------------------------------------
+
+/** The blocks as the plan asks of them: `stuck` ones cannot be saved, so they do not close. */
+function fakeBlocks(row: (id: string) => El) {
+  const open = new Map<string, El>()
+  const stuck = new Set<string>()
+  const listeners = new Set<(id: string, open: boolean) => void>()
+  const told = (id: string, is: boolean): void => { for (const l of [...listeners]) l(id, is) }
+  const blocks = {
+    show: (id: string) => { if (!open.has(id)) { const e = new El('div'); e.className = 'is-blk'; open.set(id, e); row(id).append(e); told(id, true) } return undefined },
+    close: async (id: string) => { if (stuck.has(id) || !open.has(id)) return; open.get(id)!.remove(); open.delete(id); told(id, false) },
+    elementOf: (id: string) => open.get(id) as never,
+    get open() { return [...open.keys()] },
+    onDidFold: (l: (id: string, is: boolean) => void) => { listeners.add(l); return { dispose: () => { listeners.delete(l) } } },
+  }
+  return { blocks, stuck, listeners }
+}
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+const expanded = (r: Rig, id: string): string | null => r.row(id).getAttribute('aria-expanded')
+function withBlocks(o: Parameters<typeof mount>[0] = {}) {
+  let r: Rig
+  const f = fakeBlocks((id) => r.row(id))
+  r = mount({ blocks: f.blocks, ...o })
+  return { r, ...f }
+}
+
+test('a task with a reason: closed it is one line with the whole text in the tip; its line opens it and closes it, and a link in it does not', () => {
+  const linkify = (text: string): never => { const e = document.createElement('span'), a = document.createElement('a'); e.append(text, a); return e as never }
+  const r = mount({ linkify })
+  r.view.update(derivePlan([item('a', undefined, 'planned', { why: 'porque sim' }), item('b')]), [])
+  assert.deepEqual([expanded(r, 'a'), expanded(r, 'b'), r.row('a').classList.contains('shut')], ['false', null, true])
+  assert.deepEqual([r.row('a').find('pa-why').length, r.row('a').find('pa-tx')[0]!.title, r.row('a').find('pa-car').length, r.row('b').find('pa-car').length], [0, 'texto a', 1, 0])
+  r.row('a').all().find((e) => e.tag === 'a')!.fire('click')
+  assert.equal(expanded(r, 'a'), 'false')
+  r.row('a').find('pa-g')[0]!.fire('click')
+  assert.deepEqual([expanded(r, 'a'), r.row('a').find('pa-why').length, r.view.folds], ['true', 1, { a: true }])
+  r.row('a').find('pa-main')[0]!.fire('click')
+  assert.deepEqual([expanded(r, 'a'), r.row('a').find('pa-in').length], ['false', 0])
+  r.row('b').find('pa-main')[0]!.fire('click')
+  assert.deepEqual(r.view.folds, { a: false }, 'nothing inside: nothing to fold')
+})
+
+test('the arrows at the edges of the plan are left to the list around it', () => {
+  const r = mount({ folds: { m: true } })
+  r.view.update(derivePlan([item('m'), item('a', 'm'), item('z', undefined, 'planned', { why: 'x' })]), [])
+  r.row('m').focus()
+  assert.deepEqual([r.key('ArrowUp').defaultPrevented, r.key('Home').defaultPrevented, r.focused()], [false, false, 'm'])
+  assert.deepEqual([r.key('ArrowDown').defaultPrevented, r.focused()], [true, 'a'])
+  assert.deepEqual([r.key('End').defaultPrevented, r.key('Home').defaultPrevented, r.focused()], [false, false, 'a'], 'the ends are the page\'s')
+  assert.deepEqual([r.key('ArrowDown').defaultPrevented, r.focused()], [true, 'z'])
+  assert.deepEqual([r.key('ArrowDown').defaultPrevented, r.key('End').defaultPrevented, r.key('ArrowLeft').defaultPrevented], [false, false, false])
+  assert.deepEqual([r.key('ArrowRight').defaultPrevented, expanded(r, 'z')], [true, 'true'])
+  assert.equal(r.key('ArrowRight').defaultPrevented, false, 'open, and the last one')
+  assert.deepEqual([r.key('ArrowLeft').defaultPrevented, expanded(r, 'z')], [true, 'false'])
+  assert.ok(r.drawn().every((k) => 'line' in r.row(k).dataset))
+})
+
+test('a task with a block: its row opens it and closes it, and follows the sign and the menu', async () => {
+  const { r, blocks } = withBlocks()
+  r.view.update(derivePlan([item('a', undefined, 'planned', { block: true }), item('b', undefined, 'planned', { block: true, why: 'x' })]), [])
+  r.row('a').find('pa-main')[0]!.fire('click')
+  assert.deepEqual([blocks.open, expanded(r, 'a'), r.observers()], [['a'], 'true', 0])
+  r.row('a').find('pa-main')[0]!.fire('click'); await settle()
+  assert.deepEqual([blocks.open, expanded(r, 'a')], [[], 'false'])
+  blocks.show('a')
+  assert.deepEqual([expanded(r, 'a'), r.view.folds.a], ['true', true])
+  await blocks.close('a')
+  assert.deepEqual([expanded(r, 'a'), r.view.folds.a], ['false', false], 'nothing else inside: the row closes with it')
+  r.row('b').find('pa-main')[0]!.fire('click')
+  await blocks.close('b')
+  assert.equal(expanded(r, 'b'), 'true', 'the reason is still there')
+  r.view.update(derivePlan([item('a', undefined, 'planned', { block: true }), item('b', undefined, 'doing', { block: true, why: 'x' })]), ['b'])
+  r.frame()
+  assert.deepEqual(blocks.open, [], 'and the block she closed does not come back by itself')
+})
+
+test('a block that could not be saved stays open, with its row', async () => {
+  const { r, blocks, stuck } = withBlocks()
+  r.view.update(derivePlan([item('m'), item('a', 'm', 'planned', { block: true })]), [])
+  r.view.foldAll(true)
+  r.frame()
+  stuck.add('a')
+  r.row('a').find('pa-main')[0]!.fire('click'); await settle()
+  assert.deepEqual([blocks.open, expanded(r, 'a')], [['a'], 'true'])
+  r.view.foldAll(false); await settle()
+  assert.deepEqual([blocks.open, r.drawn(), expanded(r, 'a')], [['a'], ['m', 'a'], 'true'])
+  stuck.clear()
+  r.view.foldAll(false); await settle()
+  assert.deepEqual([blocks.open, r.drawn()], [[], ['m']])
+})
+
+test('everything at once: the blocks come as their rows are seen, never all together', async () => {
+  const plan = Array.from({ length: 50 }, (_, i) => item(`p${i}`, undefined, 'planned', { block: true }))
+  let shown = 0
+  const { r, blocks, listeners } = withBlocks({ onShown: () => { shown++ } })
+  r.view.update(derivePlan(plan), [])
+  assert.deepEqual([r.view.hasFolds(), r.view.anyOpen(), r.observers()], [true, false, 0])
+  r.view.foldAll(true)
+  assert.deepEqual([r.view.anyOpen(), blocks.open.length, shown], [true, 0, 1])
+  r.frame()
+  const first = blocks.open.length
+  assert.ok(first > 0 && first < 25, `${first} blocks of 50`)
+  r.scrollTo(400)
+  assert.ok(blocks.open.length > first && blocks.open.length < 50, `${blocks.open.length}`)
+  r.view.foldAll(false); await settle()
+  assert.deepEqual([blocks.open, r.view.anyOpen(), r.observers()], [[], false, 0])
+  r.view.dispose()
+  assert.equal(listeners.size, 0)
+})
+
+test('reveal opens the item it goes to', () => {
+  const r = mount()
+  r.view.update(derivePlan([item('m'), item('a', 'm', 'planned', { why: 'x' })]), [])
+  r.view.reveal('a')
+  assert.deepEqual([expanded(r, 'a'), r.view.folds], ['true', { m: true, a: true }])
 })

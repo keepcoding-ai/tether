@@ -3,7 +3,7 @@
 // house and repasses frames, and a test device made of DevicePairing / DeviceHandshake. Played in order: switch on,
 // pair with the SAS typed on the house's side, persist, open sessions, list who waits (a fake slot in `waiting`), the
 // gate of the operations table, renewal, reconnection after a network cut, revocation, the portal's credential, the
-// canary, idle expiry and off. Numbers in [brackets] are the negative tests of fio-spec 9.2.
+// canary and off; and, on a House in this process, a session past the idle time. Numbers in [brackets] are the negative tests of fio-spec 9.2.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -14,10 +14,15 @@ import { DaemonClient, DaemonError } from '../../src/daemon/client.ts'
 import { DoorHost } from '../../src/daemon/door/host.ts'
 import { DaemonExtensionHost } from '../../src/daemon/ext-host.ts'
 import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
-import { b64url, fromB64url, generateRoleKey, PRESENCE, RES_STATUS, toHex } from '../../src/remote/index.ts'
+import { b64url, EVT, fromB64url, generateRoleKey, IDLE_LOCK_MS, OP_CODES, PRESENCE, RES_STATUS, toHex } from '../../src/remote/index.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+import { AttentionView } from '../../src/remoted/attention.ts'
+import { pipeWrites } from '../../src/remoted/writes.ts'
 import { manifest } from '../../extensions/remote/manifest.ts'
 import { activateWith } from '../../extensions/remote/daemon.ts'
 import { removeHome, uniquePipe } from './daemon.helpers.ts'
+import { ORIGIN, present, registerAndUnlock } from './remoted.authenticator.ts'
+import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { benchHome, FakeRelay, TestDevice, until, type DeviceSession } from './remoted.helpers.ts'
 
 const OP = { info: 0x0001, renew: 0x0002, register: 0x0005, revokeSelf: 0x0006, list: 0x0100, watch: 0x0101, deviceList: 0x0600, deviceRevoke: 0x0601 }
@@ -216,16 +221,21 @@ describe('remote portal on the bench (RR1.3)', () => {
     assert.equal((await session.request(OP.info)).status, RES_STATUS.ok)
   })
 
-  test('the fourth session of one device is refused (SESSIONS_PER_DEVICE) [62]', async () => {
+  test('the fourth session of one device takes the place of its stalest: never more than SESSIONS_PER_DEVICE [62]', async () => {
     // The sessions closed by earlier tests must be gone from the house's count first (a ROUTE_CLOSE travels).
     for (let i = 0; i < 100 && (await ext(cli, 'remote.status')).sessions !== 1; i++) await new Promise((r) => setTimeout(r, 50))
     assert.equal((await ext(cli, 'remote.status')).sessions, 1)
     const two = await device.connect()
     const three = await device.connect()
     assert.ok(!('failed' in two) && !('failed' in three))
-    assert.deepEqual(await device.connect(), { failed: 'hs-fail' })
-    ;(two as DeviceSession).leg.close()
+    assert.equal((await session.request(OP.info)).status, RES_STATUS.ok)
+    const four = await device.connect()
+    assert.ok(!('failed' in four), JSON.stringify(four))
+    await until(() => (two as DeviceSession).closed, 5_000, 'the one with the oldest request yields')
+    assert.deepEqual([(two as DeviceSession).closed, session.closed], [{ by: 'peer', code: 0x03 }, undefined])
+    assert.equal((await ext(cli, 'remote.status')).sessions, 3)
     ;(three as DeviceSession).leg.close()
+    ;(four as DeviceSession).leg.close()
   })
 
   test('revocation from the CLI: the live session falls in under a second with CLOSE(0x04), the next admission gets R_FAIL [37]', async () => {
@@ -264,9 +274,8 @@ describe('remote portal on the bench (RR1.3)', () => {
     assert.ok(audit.length > 0 && /"act":"pair.begin"/.test(audit), 'the audit has the acts')
   })
 
-  test('idle: a session with no request for the idle time is closed with CLOSE(0x03); remote.off ends the rest with CLOSE(0x06)', async () => {
+  test('remote.off ends the sessions with CLOSE(0x06)', async () => {
     await ext(cli, 'remote.off')
-    env.TETHER_TEST_REMOTE_IDLE_MS = '1500'
     await ext(app, 'remote.on', { relayUrl: relay.url })
     await until(() => relay.linkUp, 20_000, 'the house back at the relay')
     const d2 = await TestDevice.make(relay)
@@ -275,10 +284,7 @@ describe('remote portal on the bench (RR1.3)', () => {
     const digits = await sas
     for (let i = 0; i < 100; i++) { if ((await ext(app, 'pair.state', { pairId: begun.pairId })).state === 'waiting-sas') break; await new Promise((r) => setTimeout(r, 100)) }
     await ext(app, 'pair.sas', { pairId: begun.pairId, digits })
-    const s = await done as DeviceSession
-    await until(() => s.closed, 6_000, 'the idle session closed')
-    assert.deepEqual(s.closed, { by: 'peer', code: 0x03 })
-    delete env.TETHER_TEST_REMOTE_IDLE_MS
+    await done
     const live = await d2.connect() as DeviceSession
     assert.equal((await live.request(OP.info)).status, RES_STATUS.ok)
     await ext(cli, 'remote.off')
@@ -287,5 +293,54 @@ describe('remote portal on the bench (RR1.3)', () => {
     await until(() => !relay.linkUp, 5_000, 'the house left the relay')
     const st = await ext(cli, 'remote.status')
     assert.deepEqual([st.on, (st.portal as { state: string }).state], [false, 'off'])
+  })
+})
+
+// Silence never closes a session: the idle time locks the DEVICE (src/remoted/uv.ts), and the link it keeps is what brings
+// it an event when it is unlocked, on this session or another.
+describe('a session past the idle time', () => {
+  const SAY = OP_CODES['channels.say']
+  const STEP_MS = 30_000 // under HB_TIMEOUT: the heartbeats of each step are answered before the next
+  let skew = 0
+  const attention = new AttentionView()
+  let bench: HouseBench
+  before(async () => {
+    bench = await startHouseBench({ origin: ORIGIN, attention, now: () => Date.now() + skew, presenceClock: { idleMs: IDLE_LOCK_MS }, writes: pipeWrites(async () => ({ result: { line: { seq: 1 } } })) })
+  })
+  after(async () => { await bench?.stop() })
+
+  test('it stays open and gets events; once the device locks an act is answered `locked` and no event goes; unlocked, it goes on', async () => {
+    const other = bench.fresh
+    const auth = await registerAndUnlock(other, bench.device.kD.pub)
+    const silent = await bench.connect()
+    assert.equal((await silent.request(OP.watch)).status, RES_STATUS.ok)
+    const pass = async (ms: number, each: () => Promise<unknown>): Promise<void> => {
+      for (let left = ms; left > 0; left -= STEP_MS) { skew += STEP_MS; await each(); await new Promise((r) => setTimeout(r, 150)) }
+    }
+    const changes = (): number => silent.events.filter((e) => e.evt === EVT.attentionChanged.code).length
+    const waits = (slotId: string): void => attention.state({ slotId, attention: 'waiting' } as SlotState)
+    const say = (): Promise<{ status: number }> => silent.request(SAY, { channel: 'c_1', text: 'oi' }, { actId: new Uint8Array(randomBytes(16)) })
+
+    // The person acts on the other session: this one is silent for longer than the idle time, and nothing closes it.
+    await pass(IDLE_LOCK_MS + 2 * STEP_MS, () => present(other, auth))
+    assert.equal(silent.closed, undefined)
+    const seen = changes()
+    waits('s-1')
+    await until(() => changes() > seen || undefined, 3_000, 'the event on the silent session')
+
+    // Nobody acts: the device locks, the session is there.
+    await pass(IDLE_LOCK_MS + 2 * STEP_MS, async () => {})
+    assert.equal(silent.closed, undefined)
+    assert.equal((await say()).status, RES_STATUS.locked)
+    const locked = changes()
+    waits('s-2')
+    await new Promise((r) => setTimeout(r, 500))
+    assert.equal(changes(), locked, 'nothing of the content goes to a locked device')
+
+    assert.equal((await present(silent, auth)).status, RES_STATUS.ok)
+    waits('s-3')
+    await until(() => changes() > locked || undefined, 3_000, 'the event after the unlock, on the same session')
+    assert.equal((await say()).status, RES_STATUS.ok)
+    assert.equal(silent.closed, undefined)
   })
 })

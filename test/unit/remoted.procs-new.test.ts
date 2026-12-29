@@ -90,10 +90,12 @@ describe('"Novo processo" through a real House', () => {
   const request = async (m: Record<string, unknown>): Promise<Record<string, unknown>> => {
     sent.push(m)
     if (m.t === 'proc-info') {
+      if (m.name === 'nem-leu') throw new Error('a conexão fechou')
       if (!known.has(String(m.name))) throw new DaemonError('unknown-proc', `não há ${String(m.name)}`)
       return { proc: { name: m.name, status: 'stopped', card: { command: 'x', cwd: 'C:\\', env: {}, ports: [] } }, events: [] }
     }
     const recipe = m.recipe as { command: string; cwd: string; env: Record<string, string>; ports: number[] }
+    if (m.name === 'caiu') throw new Error('a conexão fechou')
     if (m.name === 'cheio') throw new DaemonError('too-many' as never, `teto ${MARKER}`)
     known.add(String(m.name))
     // A tetherd that answers the whole card, its env values among it: only the names may pass.
@@ -104,7 +106,7 @@ describe('"Novo processo" through a real House', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, reads: pipeReads, acts: pipeActs((m) => request(m as Record<string, unknown>), { timeoutMs: 1_000 }), actTimeoutMs: 1_000,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000 }, log: (m) => logs.push(m),
+      log: (m) => logs.push(m),
     })
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh
@@ -151,6 +153,14 @@ describe('"Novo processo" through a real House', () => {
     assert.equal(sent.length, sentBefore + 2, 'one proc-info and one proc-start, once')
     assert.equal(has(again), false)
     assert.ok(audits().some((l) => l.act === 'procs.new' && l.result === 'replay'))
+  })
+
+  test('a pipe that breaks before proc-start is `failed`; after it left, `unsure`', async () => {
+    const from = sent.length
+    assert.deepEqual(await act(s, auth, OP_CODES['procs.new'], { ...BODY, name: 'nem-leu' }), { status: RES_STATUS.failed, body: { error: 'failed' } })
+    assert.deepEqual(await act(s, auth, OP_CODES['procs.new'], { ...BODY, name: 'caiu' }), { status: RES_STATUS.failed, body: { error: 'unsure' } })
+    assert.deepEqual(sent.slice(from).map((m) => m.t), ['proc-info', 'proc-info', 'proc-start'])
+    assert.equal(audits().filter((l) => l.act === 'procs.new').at(-1)!.result, 'unsure')
   })
 
   test('a name some process has, a folder not of the list, a secret: refused by code before proc-start', async () => {

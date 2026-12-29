@@ -12,6 +12,11 @@ export type PauseEntryState =
   | 'resumed'
   | 'resume-skipped'
 
+/** What an ordered agent's screen showed: it stopped, it goes on working, or the screen could not tell. */
+export const PAUSE_SEEN = ['stopped', 'working', 'unread'] as const
+export type PauseSeen = (typeof PAUSE_SEEN)[number]
+export const isPauseSeen = (x: unknown): x is PauseSeen => (PAUSE_SEEN as readonly unknown[]).includes(x)
+
 export type PauseBatchState = 'pausing' | 'paused' | 'resuming' | 'closed'
 
 export interface PauseHistoryItem {
@@ -49,6 +54,8 @@ export interface PauseEntry {
   releasedAt?: string
   /** Times the daemon interrupted the stopped agent again because it went back to work on its own. */
   rewoken?: number
+  /** What the daemon saw on the screen after its last order to stop. Absent: not looked at yet, or never ordered. */
+  seen?: PauseSeen
   /** ISO time the resume started waking the asleep slot; gone once the entry is resumed or resume-skipped. */
   wakingAt?: string
 }
@@ -198,11 +205,26 @@ export function answerMore(entry: PauseEntry, accept: boolean, now: string): Pau
   return next
 }
 
+/** Brings a live entry's deadline forward to `deadlineAt`, never back; an entry not live, or due sooner, comes back unchanged. */
+export function hasten(entry: PauseEntry, deadlineAt: string): PauseEntry {
+  if (!isLive(entry) || (entry.deadlineAt !== undefined && Date.parse(entry.deadlineAt) <= Date.parse(deadlineAt))) return entry
+  return { ...entry, deadlineAt }
+}
+
 /** Sets or clears the "person is typing" mark without changing the state. */
 export function markWithUser(entry: PauseEntry, on: boolean): PauseEntry {
   const next = { ...entry }
   if (on) next.withUser = true
   else delete next.withUser
+  return next
+}
+
+/** Records what was seen after an order; undefined forgets it (a new order). The same entry when nothing changes. */
+export function withSeen(entry: PauseEntry, seen: PauseSeen | undefined): PauseEntry {
+  if (entry.seen === seen) return entry
+  const next = { ...entry }
+  if (seen === undefined) delete next.seen
+  else next.seen = seen
   return next
 }
 
@@ -228,6 +250,12 @@ export function clockOf(iso: string): string {
 /** The daemon extension that answers for the pause on the agent door (extensions/pause), and its notice request. */
 export const PAUSE_EXT = 'pause'
 export const PAUSE_NOTICE_REQUEST = 'notice'
+
+/**
+ * The request of the `for-agents` extension that reads an ordered agent's screen (`{ slotId }` -> `{ seen: PauseSeen }`).
+ * Answered to tetherd itself only (extensions/for-agents/daemon/pause-look.ts).
+ */
+export const PAUSE_LOOK_REQUEST = 'pause-look'
 
 /** The MCP tool names of the pause verbs (extensions/pause: namespace `pause`, the door joins it to the name with `_`). */
 export const PAUSE_TOOLS = { ack: 'pause_ack', done: 'pause_done', more: 'pause_more' } as const
@@ -380,6 +408,7 @@ export function parsePauseFile(text: string): PauseBatch | undefined {
     const b = x as PauseBatch
     if (b.v !== 1 || typeof b.id !== 'string' || typeof b.createdAt !== 'string' || typeof b.state !== 'string') return undefined
     if (!Array.isArray(b.entries)) return undefined
+    for (const e of b.entries) if (e?.seen !== undefined && !isPauseSeen(e.seen)) delete e.seen
     return b
   } catch {
     return undefined

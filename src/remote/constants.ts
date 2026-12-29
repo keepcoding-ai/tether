@@ -53,7 +53,10 @@ export const DENY_MAX = 1024
 export const CLOCK_SKEW_S = 300
 export const KEY_ROTATE_MIN_OVERLAP_S = ADMIT_TTL_S + DAY_S
 
+/** Without a gesture, what a code opened locks at this. */
 export const IDLE_LOCK_MS = 15 * 60 * 1000
+/** And what the device's own lock (its biometrics) opened, at this. */
+export const IDLE_LOCK_BY_LOCK_MS = 8 * 3600 * 1000
 export const ABS_LOCK_MS = 12 * 3600 * 1000
 export const ELEV_WINDOW_S = 15 * 60
 export const UV_CHALLENGE_TTL_MS = 120_000

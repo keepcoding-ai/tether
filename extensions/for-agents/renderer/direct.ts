@@ -45,7 +45,7 @@ export function hasDirect(engines: ReadonlySet<string>, kind: string | undefined
 export function direct(ui: TetherUi): Disposable[] {
   const engines = directEngines(ui.extensions.on())
   /** The faces on screen, by slot (one face per pane; a pane is one slot): the conversation and the view drawing it. */
-  const faces = new Map<string, { source: DirectSource; view: MountedPair }>()
+  const faces = new Map<string, { source: DirectSource; view: MountedPair; stopped?: HTMLElement }>()
   let feed: IDisposable[] = []
   /** The Direto's own mount of the channel's view, made the first time one is mounted with the Canais extension off. */
   let own: PairMount | undefined
@@ -62,6 +62,30 @@ export function direct(ui: TetherUi): Disposable[] {
     const f = typeof p?.slot === 'string' ? faces.get(p.slot) : undefined
     if (f) run(f.source, p)
   }
+  /** The house let this conversation go to open another: it stays as it was, says so, and comes back at a click. */
+  const stop = (slot: string): void => {
+    const f = faces.get(slot)
+    if (!f || f.stopped) return
+    const bar = document.createElement('div'), words = document.createElement('span'), again = document.createElement('button')
+    bar.className = 'fa-row fa-stopped'
+    bar.setAttribute('role', 'status')
+    words.className = 'fa-grow'
+    words.textContent = T.stopped
+    again.type = 'button'
+    again.className = 'fa-btn'
+    again.textContent = T.follow
+    again.addEventListener('click', () => resume(slot, f))
+    bar.append(words, again)
+    f.stopped = bar
+    f.view.element.prepend(bar)
+  }
+  /** Opens it again; a stopped one whose open does not happen says it is stopped again. */
+  const resume = (slot: string, f: { source: DirectSource; stopped?: HTMLElement }): void => {
+    const was = f.stopped !== undefined
+    f.stopped?.remove()
+    f.stopped = undefined
+    f.source.reconnect(was ? () => { if (faces.get(slot) === f) stop(slot) } : undefined)
+  }
   /** The feed is heard while a face is on screen, and only then. */
   const listen = (): void => {
     if (feed.length > 0) return
@@ -70,7 +94,7 @@ export function direct(ui: TetherUi): Disposable[] {
       ui.daemon.onEvent<{ slot?: unknown; card?: unknown }>(EVENT.card, route((s, p) => s.cardEvent(p.card))),
       ui.daemon.onEvent<{ slot?: unknown }>(EVENT.control, route((s, p) => s.controlEvent(p))),
       ui.daemon.onEvent<{ slot?: unknown; degraded?: unknown }>(EVENT.reset, route((s, p) => s.reset(p.degraded === true))),
-      ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => { for (const f of faces.values()) f.source.reconnect() })] : []),
+      ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => { for (const [slot, f] of faces) resume(slot, f) })] : []),
     ]
   }
   const unlisten = (): void => { for (const d of feed) d.dispose(); feed = [] }
@@ -85,6 +109,7 @@ export function direct(ui: TetherUi): Disposable[] {
       if (had) { faces.delete(paneId); had.view.dispose() }
       const source = directSource(paneId, {
         request: (name, args) => ui.daemon.request(name, args),
+        released: stop,
         name: () => ui.agents.nameOf(paneId),
         ...(offers(DIRECT_COMMAND) ? { back: { label: T.toTerminal, run: () => { ui.panes.setFace(paneId, undefined) } } } : {}),
         interrupts: true,
