@@ -369,7 +369,8 @@ test('channel pane: history, members, new lines, the place kept', { timeout: 420
     const chip = page.locator(`.ch-pane[data-channel="${id}"] .ch-msg:not(.mod)`, { hasText: 'com emblema' }).locator('.ch-who .ch-emblem')
     await chip.waitFor()
     assert.equal(await chip.count(), 1)
-    assert.equal(await chip.getAttribute('title'), 'Deploy')
+    const chipIdent = page.locator(`.ch-pane[data-channel="${id}"] .ch-msg:not(.mod)`, { hasText: 'com emblema' }).locator('.ch-who .ch-ident')
+    assert.equal((await chipIdent.getAttribute('title'))!.split('\n')[0], `Claude, emblema Deploy: ${nameA}`)
     assert.equal(await page.locator(`.ch-pane[data-channel="${id}"] .ch-msg.mod .ch-who .ch-emblem`).count(), 0, 'the person\'s lines have none')
     await page.screenshot({ path: join(SHOTS_B, 'guia-emblema.png') })
     // One chat (#44): the person's speech stands on the right, the agent's on the left, inside the same conversation.

@@ -4,7 +4,7 @@
 //   1. "Juntar agente…" opens the members' box with every agent, the ones with no guia last under "Sem mesa", marked "sem mesa"
 //      (capture semmesa-juntar.png);
 //   2. joining one works: it counts as a member, the members' rich box lists it under "Sem mesa", and a plain click on its name in the conversation opens the peek card (no "guia fechada" dialog);
-//   3. its menu has "Ver cartão" and "Espiar" first and no "Ir para a guia";
+//   3. its menu has "Espiar" first and no "Ir para a guia";
 //   4. the Sessões panel spares it in the bulk close (hint) and the ✕ of its row asks first ("membro de 1 canal").
 // Run alone: node --test test/e2e/app.channels-nodesk.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
@@ -152,9 +152,9 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     await page.keyboard.press('Enter')
     await waitUntil(() => n in ch.store.get(hz)!.members, 10_000, 'n joined')
     assert.ok((await ch.say(n, hz, { body: 'oi, estou sem mesa' })).ok)
-    const author = pane.locator(`.ch-msg .ch-author.ch-agent[data-agent="${n}"]`).first()
+    const author = pane.locator(`.ch-msg .ch-ident.ch-agent[data-agent="${n}"]`).first()
     await author.waitFor()
-    assert.equal(await author.getAttribute('title'), 'Sem mesa. Clique ou botão direito: espiar')
+    assert.equal(await author.getAttribute('title'), `Claude: ${nameN}\nSem mesa. Clique ou botão direito: espiar`)
     // The members' rich box (the palette's "Membros do canal…"): the member with no guia under "Sem mesa", marked, after the one with a place.
     await pane.locator('.ch-sub', { hasText: '3 membros' }).waitFor()
     await page.evaluate(id => window.__tether.ext.channels.run('channels.members', { channel: id }), hz)
@@ -167,11 +167,11 @@ test('channels: an agent with no guia joins a channel (picker "Sem mesa", name p
     await page.keyboard.press('Escape')
     await picker.waitFor({ state: 'detached' })
 
-    // ---- 3. the name peeks; the menu has "Espiar" and no "Ir para a guia" ----
+    // ---- 3. the identity peeks; the menu has "Espiar" and no "Ir para a guia" ----
     console.log('step 3')
     await author.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual(await menuRows(), [nameN, 'Ver cartão', 'Espiar Clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameN}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal'])
+    assert.deepEqual(await menuRows(), [nameN, 'Espiar Clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameN}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal'])
     await page.keyboard.press('Escape')
     await page.waitForSelector('#ctx-menu li', { state: 'detached' })
     await author.click()

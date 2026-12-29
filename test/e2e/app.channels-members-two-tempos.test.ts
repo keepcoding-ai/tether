@@ -164,8 +164,10 @@ test('channel pane: the members box at the right with room, on top without; the 
     assert.equal(await head.locator('.ch-mpick-btn').getAttribute('aria-label'), 'Selecionar: marcar membros para agir sobre vários')
     assert.equal(await box.locator('.ch-l2:visible').count(), 0, 'one-line rows')
     for (const s of [a, b, c]) { const h = (await row(s).boundingBox())!.height; assert.ok(h <= 40, `each row is one line: ${h}px`) }
+    await page.mouse.move(2, 2)
+    assert.equal(await boxes.count(), 0, 'no checkbox without the pointer or the focus on a row')
     await row(a).locator('.ch-cli').hover()
-    assert.equal(await boxes.count(), 0, 'the pointer does not turn the icon into a checkbox')
+    assert.equal(await boxes.count(), 1, 'the pointer on a row shows its checkbox')
     await shot('app-largo')
 
     // ---- 2. the selection mode ----
@@ -183,7 +185,10 @@ test('channel pane: the members box at the right with room, on top without; the 
     await box.locator('.ch-mrow.sel').first().focus()
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.querySelector('.ch-members.ch-selmode') === null)
-    assert.equal(await boxes.count(), 0, 'Esc leaves the mode: the checkboxes are icons again')
+    // The pointer and the keyboard's focus still show a row's checkbox: both leave the rows before counting.
+    await page.mouse.move(2, 2)
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    assert.equal(await boxes.count(), 0, 'Esc leaves the mode: the checkboxes are hidden again')
     await head.locator('.ch-mpick-btn').click()
     assert.equal(await boxes.count(), 3, '"Selecionar" turns the mode on')
     assert.equal(await box.locator('.ch-mrow.sel').count(), 0, 'with nothing marked')

@@ -191,7 +191,7 @@ test('engine icon: the agent lists show it in a fixed column, the members and th
     const opts = pane.locator('.ch-mention-list:not([hidden]) .ch-mention-opt')
     await opts.first().waitFor()
     assert.equal(await opts.count(), 3, 'todos and the two members')
-    const mt = await opts.evaluateAll(lis => lis.map(li => li.querySelector('.ch-mention-eng')?.getAttribute('title') ?? ''))
+    const mt = await opts.evaluateAll(lis => lis.map(li => li.querySelector('.ch-mention-who .ch-em')?.getAttribute('title') ?? ''))
     assert.deepEqual(mt.slice().sort(), ['', 'Claude', 'soul'], `the members name their engines, "todos" has an empty cell (${mt.join(', ')})`)
     const names = await opts.evaluateAll(lis => lis.map(li => Math.round(li.querySelector('.ch-mention-name')!.getBoundingClientRect().left * 10) / 10))
     assert.equal(new Set(names).size, 1, `names are aligned in the "@" list (${names.join(', ')})`)

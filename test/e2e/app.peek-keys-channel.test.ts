@@ -156,7 +156,7 @@ test('cartão de espiar: o foco volta à caixa de fala do canal e a quem abriu o
 
     // ---- 2. a context menu item ----
     console.log('step 2')
-    await pane(hz).locator(`.ch-msg:has-text("fala do B") .ch-author.ch-agent[data-agent="${b}"]`).first().click({ button: 'right' })
+    await pane(hz).locator(`.ch-msg:has-text("fala do B") .ch-ident.ch-agent[data-agent="${b}"]`).first().click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: /^\s*Espiar/ }).first().focus()
     await page.keyboard.press('Enter')

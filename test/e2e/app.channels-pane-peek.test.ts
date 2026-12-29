@@ -1,12 +1,12 @@
 // E2E of the agent's name in the channel's pane as a way to its guia (slice E3): a tetherd in this process on a private home and pipe,
 // two fake `claude` agents (test/fixtures/channels/agent.cjs, no LLM), the real app on the same pipe, hidden window. Nothing touches the
 // person's tether.
-//   1. the person's name is not clickable (a plain span), the agents' names are buttons;
+//   1. the person's identity opens her card, the agents' identities go to their guia;
 //   2. right-click on the author of a speech opens the member's menu with "Ir para a guia" [Clique] and "Espiar" [Alt+clique] on top,
 //      then the member's rows (capture e3-menu-nome.png);
 //   3. Alt+click on the name of a member whose guia is on another desk opens the peek card (and nothing else moves);
 //   4. a plain click on a member's name in the conversation brings that member's tab forward;
-//   5. an author that is no longer a member has only "Ver cartão", "Ir para a guia", "Espiar" and "Copiar link".
+//   5. an author that is no longer a member has only "Ir para a guia", "Espiar" and "Copiar link".
 // Run alone: node --test test/e2e/app.channels-pane-peek.test.ts   (one E2E at a time: the build is remade)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -147,12 +147,12 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
 
     // ---- 1. who is clickable ----
     console.log('step 1')
-    const person = pane(hz).locator('.ch-msg.mod .ch-author').first()
-    assert.equal(await person.evaluate(e => e.tagName), 'BUTTON', 'the name of the person opens her card')
+    const person = pane(hz).locator('.ch-msg.mod .ch-who .ch-ident').first()
+    assert.equal(await person.evaluate(e => e.tagName), 'BUTTON', 'the identity of the person opens her card')
     assert.equal(await pane(hz).locator('.ch-msg.mod .ch-who button.ch-agent').count(), 0)
     const authorA = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameA }).first()
     const authorB = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameB }).first()
-    assert.equal(await authorA.getAttribute('title'), 'Clique: ir para a guia · Alt+clique ou botão direito: espiar')
+    assert.equal(await authorA.getAttribute('title'), `Claude: ${nameA}\nClique: abrir · Ctrl+Alt+clique: espiar · Ctrl+Shift+clique: visualizar · botão direito: menu`)
     assert.equal(await authorA.evaluate(e => getComputedStyle(e).textDecorationLine), 'none', 'the name does not look like a link')
     assert.equal(await pane(hz).locator('.ch-sub button.ch-agent').count() <= 1, true)
 
@@ -161,7 +161,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await authorA.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
     assert.deepEqual(await menuRows(), [
-      nameA, 'Ver cartão', 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal',
+      nameA, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', `Falar com ${nameA}`, 'Tornar dono', 'Calar', 'Ensurdecer', 'Tirar do canal',
     ])
     await page.screenshot({ path: join(SHOTS, 'e3-menu-nome.png') })
     await page.keyboard.press('Escape')
@@ -212,7 +212,7 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     const oldB = pane(hz).locator('.ch-msg:not(.mod) .ch-who button.ch-agent', { hasText: nameB }).first()
     await oldB.click({ button: 'right' })
     await page.waitForSelector('#ctx-menu li')
-    assert.deepEqual(await menuRows(), [nameB, 'Ver cartão', 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', 'Copiar link'])
+    assert.deepEqual(await menuRows(), [nameB, 'Ir para a guia Clique', 'Espiar Alt+clique', 'Renomear…', 'Emblema…', 'Cor…', 'Copiar link'])
     await page.keyboard.press('Escape')
 
     // ---- 6. "Emblema…" in the name's menu is the tab's own popover: the pick shows on the tab and on the member's row ----
@@ -227,7 +227,9 @@ test('channel pane: the agent name goes to the guia, peeks, and has the menu of 
     await page.locator('#ctx-menu li[role=menuitemcheckbox]', { hasText: 'Cliente' }).click()
     await page.waitForSelector(`.tether-tab[data-slot="${a}"] .emb-chip:not([hidden])`)
     await rowChip.waitFor()
-    assert.equal(await rowChip.getAttribute('title'), 'Cliente', 'the author\'s mark in the conversation shows the emblem at once')
+    // The tip is the whole identity's: it names the emblem.
+    const identA = pane(hz).locator('.ch-msg:not(.mod)', { hasText: 'fala do A' }).locator('.ch-who .ch-ident')
+    assert.equal((await identA.getAttribute('title'))!.split('\n')[0], `Claude, emblema Cliente: ${nameA}`, 'the author\'s mark in the conversation shows the emblem at once')
     // The same popover, from the name again: back to "Nenhum" clears the chip.
     await authorA.click({ button: 'right' })
     await page.locator('#ctx-menu li[role^=menuitem]', { hasText: 'Emblema…' }).click()
