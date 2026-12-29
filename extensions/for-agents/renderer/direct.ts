@@ -74,12 +74,18 @@ export function direct(ui: TetherUi): Disposable[] {
     again.type = 'button'
     again.className = 'fa-btn'
     again.textContent = T.follow
-    again.addEventListener('click', () => { goOn(f); f.source.reconnect() })
+    again.addEventListener('click', () => resume(slot, f))
     bar.append(words, again)
     f.stopped = bar
     f.view.element.prepend(bar)
   }
-  const goOn = (f: { stopped?: HTMLElement }): void => { f.stopped?.remove(); f.stopped = undefined }
+  /** Opens it again; a stopped one whose open does not happen says it is stopped again. */
+  const resume = (slot: string, f: { source: DirectSource; stopped?: HTMLElement }): void => {
+    const was = f.stopped !== undefined
+    f.stopped?.remove()
+    f.stopped = undefined
+    f.source.reconnect(was ? () => { if (faces.get(slot) === f) stop(slot) } : undefined)
+  }
   /** The feed is heard while a face is on screen, and only then. */
   const listen = (): void => {
     if (feed.length > 0) return
@@ -88,7 +94,7 @@ export function direct(ui: TetherUi): Disposable[] {
       ui.daemon.onEvent<{ slot?: unknown; card?: unknown }>(EVENT.card, route((s, p) => s.cardEvent(p.card))),
       ui.daemon.onEvent<{ slot?: unknown }>(EVENT.control, route((s, p) => s.controlEvent(p))),
       ui.daemon.onEvent<{ slot?: unknown; degraded?: unknown }>(EVENT.reset, route((s, p) => s.reset(p.degraded === true))),
-      ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => { for (const f of faces.values()) { goOn(f); f.source.reconnect() } })] : []),
+      ...(ui.daemon.onConnected ? [ui.daemon.onConnected(() => { for (const [slot, f] of faces) resume(slot, f) })] : []),
     ]
   }
   const unlisten = (): void => { for (const d of feed) d.dispose(); feed = [] }
