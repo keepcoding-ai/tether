@@ -98,6 +98,10 @@ export function talkFamily(wire: AfarWire): DeviceFamily {
   }
 
   return {
+    // The card of a user, read only: `user-card-set` has no line, and the house says it is done on the computer.
+    requests: {
+      'user-card': (b) => call('users.card', pick(b, 'user')),
+    },
     ext: {
       'for-agents/direct.open': (a) => call('direct.open', slotId(a)),
       'for-agents/direct.close': (a) => call('direct.close', slotId(a)),

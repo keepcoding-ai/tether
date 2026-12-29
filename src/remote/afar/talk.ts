@@ -470,6 +470,9 @@ export const TALK_ASKS: Asks = {
   // The keys of a screen nobody knows: raw keys into an agent, which ask for the window, and its rows do not cross.
   'ext for-agents/direct.keys': pending,
 
+  // The card of a user of the rooms: read as the phone reads it; writing one stays on the computer.
+  'req user-card': op('users.card'),
+  'req user-card-set': never('a card is written only on the computer'),
   'ext channels/list': op('talk.list'),
   'ext channels/history': op('talk.page', 'talk.marks'),
   'ext channels/members': op('talk.members'),
