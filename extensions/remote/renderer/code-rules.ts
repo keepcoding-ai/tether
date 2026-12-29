@@ -15,9 +15,9 @@ export const WAY_WORDS: Record<Way, string> = { lock: 'PIN, digital ou rosto des
 /** "A", "A e B", "A, B e C". */
 export const listWords = (names: readonly string[]): string => (names.length < 2 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} e ${names.at(-1)}`)
 const nameOf = (d: { name: string }): string => d.name || 'Aparelho sem nome'
-/** The devices of `onlyWay` that are still paired, by name. */
-export const onlyWayNames = (s: ScreenStatus | undefined): string[] =>
-  (s?.devices ?? []).filter((d) => d.state !== 'revoked' && s?.code?.onlyWay.includes(d.id)).map(nameOf)
+/** The devices of `onlyWay` that are still paired, by name; `st`: only those that stand so now. */
+export const onlyWayNames = (s: ScreenStatus | undefined, st?: Standing): string[] =>
+  (s?.devices ?? []).filter((d) => d.state !== 'revoked' && s?.code?.onlyWay.includes(d.id) && (!st || standing(d, d.ways ?? [], s.code.state) === st)).map(nameOf)
 const some = (names: readonly string[], one: string, many: string): string => `${listWords(names)} ${names.length === 1 ? one : many}`
 
 export interface CodeSection {
@@ -40,7 +40,8 @@ export function codeSection(s: ScreenStatus | undefined, now: number): CodeSecti
     notes.push({ tone: 'warn', text: `Parado ${untilWords(c.blockedUntil, now)}: chegaram códigos errados demais de longe. PIN, digital e rosto seguem valendo. Se não foi você, veja a lista de aparelhos. Uma chave nova libera na hora.` })
   }
   if (c.state === 'removed' && names.length > 0) notes.push({ tone: 'warn', text: `${some(names, 'está trancado', 'estão trancados')}, sem ler nem escrever, até você fazer uma chave nova ou mudar como ${names.length === 1 ? 'ele libera' : 'eles liberam'} a edição.` })
-  if (c.state === 'none' && names.length > 0) notes.push({ tone: 'note', text: `${some(names, 'espera', 'esperam')} o código: por enquanto só ${names.length === 1 ? 'lê' : 'leem'}.` })
+  const readers = c.state === 'none' ? onlyWayNames(s, 'reads') : []
+  if (readers.length > 0) notes.push({ tone: 'note', text: `${some(readers, 'espera', 'esperam')} o código: por enquanto só ${readers.length === 1 ? 'lê' : 'leem'}.` })
   if (c.pendingUntil !== undefined && c.pendingUntil > now) notes.push({ tone: 'note', text: `Uma chave ainda não confirmada espera ${untilWords(c.pendingUntil, now)} e some sozinha. Para continuar, faça outra e apague no app a entrada que ficou.` })
   if (c.state === 'on') {
     const made = c.madeAt ? new Date(c.madeAt) : undefined
@@ -109,14 +110,20 @@ export function leftText(expiresAt: number, now: number): string | undefined {
 
 // ---------------------------------------------------------------- how each device unlocks
 
-type Device = Pick<DeviceView, 'name' | 'ways' | 'biometrics'>
+type Device = Pick<DeviceView, 'name' | 'ways' | 'biometrics' | 'stale'>
 
-/** What a device can do from afar with these ways: write after a proof, only read (with no proof), or nothing at all. */
+/**
+ * What a device can do from afar with these ways: write after a proof, only read (with no proof), or nothing at all: it had what to
+ * prove presence with and lost it (the key of the code, or a credential that no longer serves), as the portal decides (house.ts).
+ */
 export type Standing = 'writes' | 'reads' | 'locked'
-export function standing(d: Pick<Device, 'biometrics'>, ways: readonly Way[], code: CodeState): Standing {
+export function standing(d: Pick<Device, 'biometrics' | 'stale'>, ways: readonly Way[], code: CodeState): Standing {
   if ((ways.includes('lock') && d.biometrics) || (ways.includes('code') && code === 'on')) return 'writes'
-  return ways.includes('code') && code === 'removed' ? 'locked' : 'reads'
+  return (ways.includes('code') && code === 'removed') || staleLock(d, ways) ? 'locked' : 'reads'
 }
+
+/** The device's own lock is allowed and what it registered no longer serves. */
+const staleLock = (d: Pick<Device, 'stale'>, ways: readonly Way[]): boolean => ways.includes('lock') && d.stale === true
 
 export interface WayLine { way: Way; words: string; on: boolean; hint?: string }
 export interface WaysSection { lines: WayLine[]; standing: Standing; text: string; summary: string }
@@ -126,6 +133,7 @@ const STANDING_TEXT: Record<Standing, string> = {
   reads: 'Só leitura: vê a casa sem confirmar nada, e não escreve nem aprova.',
   locked: 'Trancado: não lê nem escreve até você fazer uma chave nova do código ou mudar aqui.',
 }
+const STALE_TEXT = 'Trancado: o que ele registrou não serve no endereço atual do app. Desconecte e adicione de novo, ou mude aqui.'
 
 export function waysSection(d: Device, c: CodeStatus | undefined, now: number): WaysSection | undefined {
   if (!c || !d.ways) return undefined
@@ -133,12 +141,13 @@ export function waysSection(d: Device, c: CodeStatus | undefined, now: number): 
   const st = standing(d, ways, c.state)
   const hint = (w: Way): string | undefined => {
     if (!ways.includes(w)) return undefined
+    if (w === 'lock' && staleLock(d, ways)) return 'Não serve mais: foi registrado em outro endereço do app. Para registrar de novo, desconecte e adicione.'
     if (w === 'lock') return d.biometrics ? undefined : 'Ainda não serve: ele não registrou nenhum ao parear. Para registrar, desconecte e adicione de novo.'
     if (c.state !== 'on') return `Ainda não serve: falta a chave. Faça em “${CODE_TITLE}”, nesta tela.`
     return c.blockedUntil !== undefined && c.blockedUntil > now ? `Parado ${untilWords(c.blockedUntil, now)}, por códigos errados demais.` : undefined
   }
   return {
-    standing: st, text: STANDING_TEXT[st], summary: st === 'writes' ? 'lê e escreve' : st === 'reads' ? 'só leitura' : 'trancado',
+    standing: st, text: st === 'locked' && staleLock(d, ways) ? STALE_TEXT : STANDING_TEXT[st], summary: st === 'writes' ? 'lê e escreve' : st === 'reads' ? 'só leitura' : 'trancado',
     lines: WAYS.map((way) => { const h = hint(way); return { way, words: WAY_WORDS[way], on: ways.includes(way), ...(h ? { hint: h } : {}) } }),
   }
 }
@@ -151,11 +160,12 @@ export function waysAfterFlip(d: Device, way: Way, code: CodeState): { ways: Way
   const will = standing(d, ways, code)
   if (will === 'writes' || will === was) return { ways }
   const who = nameOf(d)
+  if (will === 'locked' && staleLock(d, ways)) return { ways, ask: { title: `Trancar ${who}?`, text: 'O outro jeito não serve mais: foi registrado em outro endereço do app. Ele não lê nem escreve até você desconectar e adicionar de novo.', go: 'Trancar' } }
   if (will === 'locked') return { ways, ask: { title: `Trancar ${who}?`, text: 'O código fica como o único jeito, e não há chave feita. Ele não lê nem escreve até você fazer uma chave nova.', go: 'Trancar' } }
   return {
     ways,
     ask: was === 'locked'
-      ? { title: `Deixar ${who} ler?`, text: 'Hoje ele está trancado. Sem o código, ele passa a ver a casa sem confirmar nada. Continua sem escrever nem aprovar.', go: 'Deixar ler' }
+      ? { title: `Deixar ${who} ler?`, text: 'Hoje ele está trancado. Sem esse jeito, ele passa a ver a casa sem confirmar nada. Continua sem escrever nem aprovar.', go: 'Deixar ler' }
       : { title: `Deixar ${who} só para leitura?`, text: `${ways.length > 0 ? 'O outro jeito marcado ainda não serve nele. ' : ''}Ele continua vendo a casa, sem confirmar nada, e deixa de escrever e de aprovar. O que ele tinha liberado para na hora.`, go: 'Deixar só leitura' },
   }
 }

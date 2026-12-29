@@ -339,5 +339,8 @@ describe('the registry keeps the credential (extensions/remote/rules.ts)', () =>
     assert.equal(deviceView(entry({ credential: kept }), relyingParty('https://other.example')).biometrics, false)
     assert.equal(deviceView(entry({ credential: kept })).biometrics, false, 'no address of the app: no biometrics')
     assert.equal(deviceView(entry({ credential }), relyingParty(ORIGIN)).biometrics, false, 'a row of before serves under none')
+    assert.equal(deviceView(entry({ credential: kept }), relyingParty('https://other.example')).stale, true, 'it had one: locked, not a reader')
+    assert.equal(deviceView(entry({ credential: kept }), relyingParty(ORIGIN)).stale, undefined)
+    assert.equal(deviceView(entry(), relyingParty(ORIGIN)).stale, undefined, 'it never had one')
   })
 })

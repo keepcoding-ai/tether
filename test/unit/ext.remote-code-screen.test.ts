@@ -92,6 +92,22 @@ describe('the ways of a device', () => {
     assert.deepEqual(off.lines.map((l) => [l.on, l.hint]), [[false, undefined], [false, undefined]])
     assert.match(waysSection(dev('a', 'PC', { biometrics: true }) as never, { state: 'on', onlyWay: [], blockedUntil: at(16, 0) }, NOW)!.lines[1]!.hint!, /Parado até 16:00/)
   })
+  test('what it registered no longer serves: locked, with the reason, unless the code serves or that way is off', () => {
+    const d = (ways: string[]) => dev('a', 'Brave', { ways, stale: true }) as never
+    const at = (ways: string[], state: CodeStatus['state']) => waysSection(d(ways), { state, onlyWay: [] }, NOW)!
+    for (const state of ['none', 'removed', 'on'] as const) {
+      const s = at(['lock'], state)
+      assert.deepEqual([s.standing, s.summary], ['locked', 'trancado'])
+      assert.match(s.text, /^Trancado: o que ele registrou não serve no endereço atual do app\./)
+      assert.match(s.lines[0]!.hint!, /^Não serve mais: /)
+      assert.equal(at([], state).standing, 'reads')
+    }
+    assert.deepEqual((['none', 'removed', 'on'] as const).map((c) => at(['lock', 'code'], c).standing), ['locked', 'locked', 'writes'])
+    assert.match(waysAfterFlip(d(['lock', 'code']), 'code', 'on').ask!.text, /outro endereço do app/)
+    assert.equal(waysAfterFlip(d(['lock']), 'lock', 'on').ask?.title, 'Deixar Brave ler?')
+    const ds = [dev('a', 'Brave', { stale: true }), dev('b', 'Notebook')]
+    assert.match(notes(status({ state: 'none', onlyWay: ds.map((x) => x.id) }, ds)), /^Notebook espera o código: por enquanto só lê\.$/)
+  })
   test('a switch warns when the device stops writing, is locked, or starts reading with no proof; else it goes', () => {
     const d = (ways: string[], biometrics = false) => dev('a', 'Brave', { ways, biometrics }) as never
     assert.deepEqual(waysAfterFlip(d(['lock', 'code'], true), 'code', 'on'), { ways: ['lock'] })
