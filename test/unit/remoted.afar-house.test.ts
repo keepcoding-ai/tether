@@ -52,8 +52,14 @@ describe('the family house of the screen afar', () => {
   test('its lines: code, scope, presence, gesture and whether they change state', () => {
     assert.deepEqual(OPS.filter((l) => l.code >>> 8 === 0x09).map((l) => [l.code, l.name, l.scope, l.presence, l.gesture, l.mutates]), [
       ...['slots', 'desks', 'names', 'objects', 'pause', 'habits', 'extensions', 'profiles'].map((n, i) => [0x0900 + i, `house.${n}`, 'regency:read', 'unlocked', false, false]),
+      [0x0908, 'house.asks', 'attention', 'unlocked', false, false],
+      [0x0909, 'house.procs', 'manage:procs', 'unlocked', false, false],
       [0x0910, 'house.seen', 'attention', 'unlocked', false, true],
       [0x0911, 'house.unseen', 'attention', 'unlocked', true, true],
+      [0x0912, 'house.ask-answer', 'attention', 'unlocked', true, true],
+      ...['start', 'resume', 'cancel'].map((n, i) => [0x0913 + i, `house.pause-${n}`, 'manage:agents', 'unlocked', true, true]),
+      [0x0916, 'house.pause-remove', 'manage:agents', 'per-act', true, true],
+      [0x0917, 'house.pause-more', 'manage:agents', 'unlocked', true, true],
     ])
   })
 
@@ -181,7 +187,7 @@ describe('the family house of the screen afar', () => {
 
   test('what has no line is refused by the house: a code of the range, a type of the pipe, a field more', async () => {
     sent.length = 0
-    for (const code of [0x0908, 0x09ff, 0x0a00, 0x0b00, 0x0c00]) {
+    for (const code of [0x0918, 0x09ff, 0x0aff, 0x0bff, 0x0cff]) {
       assert.equal(opByCode(code), undefined)
       assert.equal((await s.request(code, { t: 'object-set' }, { actId: actId() })).status, RES_STATUS.unknownOp)
     }

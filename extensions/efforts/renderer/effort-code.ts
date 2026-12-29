@@ -4,6 +4,7 @@
 // folder and the branch in place. What git says is read when the pane opens, when the section is unfolded and when the person asks
 // (the reload button reads again); never on a clock. Every change is the daemon's own request (`code_add`, `code_set`,
 // `code_remove`) and a refusal shows in the section. Nothing here touches git.
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import type { CodeRef } from '../code-rules.ts'
 import { placeText } from '../code-rules.ts'
 import {
@@ -72,7 +73,8 @@ export function createCode(deps: CodeDeps): Code {
   const addBtn = el('button', 'ef-btn ef-cd-add')
   addBtn.type = 'button'
   addBtn.append(glyph('plus'), document.createTextNode('Repositório'))
-  section.actions.append(reload, addBtn)
+  const changes = offers('efforts.code')
+  section.actions.append(reload, ...(changes ? [addBtn] : []))
 
   const form = el('form', 'ef-cd-form')
   form.hidden = true
@@ -257,8 +259,8 @@ export function createCode(deps: CodeDeps): Code {
     }
     acts.append(button('Copiar ramo', 'copy', 'copy', () => { deps.copy?.(c.branch) }))
     if (href) acts.append(button('Abrir PR', 'arrow-square-out', 'pr', () => { deps.openExternal?.(href) }))
-    acts.append(button('Trocar…', 'pencil-simple', 'edit', () => { startEdit(c) }))
-    acts.append(button('Tirar', 'trash', 'remove', () => {
+    if (changes) acts.append(button('Trocar…', 'pencil-simple', 'edit', () => { startEdit(c) }))
+    if (changes) acts.append(button('Tirar', 'trash', 'remove', () => {
       if (!cur) return
       void work.run('change', 'mudança em andamento', () => refuse(() => deps.acts.request('code_remove', removeArgs(cur!.effort.id, c)))).then(ok => { if (ok) open.delete(key) })
     }))

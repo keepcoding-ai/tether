@@ -28,7 +28,7 @@ export const SCOPE_FAMILIES = [
   'direct', 'direct:write',
   // Issues, boards and efforts from afar (tether de bolso, item 5): read them (`items`), and the person's small set of acts on
   // them (`items:write`: an issue's fields, an answer, an approval, a return, a close or a reopen; a card's move on a board;
-  // an answer to an effort's decision). Never creating nor removing, never a path of the machine. Last, so the bits above keep.
+  // an answer to an effort's decision; afar/items.ts adds the rest of the screen afar's, a new issue or effort among them). Never removing, never a path of the machine. Last, so the bits above keep.
   'items', 'items:write',
 ] as const
 export type ScopeFamily = (typeof SCOPE_FAMILIES)[number]
@@ -71,6 +71,7 @@ export const OP_CODES = {
   'session.lock': 0x0007,
   'house.key-rotate.ack': 0x0008,
   'session.visible': 0x0009,
+  'uv.ways': 0x000a,
   'attention.list': 0x0100,
   'attention.watch': 0x0101,
   'attention.push-key': 0x0102,
@@ -221,6 +222,8 @@ export const OP_TABLE = {
   'session.info': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'admit.renew': { scope: 'session', presence: 'none', mutates: true, gesture: false, body: ['pubA'], pipe: [] },
   'uv.challenge': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: ['purpose', 'op'], pipe: [] },
+  // Which ways this device may use to prove presence, and which are ready (ways.ts). Read only: the choice is made on the machine.
+  'uv.ways': { scope: 'session', presence: 'none', mutates: false, gesture: false, body: [], pipe: [] },
   'uv.assert': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },
   'uv.register': { scope: 'session', presence: 'fresh-pair', mutates: true, gesture: true, body: ['clientDataJSON', 'attestationObject'], pipe: [] },
   'device.revoke-self': { scope: 'session', presence: 'none', mutates: true, gesture: true, body: [], pipe: [] },
@@ -251,7 +254,7 @@ export const OP_TABLE = {
   // The bodies are checked field by field by src/remote/talk.ts before the pipe. A speech's `files` are the indexes of
   // the files uploaded under its own actId (`channels.upload`, step 4.3): the portal gives tetherd their paths, never the device.
   // A speech, to every member of the channel (`to`: the names it is addressed to, an address, not a filter).
-  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files'], pipe: ['ext-request'] },
+  'channels.say': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'text', 'to', 'files', 'reply', 'audRev'], pipe: ['ext-request'] },
   // A reaction on one message, added or (`remove: true`) taken back: explicit, so a repeat changes nothing.
   'channels.react': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'seq', 'reaction', 'remove'], pipe: ['ext-request'] },
   // The person's vote on a poll that calls her, by the option's number.
@@ -433,9 +436,9 @@ export const OP_TABLE = {
   'issues.read': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'item'], pipe: ['ext-request'] },
   'issues.activity': { scope: 'items', presence: 'unlocked', mutates: false, gesture: false, body: ['issue', 'limit', 'before'], pipe: ['ext-request'] },
   // An issue's own fields: its title, its description, its tags (who owns it and whom it is for stay on the machine).
-  'issues.set': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'title', 'description', 'tags'], pipe: ['ext-request'] },
+  'issues.set': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'title', 'vision', 'description', 'tags'], pipe: ['ext-request'] },
   // The person's answer to a question of the issue.
-  'issues.resolve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'answer'], pipe: ['ext-request'] },
+  'issues.resolve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'answer', 'reopen'], pipe: ['ext-request'] },
   'issues.approve': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'items', 'said'], pipe: ['ext-request'] },
   'issues.return': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'item', 'note', 'said'], pipe: ['ext-request'] },
   'issues.close': { scope: 'items:write', presence: 'unlocked', mutates: true, gesture: true, body: ['issue', 'note'], pipe: ['ext-request'] },

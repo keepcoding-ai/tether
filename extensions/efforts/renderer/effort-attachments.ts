@@ -2,6 +2,7 @@
 // rename in place, bin to take out: it goes to the hidden folder, nothing is deleted). A click on the name opens the file;
 // "Adicionar anexo" asks the system's picker; files dragged onto the pane or pasted attach by the same road. All of it is the
 // daemon's own requests (`attach`, `rename_attachment`, `detach`, `path`): the screen holds no file, only main's small thumbnails.
+import { offers } from '../../../app/renderer/afar-offer.ts'
 import type { AttachmentLook, PickedFile } from '../ipc.ts'
 import { attachmentPathOf, attachRefusal, attachSummary, iconOf, renameTo, sizeLabel, typeLabel, usablePaths, type AttachmentItem } from './attachment-rules.ts'
 import { ATTACH_MAX_BYTES, contentName, isImageType } from '../paste-rules.ts'
@@ -77,7 +78,9 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
   const note = el('p', 'ef-at-note')
   note.hidden = true
   note.setAttribute('role', 'status')
-  section.body.append(list, drop, note)
+  // Away from the PC the files are listed; taking one in, out or open is of the machine that has them.
+  const files = offers('efforts.attach')
+  section.body.append(list, ...(files ? [drop] : []), note)
 
   let cur: EffortRead | undefined
   let items: AttachmentItem[] = []
@@ -89,7 +92,7 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
   const say = (words: string | undefined): void => { note.hidden = words === undefined; note.textContent = words ?? '' }
 
   const fileOf = async (): Promise<string | undefined> => {
-    if (!cur) return undefined
+    if (!cur || !files) return undefined
     if (effortFile && effortFile.includes(cur.effort.id)) return effortFile
     try { effortFile = ((await deps.acts.request('path', { effort: cur.effort.id })) as { path: string }).path } catch { effortFile = undefined }
     return effortFile
@@ -151,6 +154,7 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
   }
 
   const take = (files: readonly File[]): boolean => {
+    if (!offers('efforts.attach')) return false
     const withPath: File[] = []
     const pasted: File[] = []
     const lost: File[] = []
@@ -251,7 +255,8 @@ export function createAttachments(deps: AttachmentsDeps): Attachments {
       const dot = i.name.lastIndexOf('.')
       input.setSelectionRange(0, dot > 0 ? dot : i.name.length)
     })
-    row.append(lead, nm, kind, size, rename, out)
+    if (!files) { nm.disabled = true; nm.title = 'O arquivo abre no computador' }
+    row.append(lead, nm, kind, size, ...(files ? [rename, out] : []))
     return row
   }
 

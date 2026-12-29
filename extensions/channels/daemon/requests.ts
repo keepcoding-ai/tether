@@ -51,6 +51,8 @@ export interface ChannelSummary {
   quiet?: Channel['quiet']
   /** How many members. */
   members: number
+  /** Who they are. Never set by the daemon: a screen afar gets them with the list, not channel by channel. */
+  memberIds?: string[]
   seenByUser: number
   createdAt: string
   /** The channel belongs to a record of another extension (an effort). Never set by the daemon: the renderer marks it (renderer/embed.ts). */

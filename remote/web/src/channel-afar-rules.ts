@@ -46,7 +46,7 @@ export const STAR_KEPT_TEXT = 'Favorito guardado no tether. Ele aparece aqui qua
 /**
  * An app's dialog on the web's box: the title, the context, the message as the lead, the choices with their consequences,
  * the cancel (none when the dialog has only its answer, as "Entendi"). `proof`: the choices that travel with the proof of
- * the act, so the box says "Para isso, o tether pede a biometria deste aparelho." before its buttons.
+ * the act, so the box says "Para isso, o tether pede que você confirme que é você." before its buttons.
  */
 export function questionOf(spec: DialogSpec, proof: readonly string[] = []): Question {
   const c = spec.context

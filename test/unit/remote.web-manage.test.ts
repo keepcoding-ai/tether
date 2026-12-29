@@ -146,7 +146,7 @@ describe('the questions, in the app\'s words', () => {
     assert.equal(stopAgentQuestion(pane(), 'Claude').choices[0]!.proof, undefined, 'ending an agent is not per-act')
     assert.equal(hibernateQuestion('da mesa "Obra"', ['conferente']).title, 'Um agente da mesa "Obra" está trabalhando')
     assert.deepEqual(hibernateQuestion('da mesa "Obra"', ['a', 'b']).choices.map(c => c.label), ['Hibernar mesmo assim'])
-    assert.match(PROOF_LINE, /biometria/)
+    assert.match(PROOF_LINE, /confirme que é você/)
   })
   test('the neighbour of a desk: the next, else the one before', () => {
     const q = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]

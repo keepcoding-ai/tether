@@ -42,6 +42,7 @@ export type AfarNews =
   | { t: 'desks'; map: unknown }
   | { t: 'object'; ext: string; kind: string; id: string; key: string; value?: unknown }
   | { t: 'pause'; batch: unknown }
+  | { t: 'proc'; name: string; proc?: unknown }
   | { t: 'ext-event'; ext: string; name: string; payload: unknown }
 
 export interface AfarFamily {

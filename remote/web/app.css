@@ -164,6 +164,15 @@ input[type="text"]:focus-visible { outline: 2px solid var(--accent); outline-off
 .empty { padding: 2rem 0; display: flex; flex-direction: column; gap: .25rem; }
 .empty-title { margin: 0; font-size: 1.125rem; }
 
+/* "Liberar edição" (unlock-view.ts): in the panel of a locked session and in the box a proof opens over the house. */
+.uv-code input[type="text"] { max-width: 11rem; text-align: center; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+.uv-code input[aria-invalid="true"] { border-color: var(--err); }
+.uv-code input:disabled { opacity: .7; }
+.uv-or { margin: 0; display: flex; align-items: center; gap: .75rem; color: var(--fg-dim); font-size: .875rem; }
+.uv-or::before, .uv-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.uv-parts { display: flex; flex-direction: column; gap: .75rem; }
+.uv-what { margin: 0; overflow-wrap: anywhere; }
+
 /* Tablet: the column stops following the edge; the forms keep a reading width. */
 @media (min-width: 768px) {
   :root { --column: 36rem; --gutter: 24px; }

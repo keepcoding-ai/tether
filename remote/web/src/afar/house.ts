@@ -3,21 +3,30 @@
 // here, read whole once a session and kept by the events; so a renderer that redraws costs the phone's network nothing.
 import type { AttentionState } from '../../../../app/shared/os-notify.ts'
 import { AttentionHistory } from '../../../../app/shared/os-notify.ts'
+import { slotLabel } from '../../../../app/shared/tray.ts'
 import type { TetherApi } from '../../../../app/shared/api.ts'
 import type { DeskMap, SlotState } from '../../../../src/daemon/protocol.ts'
 import type { PauseBatch } from '../../../../src/daemon/pause.ts'
-import { type HouseDesk, type HouseMapRest, type HouseObject, type HouseProfile, type HouseSlot } from '../../../../src/remote/afar/house.ts'
-import { Mirror, pages, type AfarWire, type DeviceFamily } from './kinds.ts'
+import { type HouseAsk, type HouseDesk, type HouseMapRest, type HouseObject, type HouseProc, type HouseProfile, type HouseSlot } from '../../../../src/remote/afar/house.ts'
+import { ASK_ITEMS_EVENT, type AskItemsEvent } from '../../../../app/shared/ask-rules.ts'
+import { runQuery, type SessionsQuery } from '../../../../src/daemon/sessions-query.ts'
+import { SessionsIndex } from '../../../../src/daemon/sessions-index.ts'
+import type { ProcState } from '../../../../src/daemon/procs.ts'
+import { APP_ACT_FIELDS, appActAnswer, parseAppAct, seenName, type AppActOp } from '../../../../src/remote/app-acts.ts'
+import { Mirror, pages, Refused, type AfarWire, type DeviceFamily } from './kinds.ts'
 
 type HouseApi = Pick<TetherApi, 'attentionGet' | 'onAttention' | 'attentionSeen' | 'listProfiles'>
 
 const objectId = (o: Pick<HouseObject, 'kind' | 'id' | 'key'>): string => `${o.kind}/${o.id}/${o.key}`
 
+/** The acts of the PC's desks this screen sends (HOUSE_ASKS `ext regency/act`). */
+const SENT: ReadonlySet<string> = new Set(Object.keys(APP_ACT_FIELDS).filter((n) => /^(desks|owners)\./.test(n) || /^panes\.(hibernate|suspend|move|close)$/.test(n)) as AppActOp[])
+
 /** What only the device decides about the bell. */
 export interface BellMute { until(): number | undefined; onChange(listener: () => void): void }
 
 export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseApi> {
-  const { call, emit } = wire
+  const { call, act, emit } = wire
   // ---- the bell: who finished or waits, as the slots say it; what was looked at in its menu is this screen's
   const bell = new AttentionHistory()
   const bellListeners = new Set<(s: AttentionState) => void>()
@@ -28,7 +37,8 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
     const now = slot?.attention
     if (now === undefined || slot === undefined) return bell.settle(slotId, undefined)
     if (now === was?.attention) return false
-    bell.add({ slotId, label: slot.name ?? slot.title ?? slot.kind, kind: now }, Date.now())
+    // It waits since its turn ended, when the house says so: a screen opened later does not call it news of now.
+    bell.add({ slotId, label: slotLabel(asState(slot)), kind: now }, Date.parse(slot.idleSince ?? '') || Date.now())
     return true
   }
 
@@ -66,12 +76,130 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
   // ---- the pause
   const pause = new Mirror<PauseBatch | null>(async (put) => { put('', (await call('house.pause')).pause as PauseBatch | null) })
 
+  // ---- what an agent tells or asks the person
+  const asks = new Mirror<HouseAsk>((put) => pages(wire, 'house.asks', {}, (p) => {
+    const rows = p.asks as HouseAsk[]
+    for (const a of rows) put(a.id, a)
+    return rows[rows.length - 1]?.id
+  }))
+  const asksNow = (): AskItemsEvent => ({ items: [...asks.at.values()] })
+
+  // ---- the background processes
+  const procs = new Mirror<HouseProc>((put) => pages(wire, 'house.procs', {}, (p) => {
+    const rows = p.procs as HouseProc[]
+    for (const r of rows) put(r.name, r)
+    return rows[rows.length - 1]?.name
+  }))
+  const asProc = (p: HouseProc): ProcState => p as unknown as ProcState
+  /** A process after an act: as the house tells it here, never by the act's own answer, which is another screen's. */
+  const procBody = (name: unknown): { proc?: ProcState } => { const p = procs.at.get(String(name)); return p ? { proc: asProc(p) } : {} }
+  /** Stop, restart or forget: going ahead of the others' uses is a line of its own; to wait for them is not done from afar. */
+  const guarded = (line: 'procs.stop' | 'procs.restart' | 'procs.forget') => async ({ name, reason, force, waitMs }: Readonly<Record<string, unknown>>) => {
+    if (waitMs !== undefined) throw new Refused('not-implemented')
+    if (force !== undefined) await act(`${line}-force`, { name, reason: force })
+    else await act(line, { name, ...(reason !== undefined && line !== 'procs.forget' ? { reason } : {}) })
+    return procBody(name)
+  }
+
+  // ---- the sessions: counted and searched here, over the slots this device has
+  let index: SessionsIndex | undefined
+  const sessions = async (): Promise<SessionsIndex> => {
+    const at = await slots.all()
+    if (!index) { index = new SessionsIndex(); for (const s of at.values()) index.upsert(asState(s)) }
+    return index
+  }
+
+  // ---- the owners' gestures of the app's menus, as the acts of the PC's desks
+  /** Where a target is, and the desk's name as this screen shows it. */
+  const placeOf = async (kind: unknown, target: unknown): Promise<{ deskId: string; seen: string; paneId?: string }> => {
+    const all = [...(await desks.all()).values()]
+    const desk = kind === 'desk' ? all.find((d) => d.id === target) : all.find((d) => d.panes.some((p) => p.id === target))
+    if (!desk) throw new Refused(kind === 'desk' ? 'unknown-desk' : 'unknown-pane')
+    return { deskId: desk.id, seen: seenName(desk.name), ...(kind === 'desk' ? {} : { paneId: String(target) }) }
+  }
+  const GESTURE_ACTS: Readonly<Record<string, 'owners.revoke' | 'owners.take' | 'owners.return'>> = { revoke: 'owners.revoke', take: 'owners.take', return: 'owners.return', resume: 'owners.return' }
+
+  /** The person's acts on the PC's desks, by the line each one has; an act this screen does not send is refused here. */
+  const regencyAct = async (args: Readonly<Record<string, unknown>>): Promise<unknown> => {
+    const a = parseAppAct(args)
+    if (!a || !SENT.has(a.act)) throw new Refused('bad-request')
+    const { act: line, ...body } = a
+    return appActAnswer(await act(line, body))
+  }
+
   return {
+    ext: {
+      'regency/act': regencyAct,
+      'core/ask:items': async () => { await asks.all(); return asksNow() },
+      'core/ask:answer': async ({ id, outcome, optionId, actionId, values, text }) => {
+        // A notice's time that ran out here is this card's: at the PC it runs its own.
+        if (outcome === 'expired') return {}
+        await act('house.ask-answer', { id, outcome, ...(optionId !== undefined ? { optionId } : {}), ...(actionId !== undefined ? { actionId } : {}), ...(values !== undefined ? { values } : {}), ...(text !== undefined ? { text } : {}) })
+        return {}
+      },
+      'for-agents/give': async ({ kind, id, to }) => { await act('owners.give', { ...(await placeOf(kind, id)), to }); return {} },
+      'for-agents/gesture': async ({ do: gesture, kind, id, all }) => {
+        const line = typeof gesture === 'string' && Object.hasOwn(GESTURE_ACTS, gesture) ? GESTURE_ACTS[gesture] : undefined
+        if (!line || all !== undefined) throw new Refused('not-implemented')
+        await act(line, await placeOf(kind, id))
+        return {}
+      },
+    },
     requests: {
+      'sessions-summary': async () => ({ summary: (await sessions()).summary() }),
+      'sessions-query': async ({ query }) => {
+        const at = await sessions()
+        return { sessions: runQuery({ index: at, slot: (id) => { const s = slots.at.get(id); return s && asState(s) }, slots: () => [...slots.at.values()].map(asState) }, (query ?? {}) as SessionsQuery, Date.now()) }
+      },
+      'pause-start': async ({ slotIds, deadlineMs, release }) => {
+        // From afar the pause is of every agent at work, with the house's own deadline.
+        if (slotIds !== undefined || deadlineMs !== undefined || release !== undefined) throw new Refused('not-implemented')
+        await act('house.pause-start')
+        return {}
+      },
+      'pause-resume': async ({ slotIds }) => { if (slotIds !== undefined) throw new Refused('not-implemented'); await act('house.pause-resume'); return {} },
+      'pause-cancel': async () => { await act('house.pause-cancel'); return {} },
+      'pause-remove': async ({ slotId }) => { await act('house.pause-remove', { slotId }); return {} },
+      'pause-more-answer': async ({ slotId, accept }) => { await act('house.pause-more', { slotId, accept }); return {} },
+      'ronda-get': async ({ slotId }) => ({ ronda: (await call('ronda.get', { slotId })).ronda as never }),
+      'ronda-set': async ({ slotId, interval, nudge, criterion }) => {
+        const r = await act('ronda.set', { slotId, ...(interval !== undefined ? { interval } : {}), ...(nudge !== undefined ? { nudge } : {}), ...(criterion !== undefined ? { criterion } : {}) })
+        return { ronda: r.ronda, rondaOutcome: r.outcome } as never
+      },
+      'ronda-off': async ({ slotId }) => { const r = await act('ronda.off', { slotId }); return { ronda: r.ronda, rondaOutcome: r.outcome } as never },
+      'proc-list': async () => ({ procs: [...(await procs.all()).values()].map(asProc) }),
+      'proc-info': async ({ name }) => ({ ...procBody(name), events: (await call('procs.info', { name })).events as never }),
+      'proc-start': async ({ name, recipe }) => {
+        // To start one the house knows; a new one has its own form in the other screen.
+        if (recipe !== undefined) throw new Refused('not-implemented')
+        await act('procs.start', { name })
+        return procBody(name)
+      },
+      'proc-stop': guarded('procs.stop'),
+      'proc-restart': guarded('procs.restart'),
+      'proc-forget': guarded('procs.forget'),
+      'proc-use': async ({ name, duration, purpose }) => { await act('procs.use', { name, duration, purpose }); return procBody(name) },
+      'proc-release': async ({ name }) => { await act('procs.release', { name }); return procBody(name) },
+      start: async ({ slotId, choice }) => { await act('agents.start', { slotId, ...(choice === undefined ? {} : { choice }) }); return {} },
+      stop: async ({ slotId, why }) => {
+        // Only "Encerrar": to hibernate or to suspend goes by the pane's own act.
+        if (why !== undefined && why !== 'end') throw new Refused('bad-request')
+        await act('agents.stop', { slotId })
+        return {}
+      },
+      restart: async ({ slotId }) => { await act('agents.restart', { slotId }); return {} },
+      forget: async ({ slotId }) => { await act('agents.forget', { slotId }); return {} },
+      'rename-slot': async ({ slotId, name }) => { await act('agents.rename', { slotId, name }); return {} },
       list: async () => {
         const first = !slots.whole
         const at = await slots.all()
-        if (first) { for (const [id, s] of at) ring(s, undefined, id); bellSay() }
+        if (first) {
+          // Read again after a reconnection: what still calls keeps its notice as it was (seen or not), what went leaves.
+          const had = new Map(bell.list().map((e) => [e.slotId, e.kind]))
+          for (const id of had.keys()) if (!at.has(id)) bell.remove(id)
+          for (const [id, s] of [...at].sort((a, b) => (a[1].idleSince ?? '').localeCompare(b[1].idleSince ?? ''))) ring(s, had.get(id) === s.attention ? s : undefined, id)
+          bellSay()
+        }
         return { slots: [...at.values()].map(asState) }
       },
       'desks-get': async () => { await desks.all(); const map = mapNow(); return map ? { desks: map } : {} },
@@ -93,9 +221,11 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
         for (const s of b.slots as HouseSlot[]) {
           rang = ring(s, slots.at.get(s.slotId), s.slotId) || rang
           slots.set(s.slotId, s)
+          index?.upsert(asState(s))
           emit({ t: 'state', slot: asState(s) })
         }
-        for (const id of b.gone as string[]) { rang = ring(undefined, undefined, id) || rang; slots.set(id, undefined); emit({ t: 'removed', slotId: id }) }
+        for (const id of b.gone as string[]) { rang = ring(undefined, undefined, id) || rang; slots.set(id, undefined); index?.remove(id); emit({ t: 'removed', slotId: id }) }
+        if (index) emit({ t: 'sessions-changed', v: index.summaryVersion })
         if (rang) bellSay()
       },
       'house.desks.changed': (b) => {
@@ -113,6 +243,15 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
           emit({ t: 'object', ext: o.ext, kind: o.kind, objectId: o.id, key: o.key, ...('value' in o ? { value: o.value } : {}) })
         }
       },
+      'house.asks.changed': (b) => {
+        for (const a of b.asks as HouseAsk[]) asks.set(a.id, a)
+        for (const id of b.gone as string[]) asks.set(id, undefined)
+        if (asks.whole) emit({ t: 'ext-event', ext: 'core', name: ASK_ITEMS_EVENT, payload: asksNow() })
+      },
+      'house.procs.changed': (b) => {
+        for (const p of b.procs as HouseProc[]) { procs.set(p.name, p); emit({ t: 'proc', proc: asProc(p) }) }
+        for (const name of b.gone as string[]) { procs.set(name, undefined); emit({ t: 'proc-removed', name }) }
+      },
       'house.pause.changed': (b) => { const batch = b.pause as PauseBatch | null; pause.set('', batch); if (batch) emit({ t: 'pause', batch }) },
     },
     api: {
@@ -124,6 +263,6 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
         try { return { profiles: ((await call('house.profiles')).profiles as HouseProfile[]) as never } } catch { return { profiles: [] } }
       },
     },
-    lost: () => { for (const m of [slots, desks, objects, pause]) m.lost(); rest = undefined },
+    lost: () => { for (const m of [slots, desks, objects, pause, asks, procs]) m.lost(); rest = undefined; index = undefined },
   }
 }

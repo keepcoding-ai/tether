@@ -11,6 +11,7 @@ import { DevicesView } from './renderer/devices-view.ts'
 import { remoteEmbeds } from './renderer/embed.ts'
 import { DevicesPane, devicesTab } from './renderer/devices-pane.ts'
 import { DEVICES_LAYOUT } from './layouts.ts'
+import type { RemoteChannels } from './ipc.ts'
 import { SHOW_DEVICES } from './manifest.ts'
 
 export { manifest } from './manifest.ts'
@@ -27,6 +28,9 @@ export function activate(ui: TetherUi): Disposable[] {
   let view: DevicesView | undefined
   let disposed = false
   const listeners = new Set<() => void>()
+  const ipc = ui.ipc<RemoteChannels>()
+  // A window that reloaded with the QR on screen comes back without it: the protection goes too.
+  void ipc.invoke('shield', false).catch(() => undefined)
   const changed = (): void => { handle.update(); armAfar(); view?.paint(); for (const l of [...listeners]) l() }
 
   const refresh = async (): Promise<void> => {
@@ -52,6 +56,7 @@ export function activate(ui: TetherUi): Disposable[] {
       refresh,
       webUrl: () => status?.webUrl,
       openExternal: url => { ui.shell.openExternal(url) },
+      shield: on => ipc.invoke('shield', on),
       copy: text => { ui.shell.writeClipboard(text) },
       runCommand: id => { void ui.commands.run(id) },
       now: () => Date.now(),

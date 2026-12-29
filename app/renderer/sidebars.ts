@@ -895,7 +895,7 @@ export class SideBars {
   }
 
   private startDrag(ev: PointerEvent, padId: string, button: HTMLElement): void {
-    if (ev.button !== 0 || !ev.isPrimary || this.stripDrag) return
+    if (this.phone || ev.button !== 0 || !ev.isPrimary || this.stripDrag) return // the bottom bar scrolls; it is not put in order there
     const side = this.padSide(this.state, padId)
     if (!side) return
     const strip = this.strip(side)

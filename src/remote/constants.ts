@@ -72,7 +72,7 @@ export const LABEL_NAMES = [
   'house-id', 'device-id', 'key-id', 'th', 'pair-rv', 'pair-commit',
   'k-hs-d2h', 'k-hs-h2d', 'k-d2h', 'k-h2d', 'sas', 'pair-confirm', 'rec',
   'house-hs', 'device-hs', 'house-pair', 'device-pair', 'key-cert', 'key-rotate', 'key-rotate-accept',
-  'relay-auth', 'relay-admit', 'relay-pop', 'uv', 'uv-reg', 'uv-window', 'act', 'pair-ticket',
+  'relay-auth', 'relay-admit', 'relay-pop', 'uv', 'uv-reg', 'uv-window', 'act', 'pair-ticket', 'uv-code',
 ] as const
 export type LabelName = (typeof LABEL_NAMES)[number]
 

@@ -24,7 +24,8 @@ import { buildHouseAuth, relayUrlAllowed, selfTest, type RelyingParty } from '..
 import { AttentionView } from './attention.ts'
 import { House, PortalError } from './house.ts'
 import { PORTAL_EXIT, webRelyingParty, type FromPortal, type PortalAsk, type ToPortal } from './ipc.ts'
-import { KEY_FILES, loadKeys, loadVapidKey } from './keyfiles.ts'
+import { KEY_FILES, loadKeys, loadVapidKey, TOTP_FILE } from './keyfiles.ts'
+import { CodeKeyFeed } from './codes.ts'
 import { makeNotice } from './notice.ts'
 import { PortalPush } from './push.ts'
 import { benchPushOrigin } from '../remote/webpush.ts'
@@ -88,14 +89,31 @@ function rpOf(webUrl: string | undefined): RelyingParty | undefined {
   return rp
 }
 
+/**
+ * What the extension said after `init` and before the house could hear it, in order: a revocation, a way or a scope taken away
+ * while the portal starts must hold once it is up. The one listener of the channel is never taken off.
+ */
+const early: ToPortal[] = []
+let hear: (m: ToPortal) => void = (m) => {
+  if (m.t === 'stop') leave(PORTAL_EXIT.ok, 'stop') // nothing is up yet to be shut down
+  else early.push(m)
+}
+
 /** Asks for `init` once listening (a message sent before a listener exists would be lost) and waits for it. */
 function askInit(timeoutMs: number): Promise<ToPortal | undefined> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => { process.off('message', on); resolve(undefined) }, timeoutMs)
-    const on = (m: unknown): void => { clearTimeout(timer); process.off('message', on); resolve(m as ToPortal) }
-    process.on('message', on)
+    const timer = setTimeout(() => resolve(undefined), timeoutMs)
+    const queue = hear
+    hear = (m) => { clearTimeout(timer); hear = queue; resolve(m) }
+    process.on('message', (m) => hear(m as ToPortal))
     send({ t: 'want-init' })
   })
+}
+
+/** The house is ready: it hears what waited, before the relay starts and any device can come, and everything from here on. */
+function hearWith(take: (m: ToPortal) => void): void {
+  hear = take
+  for (const m of early.splice(0)) take(m)
 }
 
 /** The text of one of the house's keys, only from a file nobody else can reach. Throws with a reason in Portuguese. */
@@ -147,7 +165,8 @@ async function main(): Promise<void> {
   client.on('data', (slotId, data) => feed?.slotOutput(slotId, data))
   // The record of a process (RR6 6.4): the same flow, under the key `proc:<name>` (src/remote/peek.ts).
   client.on('proc-data', (name, data) => feed?.slotOutput(procKey(name), data))
-  client.on('proc-removed', (name) => feed?.procRemoved(name))
+  client.on('proc-removed', (name) => { feed?.procRemoved(name); feed?.afarNews({ t: 'proc', name }) })
+  client.on('proc', (proc) => feed?.afarNews({ t: 'proc', name: proc.name, proc }))
   client.on('resized', (slotId, cols, rows) => feed?.slotResized(slotId, cols, rows))
   client.on('ext-event', (e) => feed?.extEvent(e.ext, e.name, e.payload))
   // What only the app's own screen shows, afar (./afar/): the desks, the extensions' data on them, the pause.
@@ -229,7 +248,9 @@ async function main(): Promise<void> {
   })
   feed = house
   pushHouse = house
-  await house.init(init.devices, init.deny)
+  const codeKey = new CodeKeyFeed({ read: () => keyText(TOTP_FILE), set: (k) => house.codeKey(k), log })
+  // Together, so the wait for the other messages is no longer than it was; no session exists before the relay starts.
+  await Promise.all([codeKey.tell(init.code ?? 'none'), house.init(init.devices, init.deny)])
   // The address changed while no portal was up: said now, as a `web` message says it to a portal already up.
   if (init.webChanged) house.setRelyingParty(rpOf(init.webUrl))
   const relay = new RelayLink({
@@ -242,8 +263,7 @@ async function main(): Promise<void> {
   })
   link = relay
 
-  process.on('message', (raw: unknown) => {
-    const m = raw as ToPortal
+  hearWith((m) => {
     switch (m.t) {
       case 'answer': {
         const w = asks.get(m.id)
@@ -255,6 +275,7 @@ async function main(): Promise<void> {
         return
       }
       case 'device': house.upsertDevice(m.device); return
+      case 'code-key': void codeKey.tell(m.on ? 'on' : 'gone'); return
       case 'web': house.setRelyingParty(rpOf(m.webUrl)); return
       case 'forget': house.forgetDevice(m.deviceId); return
       case 'revoke': void house.revoke(m.deviceId, m.deny); return

@@ -45,7 +45,7 @@ body.nw .bell-pop, body.nw #conn-pop, body.nw #sessions-list { position: fixed; 
 .nw-dots { width: 44px; height: 44px; color: var(--fg-dim); }
 
 /* ---------- the work: one board over the whole room ---------- */
-body.nw #workbench { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto minmax(0, 1fr) auto; }
+body.nw #workbench { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; }
 body.nw #dock { grid-column: 1 / -1; grid-row: 2; }
 .nw-stack-bar { grid-column: 1 / -1; grid-row: 1; display: flex; gap: 6px; padding: 7px 8px 5px; overflow-x: auto; scrollbar-width: none; background: var(--desk-bg); }
 .nw-chip { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 0 0; min-width: 112px; height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: none; color: var(--fg-dim); font: 500 14px var(--ui); }
@@ -106,3 +106,17 @@ body.by-touch { -webkit-tap-highlight-color: transparent; -webkit-touch-callout:
 body.by-touch :is(button, [role="button"], li, summary, label) { touch-action: manipulation; }
 /* What waits for the pointer to come near is there from the start. */
 body.by-touch :is(.ch-macts, .bd-lr .bd-tg0, .bd-lr .bd-oc, .bd-lr .bd-dk0, .bd-lr .bd-ck, .is-pane .is-signs-p .ab-act[aria-haspopup="menu"], .ch-pop-star[aria-pressed="false"], .rr-way .rr-ib[data-rr^="copy-"]) { opacity: 1; }
+/* What is too small for a finger and has no room to grow takes the tap around it. */
+body.by-touch :is(.ch-act, .ch-msg-more, .bd-ab, .is-ia button, .pad-head .ab-act, .pad-head .ib, .tab-actions .ab-act, .tab-act, #toolbar .ib)::after { content: ""; position: absolute; inset: -9px -2px; }
+body.by-touch :is(.ch-act, .bd-ab, .is-ia button, .ab-act, .tab-act) { position: relative; }
+body.by-touch :is(.is-pane .is-ac, .ch-send, .ch-opt, .bd-ktb, .bd-btn) { min-height: 44px; }
+
+/* ---------- the rest of the narrow window ---------- */
+body.nw #toolbar #conn-wrap { display: block; }
+body.nw .tab-actions .ab-act:not(.ab-more) { display: none; }
+body.nw #dock .dv-view::before { display: none; }
+/* A special desk (a drawer, an agent's) opens over the whole work, with its way back in the header. */
+body.nw .desk-set > .desk-layer.popup { inset: 0; border: 0; border-radius: 0; box-shadow: none; }
+body.nw .popup-back { min-height: 44px; padding: 0 14px; font-size: 14px; }
+body.nw .ask-card { left: 8px; right: 8px; bottom: calc(63px + env(safe-area-inset-bottom)); width: auto; }
+body.nw.nw-writing .ask-card { bottom: 8px; }

@@ -64,6 +64,11 @@ export {
 } from './presence.ts'
 export type { UvPurpose } from './presence.ts'
 
+// The other way to prove presence, the code of an authenticator app, and which ways a device may use
+export { codeProof, isCodeProof, typedTotp } from './totp.ts'
+export { defaultWays, waysOf, WAYS } from './ways.ts'
+export type { Way, WaysView } from './ways.ts'
+
 // WebAuthn: the challenges and the verification of the registration and of every assertion (spec 7.4, step 2.4)
 export {
   relyingParty, registrationChallenge, assertionChallenge, verifyRegistration, verifyAssertion, WEBAUTHN_LIMITS,

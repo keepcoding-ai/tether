@@ -368,7 +368,7 @@ export class ManageUi {
       }
     })
     return pick(this.d.tier(), title, rows, {
-      note: 'Dar poder a um agente pode pedir a biometria deste aparelho.', empty: 'Nenhum agente na casa',
+      note: 'Dar poder a um agente pode pedir que você confirme que é você.', empty: 'Nenhum agente na casa',
     })
   }
 

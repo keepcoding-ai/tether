@@ -134,17 +134,17 @@ export class Narrow {
   /** Marks the way down to the board in front, in the desk's grid and in its frame's; narrow.css shows that way alone, over the whole room. */
   private drawStack(): void {
     const desk = this.host.desk()
-    const groups = desk ? [...desk.frames.values()].flatMap(f => f.dock ? f.dock.groups.map(g => ({ frame: f, group: g })) : []) : []
+    const groups = desk ? [...desk.frames.values()].flatMap(f => f.dock?.groups.map(g => ({ frame: f, group: g })) ?? []) : []
     groups.sort((a, b) => a.group.element.compareDocumentPosition(b.group.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
     const frame = desk?.activeFrame
-    const front = groups.find(g => g.frame === frame && g.group === frame.dock.activeGroup) ?? groups.find(g => g.frame === frame) ?? groups[0]
+    const front = groups.find(g => g.frame === frame && g.group === frame?.dock.activeGroup) ?? groups.find(g => g.frame === frame) ?? groups[0]
     if (desk) {
       const on = new Set<Element>()
       for (let e: Element | null = front?.group.element ?? null; e && e !== desk.element; e = e.parentElement) if (e.classList.contains('dv-view')) on.add(e)
       for (const e of desk.element.querySelectorAll('.nw-on')) if (!on.has(e)) e.classList.remove('nw-on')
       for (const e of on) e.classList.add('nw-on')
     }
-    const chips = groups.map(({ group }, i) => ({ on: group === front?.group, title: group.activePanel?.title ?? `Quadro ${i + 1}`, more: group.panels.length - 1, attn: group.element.querySelector('.tether-tab .attn:not([hidden]):not(.busy), .tether-tab .tab-count:not([hidden])') !== null }))
+    const chips = groups.map(({ frame: f, group }, i) => ({ frame: f.id, group: group.id, on: group === front?.group, title: group.activePanel?.title ?? `Quadro ${i + 1}`, more: group.panels.length - 1, attn: group.element.querySelector('.tether-tab .attn:not([hidden]):not(.busy), .tether-tab .tab-count:not([hidden])') !== null }))
     const key = JSON.stringify([desk?.meta.id, chips])
     if (key === this.stackKey) return
     this.stackKey = key
@@ -160,9 +160,11 @@ export class Narrow {
       b.setAttribute('role', 'tab')
       b.setAttribute('aria-selected', String(c.on))
       b.addEventListener('click', () => {
-        const target = groups[i]!
-        desk?.focusFrame(target.frame.id)
-        target.group.activePanel?.api.setActive()
+        // Looked up now: the desk may have been drawn again since this chip was.
+        const now = this.host.desk()
+        const at = now?.frames.get(c.frame)
+        now?.focusFrame(c.frame)
+        at?.dock.getGroup(c.group)?.activePanel?.api.setActive()
         this.refresh()
       })
       return b
@@ -301,10 +303,15 @@ function holdForMenu(): void {
   let press: { id: number; x: number; y: number; target: Element; timer: number } | undefined
   let swallow = false
   const drop = (): void => { if (press) clearTimeout(press.timer); press = undefined }
-  document.addEventListener('contextmenu', ev => { if (ev.isTrusted) drop() }, true)
+  document.addEventListener('contextmenu', ev => {
+    if (!ev.isTrusted) return
+    drop()
+    if (swallow) { ev.preventDefault(); ev.stopImmediatePropagation() } // said late, on the release: the menu is already open
+  }, true)
   document.addEventListener('pointerdown', ev => {
     drop()
     swallow = false
+    if (!isNarrow() && !byTouch()) return
     if (ev.pointerType !== 'touch' || !ev.isPrimary || !(ev.target instanceof Element)) return
     if (ev.target.closest('input, textarea, [contenteditable="true"], .monaco-editor')) return
     const target = ev.target

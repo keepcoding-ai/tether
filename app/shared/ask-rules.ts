@@ -99,7 +99,11 @@ export interface AskAnswer {
 }
 
 /** An agent's item as `ask:items` carries it: the agent's slot, not its identity (the app draws that from the slot). */
-export type AskWireItem = Omit<AskItem, 'agent' | 'mirror' | 'until'> & { slotId: string }
+export type AskWireItem = Omit<AskItem, 'agent' | 'mirror' | 'until'> & {
+  slotId: string
+  /** The tether itself asks it for the agent, and the answer grants something (the control of the computer): answered at the PC only. */
+  atPc?: true
+}
 
 /** The `ask:items` event, and the answer of the `ask:items` request the app makes when it connects. */
 export interface AskItemsEvent { items: AskWireItem[] }

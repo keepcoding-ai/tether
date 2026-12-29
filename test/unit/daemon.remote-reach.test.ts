@@ -32,17 +32,19 @@ const denied = (e: unknown): boolean => e instanceof DaemonError && e.code === '
 /** The handlers of two bench extensions: the reads of the reach and writes beside them, each recording who called. */
 const HANDLERS: Record<string, readonly string[]> = {
   // The reads, the person's speech and her managing a channel (RR5) of the reach, and beside them what stays outside it.
-  channels: ['marks', 'history', 'say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'poll-close', 'star', 'leave', 'members', 'asks'],
+  channels: ['list', 'pins', 'round', 'reserve', 'marks', 'history', 'say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'poll-close', 'star', 'leave', 'members', 'asks'],
   // RR5 5.1: `act` is the bridge of the app's gestures; RR5 5.3: the choices and the creation of "+ Novo".
   regency: ['tree.read', 'tree.publish', 'act', 'act.take', 'create.options', 'create', 'shot'],
   // RR6 6.4: an agent's last answer, one read beside the verbs of the same extension, which stay outside the reach.
   // The agent's last answer, and the Direto from afar (the reads, then the person's text and her answer).
-  'for-agents': ['last-answer', 'direct.open', 'direct.close', 'direct.read', 'direct.card', 'direct.send', 'direct.answer'],
+  'for-agents': ['last-answer', 'direct.open', 'direct.close', 'direct.read', 'direct.card', 'direct.send', 'direct.answer', 'direct.reply', 'direct.interrupt', 'direct.controls', 'direct.control'],
   // Issues, boards and efforts from afar (tether de bolso, item 5): the reads and the person's acts of the reach, and beside
   // them the requests that create, remove, take or give a path, or hold the screen, which stay outside it.
-  issues: ['list', 'read', 'activity', 'set', 'resolve', 'approve', 'return', 'close', 'reopen', 'create', 'attach', 'detach', 'path', 'workflow', 'desk', 'suspend', 'hibernate'],
-  boards: ['list', 'read', 'issues', 'more', 'create', 'remove', 'set', 'act', 'hand', 'watch', 'folders'],
-  efforts: ['list', 'read', 'activity', 'answer', 'create', 'write', 'owner', 'attach', 'path', 'code_probe', 'label'],
+  issues: ['list', 'read', 'activity', 'set', 'resolve', 'approve', 'return', 'close', 'reopen', 'create', 'attach', 'detach', 'path', 'workflow', 'desk', 'suspend', 'hibernate',
+    'desk-owners', 'channel', 'item', 'ask', 'block', 'discuss', 'seen', 'vision-seen', 'vision-restore', 'resume'],
+  boards: ['list', 'read', 'issues', 'more', 'create', 'remove', 'set', 'act', 'hand', 'watch', 'folders', 'unwatch', 'handstate', 'choice'],
+  efforts: ['list', 'read', 'activity', 'answer', 'create', 'write', 'owner', 'attach', 'path', 'code_probe', 'label',
+    'labels', 'code_many', 'ask', 'note', 'set', 'close', 'reopen', 'tag', 'check', 'unanswer', 'edit_decision'],
   // The notes open in a pane (tether de bolso, item 6): list, read and write by pane; `saved` is the app's alone.
   note: ['list', 'read', 'write', 'saved'],
 }
@@ -72,6 +74,9 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
     }))
     host = new DaemonExtensionHost({ home, log: () => {}, door, extensions: extensions as never, enabled: ['regency', 'issues', 'boards', 'efforts'] })
     host.activate()
+    // What an agent tells or asks the person, and her answer: the core's own two requests (src/daemon/ask.ts), here with the bench's handlers.
+    const core = (door as unknown as { extRequests: { register(ext: string, name: string, handler: (args: unknown, ctx: { client?: string }) => unknown): unknown } }).extRequests
+    for (const name of ['ask:items', 'ask:answer']) core.register('core', name, (_args, ctx) => { calls.push({ ext: 'core', name, client: ctx.client }); return { ext: 'core', name } })
     daemon = await startDaemon({ home, pipe, memoryIntervalMs: 0, door, log: (m) => logs.push(m) })
     host.emitStarted()
     setPortalCredential(home, cred)
@@ -90,13 +95,13 @@ describe('tetherd: the reach of the remote client (B-8)', () => {
   test('a pair outside the reach is refused, its handler never runs, and the pipe stays up', async () => {
     calls.length = 0
     const from = logs.length
-    for (const [ext, name] of [['channels', 'leave'], ['channels', 'members'], ['regency', 'act.take'], ['regency', 'tree.publish'], ['remote', 'device.revoke'], [MARKER, MARKER], ['channels', 7], [undefined, 'marks'], ['channels', '__proto__']] as const)
+    for (const [ext, name] of [['channels', 'leave'], ['channels', 'reserve'], ['regency', 'act.take'], ['regency', 'tree.publish'], ['remote', 'device.revoke'], [MARKER, MARKER], ['channels', 7], [undefined, 'marks'], ['channels', '__proto__']] as const)
       await assert.rejects(remote.request({ t: 'ext-request', ext, name, args: { text: MARKER } } as never), denied, `${String(ext)} ${String(name)}`)
     assert.deepEqual(calls, [], 'no handler ran')
     assert.ok(Array.isArray((await remote.request({ t: 'list' })).slots), 'the same connection still answers')
     const lines = logs.slice(from)
     assert.equal(lines.filter((l) => l === 'remote client: an ext-request outside its reach refused').length, 9, lines.join('\n'))
-    assert.equal(lines.some((l) => l.includes(MARKER) || /leave|members|act\.take|tree\.publish|device\.revoke/.test(l)), false, 'the log names no extension, request nor argument')
+    assert.equal(lines.some((l) => l.includes(MARKER) || /leave|reserve|act\.take|tree\.publish|device\.revoke/.test(l)), false, 'the log names no extension, request nor argument')
   })
 
   test("RR6 6.4 canaries: a process's record is read only; its two messages carry a name and nothing else, and no write type opens", async () => {
