@@ -11,7 +11,6 @@ import { identityView } from '../../../app/renderer/agent-identity.ts'
 import { engineOf } from '../../../app/renderer/agent-ui.ts'
 import { formatAgo } from '../../../app/renderer/sessions-rules.ts'
 import { createChannelViews } from '../../../extensions/channels/renderer/channel-pane.ts'
-import { closeUserCard } from '../../../extensions/channels/renderer/user-card.ts'
 import { regencyModelOf, type Target, type TreeDeskRow, type TreePaneRow } from '../../../extensions/regency/model.ts'
 import { glyph as paneGlyph, paneStateOf } from '../../../extensions/regency/renderer/columns.ts'
 import { PANE_STATE_TEXT, paneStateOf as paneStateOfFacts } from '../../../app/shared/pane-state.ts'
@@ -728,7 +727,7 @@ export function mountRegency(root: HTMLElement, o: RegencyOptions): RemoteRegenc
         house.openViews.add(channelId)
         // The speeches on their way, the draft and the counter of the box, around the app's own box.
         const extra = talk ? mountTalkView({ element: view.element, channelId, talker: talk, phone: () => tier === 'mobile' }) : undefined
-        return { ...view, dispose: () => { closeUserCard(); extra?.dispose(); menu.close(); house.openViews.delete(channelId); view.dispose() } }
+        return { ...view, dispose: () => { extra?.dispose(); menu.close(); house.openViews.delete(channelId); view.dispose() } }
       },
       quick: { open: t => look(t, card), toggle: t => look(t, card, true), shown: () => card.shown(), close: () => card.close() },
       visible: () => !stage.hidden,

@@ -1,9 +1,15 @@
-// Who a user is, as the channels show it (the type and the id beside the name), and its card as the box reads and writes it
-// (user-card.ts). A card is what somebody else wrote: here it is only sorted, never trusted. Pure: no DOM, no daemon.
+// Who a user is, as the channels show it (the type and the id beside the name), and the rules of its card.
+// A card is what somebody else wrote: here it is only sorted, never trusted. Pure: no DOM, no daemon.
 import type { Card } from '../../../src/daemon/users/card.ts'
 import type { UserType } from '../../../src/daemon/users/identity.ts'
 
 export type { Card }
+
+/** The core's request on cards (`user-card`), which is where the screen learns who the person is. */
+export interface UserCards {
+  /** The user with this id and its card; the person's own without one. */
+  card(user?: string): Promise<{ user: UserRef; card: Card }>
+}
 
 /** A user of the tether, as a line or a member says it. */
 export interface UserRef { type: UserType; id: string; name: string; /** Whose it is: an agent's alone. */ owner?: string }

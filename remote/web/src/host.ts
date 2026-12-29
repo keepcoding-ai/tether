@@ -25,7 +25,6 @@ import type { ChannelAfarHost } from './channel-afar.ts'
 import { fileRef, parseFileRef } from './file-rules.ts'
 import { remoteFiles, type RemoteFiles } from './files.ts'
 import type { ChannelHost } from '../../../extensions/channels/renderer/host.ts'
-import type { UserCards } from '../../../extensions/channels/renderer/user-card.ts'
 import type { HistoryPage, MembersAnswer } from '../../../extensions/channels/renderer/view-model.ts'
 import { regencyModelOf, stateCounts, type AgentRef, type RegencyInput, type RegencyModel, type StateCounts, type Target } from '../../../extensions/regency/model.ts'
 import type { CreateFixed } from '../../../extensions/regency/create-rules.ts'
@@ -519,31 +518,6 @@ function lineOf(l: PageLine, channelId: string, files: RemoteFiles): Line {
   }
 }
 
-const CARD_REFUSED: Partial<Record<RefusedWhy, string>> = {
-  'no-scope': 'este aparelho não lê os canais', locked: 'este aparelho está trancado', limit: 'são pedidos demais agora; tente daqui a pouco',
-  gone: 'a conexão com o computador caiu',
-}
-
-/** The cards from afar: only read. The page's policy takes no `data:` image, so an embedded one is drawn from the page's memory; an https one is asked of nobody. */
-function remoteCards(house: RemoteHouse): UserCards {
-  let drawn: string | undefined
-  return {
-    card: user => house.card(user).catch((e: unknown) => {
-      const why = refusedWhy(e)
-      // Nobody by this id: said by the code the daemon says it with on the machine (user-card.ts).
-      if (why === 'not-found') throw Object.assign(new Error(why), { code: 'bad-request' })
-      throw new Error((why && CARD_REFUSED[why]) ?? 'o computador não respondeu como esperado')
-    }),
-    picture: avatar => {
-      if (drawn) { URL.revokeObjectURL(drawn); drawn = undefined }
-      const image = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/.exec(avatar)
-      if (!image) return undefined
-      try { drawn = URL.createObjectURL(new Blob([Uint8Array.from(atob(image[2]!), c => c.charCodeAt(0))], { type: image[1]! })) } catch { /* not base64: the letter */ }
-      return drawn
-    },
-  }
-}
-
 /** What the acts of the shared screen that remain in a reading (a click on an agent's name, a link) ask of the web's shell. */
 export interface RemoteActs {
   /** The reading card of a pane or an agent, by its pane id. */
@@ -674,7 +648,7 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
     onDidChangeEmblems: listener => house.onDidChange(() => listener(undefined)),
     // The person's name in the channels, as the house says it: the lines' `to` name her by it ("para você").
     moderatorName: () => house.moderatorName(),
-    users: remoteCards(house),
+    users: { card: user => house.card(user) },
     // The files of the speeches come through the session by reference, and the box's are this page's (./files.ts).
     files,
     // Only an address of the web opens, in another tab, with no way back to this page; a place of the app has no door here.

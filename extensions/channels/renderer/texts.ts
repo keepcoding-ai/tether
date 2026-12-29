@@ -624,35 +624,6 @@ export const PANE_TEXT = {
   undoFailed: (member: string): string => `Não foi possível chamar ${member} de volta.`,
 } as const
 
-/** The card of a user (user-card.ts): how it is reached, read and, the person's own, written. */
-export const CARD_TEXT = {
-  see: 'Ver cartão',
-  open: (name: string): string => (name === 'Você' ? 'Ver o seu cartão' : `Ver o cartão de ${name}`),
-  reading: 'Lendo o cartão…',
-  none: 'Ainda não escreveu o cartão',
-  gone: 'Não está mais no tether. Isto é o que a fala guardou.',
-  failed: (why: string): string => `Não consegui ler o cartão: ${why}`,
-  owner: 'Dono',
-  avatar: 'Avatar',
-  bio: 'Bio',
-  fields: 'Propriedades',
-  close: 'Fechar',
-  edit: 'Editar',
-  save: 'Salvar',
-  saving: 'Salvando…',
-  cancel: 'Cancelar',
-  avatarHint: 'Emoji, texto curto ou endereço https://',
-  imageChosen: 'Imagem escolhida',
-  pick: 'Escolher imagem…',
-  dropAvatar: 'Tirar',
-  badImage: 'Não consegui usar essa imagem. Escolha outra.',
-  fieldName: 'Nome',
-  fieldValue: 'Valor',
-  notText: 'Este valor é um objeto ou uma lista: ele fica como está.',
-  addField: 'Acrescentar propriedade',
-  dropField: 'Tirar propriedade',
-} as const
-
 /** What ties an agent to open channels, for the Sessões menu ("membro de 2 canais"). */
 export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal' : `membro de ${n} canais`)
 
@@ -660,7 +631,7 @@ export const memberOfText = (n: number): string => (n === 1 ? 'membro de 1 canal
 export type MemberMenuEntry =
   | { heading: string }
   | 'sep'
-  | { id: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'remove' | 'give' | 'talk' | 'interrupt' | 'go' | 'peek' | 'identity' | 'copy' | 'card'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
+  | { id: 'mute' | 'unmute' | 'deafen' | 'undeafen' | 'remove' | 'give' | 'talk' | 'interrupt' | 'go' | 'peek' | 'identity' | 'copy'; icon: string; label: string; hint?: string; danger?: boolean; /** The app's preset for the member bar: the row is pinned as an icon until the person says otherwise. */ pin?: 'icon' }
 
 /** The menu of the name of an agent that is no longer a member of the channel (the author of an old speech): the core's plain name menu. */
 export { agentNameMenu }
@@ -701,7 +672,6 @@ function ownerRows(m: MemberMenuInput): MemberMenuEntry[] {
 
 /** The stable menu-row id of each row of the member's menu; mute and unmute are one toggle, so one id in both states. */
 export const MEMBER_MENU_ROW_ID: Record<Exclude<MemberMenuEntry, 'sep' | { heading: string }>['id'], string> = {
-  card: 'channels.user-card',
   talk: 'channels.talk', interrupt: 'channels.interrupt-member', give: 'channels.give-member', mute: 'channels.mute', unmute: 'channels.mute', deafen: 'channels.deafen', undeafen: 'channels.deafen', remove: 'channels.remove',
   go: 'channels.go-tab', peek: 'channels.peek-tab', identity: 'channels.identity', copy: 'channels.copy-pane-link',
 }

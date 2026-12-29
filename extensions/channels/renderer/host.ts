@@ -18,7 +18,7 @@ import type { ChannelStrip } from './embed.ts'
 import type { NotifyLevel } from './notify-rules.ts'
 import type { ViewerTexts } from './viewer.ts'
 import type { BroadcastAgent } from './broadcast-rules.ts'
-import type { UserCards } from './user-card.ts'
+import type { UserCards } from './user-rules.ts'
 import type { PairAnswer, PairCard, PairControls, PairKeys, PairPlaces } from './pair.ts'
 
 export interface HostDisposable { dispose(): void }
@@ -162,8 +162,8 @@ export interface ChannelHost {
   /** A conversation's own words (ChatWords), by its channel id. Absent, or undefined for it: a channel's. */
   words?(channelId: string): ChatWords | undefined
   /**
-   * Who the users are: the type and the id beside each name, the person's own among them, and their cards. Absent (a
-   * conversation of two): the names alone.
+   * Who the users are: the type and the id beside each name, the person's own among them. Absent (a conversation of two): the
+   * names alone.
    */
   readonly users?: UserCards
   /** What only a conversation of two has (the card, the way back, the degraded state). Absent: none. */

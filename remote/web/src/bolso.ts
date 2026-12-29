@@ -42,7 +42,6 @@ import { PROCS_TEXT, procSub } from './procs-rules.ts'
 import { mountProc } from './procs-view.ts'
 import { mountDirect, remotePairPlace, type DirectAfar, type DirectSession } from './direct-afar.ts'
 import { createPairMount, type PairMount } from '../../../extensions/channels/renderer/pair-mount.ts'
-import { closeUserCard } from '../../../extensions/channels/renderer/user-card.ts'
 import { brandMark } from './brand-mark.ts'
 import { remoteFiles } from './files.ts'
 import { EVT } from '../../../src/remote/index.ts'
@@ -654,8 +653,7 @@ export function mountBolso(root: HTMLElement, o: BolsoOptions): Bolso {
     const extra = o.talk ? mountTalkView({ element: view.element, channelId: id, talker: o.talk, phone: () => layout === 'phone' }) : undefined
     return {
       open: { kind: 'room', id }, wrap,
-      // The card of a user is over the room, and leaves with it (the way back closes the room).
-      dispose: () => { closeUserCard(); extra?.dispose(); menu.close(); kit.house.openViews.delete(id); view.dispose(); wrap.remove() },
+      dispose: () => { extra?.dispose(); menu.close(); kit.house.openViews.delete(id); view.dispose(); wrap.remove() },
     }
   }
 
