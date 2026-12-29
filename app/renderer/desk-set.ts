@@ -28,6 +28,8 @@ export interface DeskSetHost {
   onDesksChange(): void
   /** A desk is about to be shown (before anything repaints): what a native view over the old one must do first. */
   onBeforeSwitch?(): void
+  /** A desk that waited to be opened (`load` with `frontOnly`) is mounted now. */
+  onDeskMounted?(desk: Desk): void
   /** A desk became the visible one. */
   onSwitch(deskId: string): void
   /** The options to re-create a pane elsewhere (component, tab, title, params). */
@@ -47,6 +49,9 @@ interface PopupHead { back: HTMLElement; name: HTMLElement; close: PopupClose; i
 
 interface Mounted { desk: Desk; layer: HTMLElement; head?: PopupHead }
 
+/** What is known of a pane without its panel: a panel is one, and so is a pane of a desk not mounted yet. */
+export type PaneFacts = Pick<IDockviewPanel, 'id' | 'title' | 'params'>
+
 /** What an owner declares for a system desk (a desk outside the queue); the colour only tints the desk's own chrome. */
 export interface SystemDeskInfo { id: string; name: string; color?: DeskHue }
 
@@ -56,11 +61,19 @@ export interface SystemDeskInfo { id: string; name: string; color?: DeskHue }
  */
 export type DeskSetLayout = Pick<Layout, 'desks' | 'activeDesk'> & Partial<Pick<Layout, 'systemDesks' | 'deskSeq'>> & { drawers?: Record<string, SystemDeskLayout> }
 
+/** A desk of a layout as the row keeps it, but for the default mark. */
+const infoOf = (d: DeskLayout): DeskInfo => ({ id: d.id, name: d.name || d.id, color: readDeskColor(d.color), ...(d.asleep === true ? { asleep: true } : {}), ...(d.agent === true ? { agent: true } : {}) })
+
 export class DeskSet {
   private readonly container: HTMLElement
   private readonly host: DeskSetHost
   private readonly theme: DockviewTheme
   private readonly mounted = new Map<string, Mounted>()
+  /**
+   * The desks of the row, and outside it, loaded and not mounted yet: what each holds. Reading where a pane is, or what is known of it,
+   * leaves them so; asking for the desk itself or for one of its panels mounts that desk (`here`), so nothing is ever missed.
+   */
+  private readonly waiting = new Map<string, { content: DeskLayout; panes: Map<string, PaneFacts>; icon?: Node | undefined }>()
   /** Order, names and colours: the source of truth (each Desk's `meta` mirrors its entry). */
   private row: DeskInfo[] = []
   private activeId = ''
@@ -102,7 +115,39 @@ export class DeskSet {
   get active(): Desk { return (this.mounted.get(this.activeId) ?? this.mounted.values().next().value)!.desk }
   private get activeOrNone(): Desk | undefined { return (this.mounted.get(this.activeId) ?? this.mounted.values().next().value)?.desk }
 
-  desk(id: string): Desk | undefined { return this.mounted.get(id)?.desk }
+  desk(id: string): Desk | undefined { return this.here(id)?.desk }
+  /** Desk `id` is there, mounted or not. */
+  has(id: string): boolean { return this.mounted.has(id) || this.waiting.has(id) }
+  /** Desk `id` was loaded and nobody opened it yet. */
+  isWaiting(id: string): boolean { return this.waiting.has(id) }
+  /** The desks that are mounted: none is mounted for it. */
+  get mountedDesks(): Desk[] { return [...this.mounted.values()].map(m => m.desk) }
+
+  /** Desk `id` mounted, now if it was waiting. */
+  private here(id: string): Mounted | undefined {
+    const late = this.waiting.get(id)
+    if (!late) return this.mounted.get(id)
+    this.waiting.delete(id)
+    this.quietly(() => {
+      const m = this.mount(late.content)
+      m.desk.fromJSON(late.content)
+      if (late.icon) this.setPopupIcon(id, late.icon)
+      this.paint()
+      this.host.onDeskMounted?.(m.desk)
+    })
+    return this.mounted.get(id)
+  }
+
+  private wait(info: DeskInfo, content: SystemDeskLayout): void {
+    const panes = Object.values(content.frames.views).flatMap(v => Object.values(v.panels)).map((p): [string, PaneFacts] => [p.id, { id: p.id, title: p.title, params: p.params }])
+    this.waiting.set(info.id, { content: { ...deskContent(content), ...info }, panes: new Map(panes), icon: this.waiting.get(info.id)?.icon })
+  }
+
+  /** What the desks still waiting hold, as it is now (a screen afar follows the PC's). */
+  refreshWaiting(layout: DeskSetLayout): void {
+    const outside: Record<string, SystemDeskLayout> = { ...layout.systemDesks, ...layout.drawers }
+    for (const [id, { content }] of [...this.waiting]) { const now = layout.desks.find(d => d.id === id) ?? outside[id]; if (now) this.wait(infoOf(content), now) }
+  }
 
   /** The declared system desks (the extensions'), in declaration order; the drawers are not among them. */
   get systemDesks(): readonly DeskInfo[] { return [...this.system.values()].filter(d => !this.drawerIds.has(d.id)) }
@@ -152,6 +197,7 @@ export class DeskSet {
   }
 
   private quietly(run: () => void): void {
+    if (this.quiet) { run(); return }
     this.quiet = true
     try { run() } finally {
       this.quiet = false
@@ -248,6 +294,8 @@ export class DeskSet {
 
   /** The icon of popup desk `id`'s header (an agent desk's emblem, given by whoever owns the mark); undefined clears it. */
   setPopupIcon(id: string, icon: Node | undefined): void {
+    const late = this.waiting.get(id)
+    if (late) late.icon = icon
     const slot = this.mounted.get(id)?.head?.icon
     if (slot) slot.replaceChildren(...(icon ? [icon] : []))
   }
@@ -299,7 +347,7 @@ export class DeskSet {
 
   /** Shows desk `id`. Nothing in the other desks changes. */
   switchTo(id: string): void {
-    if (!this.mounted.has(id)) return
+    if (!this.here(id)) return
     this.host.onBeforeSwitch?.()
     // A popup keeps the desk the person was on below it; one popup to another keeps the same desk below (only the content changes).
     this.under = underAfterSwitch({ active: this.activeId, under: this.under }, id, d => this.isPopup(d))
@@ -329,7 +377,9 @@ export class DeskSet {
     const had = this.system.has(info.id)
     this.system.set(info.id, full)
     const m = this.mounted.get(info.id)
+    const late = this.waiting.get(info.id)
     if (m) { m.desk.meta = { ...full }; this.paintHead() }
+    else if (late) this.wait(full, late.content)
     else this.mountSystem(full)
     if (!had && this.pendingActive === info.id) this.switchTo(info.id)
     else this.host.onDesksChange()
@@ -350,7 +400,7 @@ export class DeskSet {
    * returned and kept for a later declaration; the caller keeps it in the layout file. Not declared: undefined.
    */
   undeclareSystem(id: string): SystemDeskLayout | undefined {
-    const m = this.mounted.get(id)
+    const m = this.here(id)
     if (!this.system.has(id) || this.drawerIds.has(id) || !m) return undefined
     const content: SystemDeskLayout = deskContent(m.desk.toJSON())
     if (this.activeId === id) this.switchTo(this.underDeskId ?? this.returnDeskId)
@@ -364,9 +414,10 @@ export class DeskSet {
     return content
   }
 
-  private mountSystem(info: DeskInfo): void {
-    const m = this.mount(info)
+  private mountSystem(info: DeskInfo, frontOnly = false): void {
     const saved = this.saved[info.id]
+    if (saved && frontOnly) { this.wait(info, saved); return }
+    const m = this.mount(info)
     if (saved) m.desk.fromJSON({ ...saved, ...info })
     else m.desk.fromEmpty()
     this.paint()
@@ -460,10 +511,13 @@ export class DeskSet {
     this.seq = deskSeqOf(this.row, this.seq)
     for (const d of this.row) {
       const m = this.mounted.get(d.id)
-      if (!m) this.mount(d).desk.fromEmpty()
+      const late = this.waiting.get(d.id)
+      if (late) this.wait(d, late.content)
+      else if (!m) this.mount(d).desk.fromEmpty()
       else if ((m.head !== undefined) === isCommonDesk(d)) this.reshape(d.id, m, !isCommonDesk(d))
     }
     for (const { id } of was) {
+      if (!this.inQueue(id)) this.waiting.delete(id)
       const m = this.mounted.get(id)
       if (!m || this.inQueue(id)) continue
       this.mounted.delete(id)
@@ -478,6 +532,14 @@ export class DeskSet {
 
   // ---------- panes (the surface the renderer uses) ----------
 
+  /** The panes of desk `id`, or of every desk, mounted or not: what is known of each. None is mounted for it. */
+  panesOf(id: string): PaneFacts[] { return this.mounted.get(id)?.desk.panels ?? [...(this.waiting.get(id)?.panes.values() ?? [])] }
+  get panes(): PaneFacts[] { return this.allDeskIds.flatMap(id => this.panesOf(id)) }
+  paneFacts(slotId: string): PaneFacts | undefined { return this.mountedPanel(slotId) ?? this.waiting.get(this.deskOf(slotId) ?? '')?.panes.get(slotId) }
+  /** The panel of a pane whose desk is mounted. */
+  mountedPanel(slotId: string): IDockviewPanel | undefined { const id = this.deskOf(slotId); return id !== undefined ? this.mounted.get(id)?.desk.getPanel(slotId) : undefined }
+
+  /** The panels there are: those of the mounted desks. */
   get panels(): IDockviewPanel[] {
     const out: IDockviewPanel[] = []
     for (const id of this.allDeskIds) out.push(...(this.mounted.get(id)?.desk.panels ?? []))
@@ -488,21 +550,21 @@ export class DeskSet {
 
   getPanel(slotId: string): IDockviewPanel | undefined {
     const id = this.deskOf(slotId)
-    return id !== undefined ? this.mounted.get(id)!.desk.getPanel(slotId) : undefined
+    return id !== undefined ? this.here(id)!.desk.getPanel(slotId) : undefined
   }
 
-  /** The id of the mounted desk whose frames hold the pane (desk.ts keeps which Desk holds each pane; the mounted desks are few). */
+  /** The id of the desk whose frames hold the pane (desk.ts keeps which Desk holds each pane; the mounted desks are few). */
   deskOf(slotId: string): string | undefined {
     const home = deskHolding(slotId)
-    if (!home) return undefined
-    for (const [id, m] of this.mounted) if (m.desk === home) return id
+    if (home) for (const [id, m] of this.mounted) if (m.desk === home) return id
+    if (!home) for (const [id, w] of this.waiting) if (w.panes.has(slotId)) return id
     return undefined
   }
 
   /** Beside/at the edge of `reference` in the reference's desk; without one, in the active desk. */
   addPanel(options: AddPanelOptions, target?: Target, reference?: string): IDockviewPanel {
     const deskId = (reference && this.deskOf(reference)) || this.activeId
-    return this.mounted.get(deskId)!.desk.addPanel(options, target, reference)
+    return this.here(deskId)!.desk.addPanel(options, target, reference)
   }
 
   removePanel(panel: IDockviewPanel): void {
@@ -513,7 +575,7 @@ export class DeskSet {
   /** A new pane in the place of `oldId` (Desk.replacePanel), in whichever desk holds it. */
   replacePanel(oldId: string, options: AddPanelOptions): IDockviewPanel | undefined {
     const id = this.deskOf(oldId)
-    return id ? this.mounted.get(id)!.desk.replacePanel(oldId, options) : undefined
+    return id ? this.here(id)!.desk.replacePanel(oldId, options) : undefined
   }
 
   /**
@@ -551,7 +613,7 @@ export class DeskSet {
   get frames(): Desk['frames'] { return this.active.frames }
   get frameIds(): string[] { return this.active.frameIds }
   get activeFrame(): ReturnType<Desk['frameOf']> { return this.active.activeFrame }
-  frameOf(slotId: string): ReturnType<Desk['frameOf']> { const id = this.deskOf(slotId); return id ? this.mounted.get(id)!.desk.frameOf(slotId) : undefined }
+  frameOf(slotId: string): ReturnType<Desk['frameOf']> { const id = this.deskOf(slotId); return id ? this.here(id)!.desk.frameOf(slotId) : undefined }
 
   // ---------- persistence ----------
 
@@ -561,14 +623,15 @@ export class DeskSet {
    */
   toJSON(): Pick<Layout, 'desks' | 'activeDesk' | 'systemDesks'> & { deskSeq: number; drawers: Record<string, SystemDeskLayout> } {
     const desks: DeskLayout[] = []
-    for (const info of this.row) { const m = this.mounted.get(info.id); if (m) desks.push({ ...m.desk.toJSON(), ...info }) }
+    const contentOf = (id: string): DeskLayout | undefined => this.waiting.get(id)?.content ?? this.mounted.get(id)?.desk.toJSON()
+    for (const info of this.row) { const d = contentOf(info.id); if (d) desks.push({ ...d, ...info }) }
     const systemDesks: Layout['systemDesks'] = {}
     const drawers: Record<string, SystemDeskLayout> = {}
     for (const id of this.system.keys()) {
-      const m = this.mounted.get(id)
-      if (!m) continue
-      if (this.drawerIds.has(id)) drawers[id] = deskContent(m.desk.toJSON())
-      else systemDesks[id] = deskContent(m.desk.toJSON())
+      const d = contentOf(id)
+      if (!d) continue
+      if (this.drawerIds.has(id)) drawers[id] = deskContent(d)
+      else systemDesks[id] = deskContent(d)
     }
     // A popup is never the saved active desk: the app opens on the desk below it (a drawer never was).
     const activeDesk = this.baseDeskId
@@ -578,16 +641,20 @@ export class DeskSet {
   private disposeAll(): void {
     for (const m of this.mounted.values()) this.unmount(m)
     this.mounted.clear()
+    this.waiting.clear()
     this.row = []
     this.mru = []
     this.under = undefined
     this.lastAgent = undefined
   }
 
-  /** Mounts every desk of the layout (already pruned); each desk restores loss-proof (Desk.fromJSON). The panes are told once, with all of them there. */
-  load(layout: DeskSetLayout): void { this.quietly(() => this.restore(layout)) }
+  /**
+   * Mounts every desk of the layout (already pruned); each desk restores loss-proof (Desk.fromJSON). The panes are told once,
+   * with all of them there. `frontOnly`: only the desk in front is mounted, each other one when it is opened (`waiting`).
+   */
+  load(layout: DeskSetLayout, frontOnly = false): void { this.quietly(() => this.restore(layout, frontOnly)) }
 
-  private restore(layout: DeskSetLayout): void {
+  private restore(layout: DeskSetLayout, frontOnly: boolean): void {
     this.disposeAll()
     const systemDesks = layout.systemDesks ?? {}
     this.saved = { ...systemDesks, ...layout.drawers }
@@ -597,10 +664,11 @@ export class DeskSet {
     for (const d of queueDesks(file)) {
       if (seen.has(d.id)) continue // a duplicated id would make two desks share one name: keep the first
       seen.add(d.id)
-      const info: DeskInfo = { id: d.id, name: d.name || d.id, color: readDeskColor(d.color), ...(d.asleep === true ? { asleep: true } : {}), ...(d.agent === true ? { agent: true } : {}) }
+      const info = infoOf(d)
       if (d.default === true && !marked && isCommonDesk(info)) { info.default = true; marked = true }
       this.row.push(info)
-      this.mount(info).desk.fromJSON(d)
+      if (frontOnly) this.wait(info, d)
+      else this.mount(info).desk.fromJSON(d)
     }
     // The counter survives the load (and an empty file's fresh desk): kept ids are never handed out again.
     this.seq = deskSeqOf(this.row, Math.max(this.seq, deskSeqOf([], layout.deskSeq)))
@@ -612,14 +680,15 @@ export class DeskSet {
       this.seq = seq
       this.mount(desk).desk.fromEmpty()
     }
-    for (const info of this.system.values()) this.mountSystem(info)
+    for (const info of this.system.values()) this.mountSystem(info, frontOnly)
     const resolved = resolveActiveDesk({ ...file, desks: queueDesks(file) }, new Set(this.system.keys()))
     const first = this.commonDesks[0]!.id
     // An agent desk is never the desk the app opens on: it opens over a common one.
     const active = this.isAgent(resolved) ? first : resolved
     this.pendingActive = isSystemDeskId(file, layout.activeDesk) && !this.system.has(layout.activeDesk) ? layout.activeDesk : undefined
     this.mru = [this.system.has(active) ? first : active]
-    this.activeId = this.mounted.has(active) ? active : first
+    this.activeId = this.has(active) ? active : first
+    this.here(this.activeId)
     this.paint()
     this.host.onDesksChange()
   }

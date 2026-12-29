@@ -128,7 +128,8 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
 
   const apply = (channelId: string): void => {
     const paneId = channelPaneId(channelId)
-    const open = ui.panes.find(paneId) !== undefined
+    // Where it is, before the pane itself: from afar asking for a pane mounts its desk (desk-set.ts).
+    const open = ui.panes.deskOf(paneId) !== undefined || ui.panes.find(paneId) !== undefined
     const { toMe, asks, owed } = board.sums(channelId)
     // The quiet ring and the counter on the tab are the core's marks, read from the numbers (channel-tab-rules.ts); the seal is raised below.
     const handle = seals.get(channelId)

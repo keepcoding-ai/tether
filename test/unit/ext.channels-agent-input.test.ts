@@ -43,7 +43,7 @@ function setup(o: { choice?: string; many?: string[]; pick?: string; lines?: obj
     commands: w.commands, daemon: { request }, test: { expose() {} }, toast: { show: (t: { action?: { run(): void } }) => { toasts.push(t) } },
     dialogs: { ask: async (d: { situation: string }) => { boxes.push(d.situation); return { choice: o.choice ?? 'cancel' } } },
     pick: { list: async () => { boxes.push('list'); return o.pick }, many: async () => { boxes.push('many'); return o.many }, steps: box('steps') },
-    panes: { activeId: () => undefined, find: (id: string) => (id === 'channel:c2' ? {} : undefined), personEmblem: () => undefined },
+    panes: { activeId: () => undefined, deskOf: () => undefined, find: (id: string) => (id === 'channel:c2' ? {} : undefined), personEmblem: () => undefined },
     desks: { activeId: () => 'd1', list: () => [], tree: () => ({ desks: [] }) },
     agents: { list: () => [], get: () => undefined, nameOf: (id: string) => id },
   } as unknown as TetherUi

@@ -111,7 +111,7 @@ function windowSet(agents: string[] = ['agent-1', 'agent-2']) {
   }
   for (const d of desks) mountOne(d)
   const changes = { count: 0 }
-  const set = Object.assign(Object.create(DeskSet.prototype) as object, {
+  const set = Object.assign(Object.create(DeskSet.prototype) as object, { waiting: new Map(),
     host: { popupKey: () => '', onDesksChange: () => { changes.count++ }, onSwitch: () => {} },
     mounted, drawerIds: new Set<string>(), seq: 2, saved: {}, pendingActive: undefined, under: undefined, lastAgent: undefined,
     row: desks, activeId: 'desk-1', mru: ['desk-1'], system: new Map(),

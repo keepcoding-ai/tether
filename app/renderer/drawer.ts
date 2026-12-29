@@ -33,6 +33,6 @@ export function drawerView(desks: DeskSet, id: string | (() => string) = DRAWER_
       return d
     },
     get isOpen(): boolean { return desks.activeDeskId === idNow() },
-    get mounted(): boolean { return desks.desk(idNow()) !== undefined },
+    get mounted(): boolean { return desks.has(idNow()) },
   }
 }

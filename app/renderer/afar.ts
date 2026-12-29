@@ -356,10 +356,13 @@ export class AfarScreen {
     const [, raw] = await Promise.all([this.reread(), this.deps.store.loadArrangement().catch(() => undefined)])
     this.kept = readArrangement(raw)
     this.written = JSON.stringify(this.kept)
-    const layout = this.heard && layoutOfMap(this.heard, this.kept, this.deps.wide(), this.deps.panes)
+    const layout = this.layoutNow()
     this.drawn = layout && drawnOf(this.heard!, this.deps.panes)
     return layout ?? null
   }
+
+  /** The desks last told, as a layout. */
+  layoutNow(): Layout | undefined { return this.heard && layoutOfMap(this.heard, this.kept, this.deps.wide(), this.deps.panes) }
 
   /**
    * What changed between the desks on screen and the ones last told, taken as drawn from now on; undefined when nothing did, when
