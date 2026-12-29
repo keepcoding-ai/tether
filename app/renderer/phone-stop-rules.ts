@@ -1,6 +1,6 @@
 // Stopping agents from the phone (phone-stop.ts), pure: who is listed, what each answer of the house is told as, how "Parar
-// todos" is asked for and how far it got. Stopped is who has the turn over: the house may take longer to close the entry, and an
-// entry it closed with the turn still going is not a stop.
+// todos" is asked for and how far it got. The turn being over is not a stop seen: at the deadline the house sends its key and closes
+// the turn itself, so who stopped is told apart from who was only ordered to.
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import type { Reply } from '../../src/daemon/protocol.ts'
 import type { PersonInterrupted } from '../../extensions/for-agents/daemon/interrupt-act.ts'
@@ -60,7 +60,7 @@ export interface Said { text: string; end?: true }
 
 export function interruptSaid(name: string, r: PersonInterrupted | undefined): Said {
   switch (r?.state) {
-    case 'stopped': return { text: `${name} parou.` }
+    case 'stopped': return r.proven ? { text: `${name} parou.` } : { text: `Mandei ${name} parar, mas a tela dele não confirmou.`, end: true }
     case 'not-busy': return { text: `${name} já estava parado.` }
     case 'sent': return { text: `Pedi a ${name} que parasse, mas ainda não vi parar.`, end: true }
     case 'refused':
@@ -73,12 +73,18 @@ export function interruptSaid(name: string, r: PersonInterrupted | undefined): S
 
 const LOST = 'O computador não respondeu.'
 
+/** `seen`: whether the stop was seen; absent when the answer tells nothing of it. */
+export interface InterruptSaid extends Said { seen?: boolean }
+
 /** Interrupts one agent; whatever happens there is something to say. */
-export async function interruptAgent(ask: Ask, id: string, name: string): Promise<Said> {
+export async function interruptAgent(ask: Ask, id: string, name: string): Promise<InterruptSaid> {
   try {
     const r = await ask({ t: 'ext-request', ext: 'for-agents', name: 'direct.interrupt', args: { slot: id } })
-    return r.t === 'error' ? { text: `${name}: ${r.message}` } : interruptSaid(name, (r as { result?: PersonInterrupted }).result)
-  } catch { return { text: `${LOST} Não sei se ${name} parou.` } }
+    if (r.t === 'error') return { text: `${name}: ${r.message}` }
+    const result = (r as { result?: PersonInterrupted }).result
+    const seen = result?.state === 'stopped' ? result.proven : result === undefined || (result.state === 'sent' && !result.proven) ? false : undefined
+    return { ...interruptSaid(name, result), ...(seen !== undefined ? { seen } : {}) }
+  } catch { return { text: `${LOST} Não sei se ${name} parou.`, seen: false } } // the key may have gone
 }
 
 /** Ends the agent's process; the conversation stays. */
@@ -137,15 +143,18 @@ export const hastenLabel = (n: number): string => (n === 1 ? 'Parar já o que fa
 
 /** How many of who did not stop are shown, and how many "Mostrar mais" adds. */
 export const LATE_STEP = 5
-const STOPPED_SHOWN = 5
+/** How many names each of the other two sections shows. */
+const NAMES_SHOWN = 5
 
 export const REQUEST_SENT = 'Pedido enviado, esperando o computador…'
 export const SOFTENED = 'O computador só aceitou o pedido com prazo: quem não parar em 5 minutos é interrompido.'
 export const NOT_CLOSED = 'Retomar todos aparece quando o computador fechar a parada.'
 
+export const ORDERED_NOTE = 'O computador mandou parar, mas não viu a confirmação. Quem voltar a trabalhar aparece em Ainda não pararam.'
+
 export interface LateRow { id: string; name: string; why: string }
 export interface StopProgress {
-  /** "X de N pararam", or what there is to say in its place. */
+  /** "X de N confirmaram que pararam", or what there is to say in its place. */
   title: string
   note?: string
   /** The most important first. */
@@ -155,11 +164,16 @@ export interface StopProgress {
   lateCount: number
   /** Who did not stop can be hurried, all at once. */
   hasten: boolean
-  stoppedCount: number
-  /** The last ones that stopped, the newest first. */
-  stopped: string[]
+  /** Ordered to stop, the turn over, and nobody saw the stop: how many, and the last ones, the newest first. */
+  orderedCount: number
+  ordered: string[]
+  /** Who is known to have stopped, the same way. */
+  confirmedCount: number
+  confirmed: string[]
   resume: boolean
 }
+
+type Busy = ReadonlyMap<string, { name: string; since?: number }>
 
 export interface ProgressFacts {
   batch: PauseBatch | null
@@ -168,7 +182,9 @@ export interface ProgressFacts {
   /** Of this batch: Started.softened. */
   softened: boolean
   /** Who is mid-turn, by slot, with the time the turn began (epoch ms; absent: not known). */
-  busy: ReadonlyMap<string, { name: string; since?: number }>
+  busy: Busy
+  /** StopMemory.confirmed, brought up to date with these same facts. */
+  confirmed: ReadonlySet<string>
   nameOf(id: string): string
   going: ReadonlySet<string>
   now: number
@@ -195,12 +211,64 @@ function lateWhy(e: PauseEntry, since: number | undefined, now: number): { rank:
 const byImportance = (a: Late, b: Late): number =>
   a.rank - b.rank || (a.since === b.since ? 0 : a.since - b.since) || a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)
 
+// ---------- who is known to have stopped ----------
+
+/** What is known of one batch's stops, dropped with it. */
+export interface StopMemory {
+  batch: string
+  confirmed: Set<string>
+  /** Whose turn was closed by a key and no stop was seen: when that turn began (epoch ms; undefined: not known). */
+  unseen: Map<string, number | undefined>
+}
+
+/** The memory of this batch: the one there is, or a new one; none without a batch. */
+export const memoryFor = (memory: StopMemory | undefined, batch: PauseBatch | null): StopMemory | undefined =>
+  !hasBatch(batch) ? undefined : memory?.batch === batch.id ? memory : { batch: batch.id, confirmed: new Set(), unseen: new Map() }
+
+/** What an individual interrupt told of a turn that began at `since`. */
+export function noteInterrupt(m: StopMemory, id: string, seen: boolean, since: number | undefined): void {
+  if (seen) { m.confirmed.add(id); m.unseen.delete(id) } else { m.confirmed.delete(id); m.unseen.set(id, since) }
+}
+
+/**
+ * At the deadline the turn is over some seconds before the entry says who closed it. The deadline is by the house's clock and
+ * `now` by the phone's: this near to it, a turn that ended is not taken as having ended on its own.
+ */
+const DEADLINE_SLACK_MS = 5000
+
+/** Brings the memory up to date with how the batch stands. */
+export function rememberStops(m: StopMemory, f: { batch: PauseBatch; busy: Busy; going: ReadonlySet<string>; now: number }): void {
+  for (const e of f.batch.entries) {
+    const id = e.slotId
+    const busy = f.busy.get(id)
+    if (busy || OUT.has(e.state)) {
+      m.confirmed.delete(id)
+      if (!busy || busy.since !== m.unseen.get(id)) m.unseen.delete(id)
+      // The house interrupts, unseen, who goes back to work after it stopped.
+      if (busy && e.state === 'stopped' && lateWhy(e, busy.since, f.now).rank === RANK.again) m.unseen.set(id, busy.since)
+      continue
+    }
+    // An interrupt on its way tells by itself whether the stop was seen.
+    if (m.confirmed.has(id) || m.unseen.has(id) || f.going.has(id)) continue
+    const own = e.state === 'stopped' ? !e.rewoken
+      : stateTone(e.state) === 'progress' && !(e.deadlineAt !== undefined && Date.parse(e.deadlineAt) - DEADLINE_SLACK_MS <= f.now)
+    if (own) m.confirmed.add(id)
+  }
+}
+
+function farTitle(confirmed: number, total: number): string {
+  if (total === 0) return 'Ninguém na parada.'
+  if (confirmed === total) return total === 1 ? 'O agente parou' : `Todos os ${total} pararam`
+  return `${confirmed} de ${total} ${confirmed === 1 || total === 1 ? 'confirmou que parou' : 'confirmaram que pararam'}`
+}
+
 export function stopProgress(f: ProgressFacts): StopProgress {
-  const none: StopProgress = { title: '', late: [], more: 0, lateCount: 0, hasten: false, stoppedCount: 0, stopped: [], resume: false }
+  const none: StopProgress = { title: '', late: [], more: 0, lateCount: 0, hasten: false, orderedCount: 0, ordered: [], confirmedCount: 0, confirmed: [], resume: false }
   if (f.waiting) return { ...none, title: REQUEST_SENT }
   const { batch } = f
   if (!hasBatch(batch)) return { ...none, title: 'Nenhuma parada em andamento.' }
   const late: Late[] = []
+  /** The turn over, seen to stop or not. */
   const stopped: PauseEntry[] = []
   const known = new Set<string>()
   const add = (id: string, name: string, since: number | undefined, x: { rank: number; why: string }): void => {
@@ -216,18 +284,20 @@ export function stopProgress(f: ProgressFacts): StopProgress {
   }
   // A pause of everybody holds who has no entry too, and it has not stopped them.
   if (batch.scope === 'all') for (const [id, b] of f.busy) if (!known.has(id)) add(id, b.name, b.since, { rank: RANK.unasked, why: 'Ainda trabalhando' })
-  const total = stopped.length + late.length
+  const confirmed = stopped.filter(e => f.confirmed.has(e.slotId))
+  const ordered = stopped.filter(e => !f.confirmed.has(e.slotId))
+  const names = (of: PauseEntry[]): string[] => of.sort((a, b) => Date.parse(b.since) - Date.parse(a.since)).slice(0, NAMES_SHOWN).map(e => f.nameOf(e.slotId))
   const resume = canResume(batch)
   const resuming = batch.state === 'resuming'
   const note = late.length > 0 ? (f.softened ? SOFTENED : undefined)
     : !resume && !resuming && stopped.some(e => stateTone(e.state) === 'progress') ? NOT_CLOSED : undefined
   return {
-    title: resuming ? 'Retomando os agentes…' : total === 0 ? 'Ninguém na parada.' : total === 1 ? `${stopped.length} de 1 parou` : `${stopped.length} de ${total} pararam`,
+    title: resuming ? 'Retomando os agentes…' : farTitle(confirmed.length, stopped.length + late.length),
     ...(note !== undefined ? { note } : {}),
     late: late.sort(byImportance).slice(0, f.limit).map(({ id, name, why }) => ({ id, name, why })), more: Math.max(0, late.length - f.limit), lateCount: late.length,
     hasten: late.length > 0 && !resuming,
-    stoppedCount: stopped.length,
-    stopped: stopped.sort((a, b) => Date.parse(b.since) - Date.parse(a.since)).slice(0, STOPPED_SHOWN).map(e => f.nameOf(e.slotId)),
+    orderedCount: ordered.length, ordered: names(ordered),
+    confirmedCount: confirmed.length, confirmed: names(confirmed),
     resume,
   }
 }

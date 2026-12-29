@@ -119,6 +119,8 @@ export interface AskEntry {
   ttlMs: number | null
   /** What is left of it; null: never expires. */
   leftMs: number | null
+  /** It came to the front of this one, which comes back into view when it leaves. */
+  over?: string
 }
 
 export interface AskState {
@@ -164,24 +166,36 @@ export function carouselLabel(state: AskState): string | undefined {
 /**
  * Takes an item in. The card in view stays in view (a new arrival never pulls it from under the person); the first one
  * becomes the visible one. An id already open is replaced in place, keeping its arrival and what is left of its time.
+ * `front`: it comes into view at once, and the card it covers comes back when it leaves ({@link removeItem}).
  */
-export function addItem(state: AskState, item: AskItem): AskState {
+export function addItem(state: AskState, item: AskItem, o: { front?: boolean } = {}): AskState {
   const ttlMs = ttlOf(item)
   const old = state.entries.find(e => e.item.id === item.id)
+  const covers = o.front && state.visibleId !== undefined && state.visibleId !== item.id
+  const over = covers ? state.visibleId : old?.over
   const entry: AskEntry = old
     ? { item, seq: old.seq, ttlMs, leftMs: ttlMs === null ? null : Math.min(ttlMs, old.leftMs ?? ttlMs) }
     : { item, seq: state.seq + 1, ttlMs, leftMs: ttlMs }
+  if (over !== undefined) entry.over = over
   const entries = orderEntries([...state.entries.filter(e => e.item.id !== item.id), entry])
-  return { entries, visibleId: state.visibleId ?? item.id, seq: old ? state.seq : state.seq + 1 }
+  return { entries, visibleId: covers ? item.id : state.visibleId ?? item.id, seq: old ? state.seq : state.seq + 1 }
 }
 
-/** Takes an item out. When it was the one in view, the one now at its place shows (the last when it was the last). */
+/**
+ * Takes an item out. When it was the one in view, the one it covered comes back; else the one now at its place shows (the last
+ * when it was the last). Whoever covered the one that left covers what that one covered.
+ */
 export function removeItem(state: AskState, id: string): AskState {
   const at = state.entries.findIndex(e => e.item.id === id)
   if (at < 0) return state
-  const entries = state.entries.filter(e => e.item.id !== id)
+  const under = state.entries[at]!.over
+  const entries = state.entries.filter(e => e.item.id !== id).map((e): AskEntry => {
+    if (e.over !== id) return e
+    const { over: _gone, ...rest } = e
+    return under !== undefined && under !== e.item.id ? { ...rest, over: under } : rest
+  })
   if (state.visibleId !== id) return { ...state, entries }
-  const next = entries[Math.min(at, entries.length - 1)]
+  const next = entries.find(e => e.item.id === under) ?? entries[Math.min(at, entries.length - 1)]
   return { ...state, entries, visibleId: next?.item.id }
 }
 

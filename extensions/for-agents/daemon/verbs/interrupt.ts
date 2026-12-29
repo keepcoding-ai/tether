@@ -22,6 +22,6 @@ export const interruptVerb: VerbDef = {
     const r = await interruptWith(deps.api, conductor, target, ctx)
     if (r.state === 'not-busy') refuse('not-busy', 'o agente não está em turno')
     touch(deps, paneId, caller.slotId, 'interrupt')
-    return ok(r.state === 'stopped' ? 'Interrompido: o agente parou.' : 'Interrupção enviada; a parada não foi confirmada.', { interrupted: true, state: r.state, proven: r.proven }, r.proven)
+    return ok(r.state === 'stopped' && r.proven ? 'Interrompido: o agente parou.' : 'Interrupção enviada; a parada não foi confirmada.', { interrupted: true, state: r.state, proven: r.proven }, r.proven)
   },
 }

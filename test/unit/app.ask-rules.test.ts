@@ -8,7 +8,7 @@ import {
 const notice = (id: string, ttlMs?: number | null): AskItem => ({ id, kind: 'notice', title: id, ...(ttlMs !== undefined ? { ttlMs } : {}) })
 const question = (id: string, extra: Partial<AskItem> = {}): AskItem => ({ id, kind: 'question', title: id, ...extra })
 const ids = (s: AskState): string[] => s.entries.map(e => e.item.id)
-const all = (...items: AskItem[]): AskState => items.reduce(addItem, emptyAskState())
+const all = (...items: AskItem[]): AskState => items.reduce((s, i) => addItem(s, i), emptyAskState())
 
 test('ask-rules: the wire names commit 2 will use', () => {
   assert.equal(ASK_ITEMS_EVENT, 'ask:items')
@@ -19,6 +19,19 @@ test('order: questions first, then notices that expire, then notices that never 
   const s = all(notice('never1', null), notice('n1'), question('q1'), notice('n2', 3000), question('q2'), notice('never2', null))
   assert.deepEqual(ids(s), ['q1', 'q2', 'n1', 'n2', 'never1', 'never2'])
   assert.equal(s.visibleId, 'never1', 'a new arrival never pulls the card in view from under the person')
+})
+
+test('front: it covers the card in view, which comes back when it leaves by its time or by hand; twice over, one at a time', () => {
+  const s = stepCarousel(all(question('q1'), question('q2'), question('q3')), 1)
+  const one = addItem(s, notice('a', 1000), { front: true })
+  assert.equal(one.visibleId, 'a')
+  assert.equal(tick(one, 1000, false).state.visibleId, 'q2')
+  assert.equal(removeItem(one, 'a').visibleId, 'q2')
+  const two = addItem(one, notice('b'), { front: true })
+  assert.equal(removeItem(two, 'b').visibleId, 'a')
+  assert.equal(removeItem(removeItem(two, 'a'), 'b').visibleId, 'q2', 'what it covered left first: the one under that')
+  assert.equal(removeItem(removeItem(one, 'q2'), 'a').visibleId, 'q3', 'the covered one is no longer open: the one at its place')
+  assert.equal(addItem(emptyAskState(), notice('a'), { front: true }).visibleId, 'a')
 })
 
 test('ttl: a notice takes 8 s by default, its own time, or never; a question never expires', () => {

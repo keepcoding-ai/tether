@@ -137,7 +137,9 @@ export function funnelView<T extends FunnelItem>(items: readonly T[], facets: re
   // What no block divides any further, or leaves out, is walked instead: nothing is out of reach.
   const divides = groups.some(g => g.blocks.some(b => b.count > 0 && b.count < held.length))
   const reached = divides && held.every(x => groups.some(g => g.blocks.some(b => wears(x, b.facet, b.id))))
-  const rows = few ? held : held.slice(0, Math.max(STEP, ask.limit))
+  // Without a cut by state, who waits is within reach of the tap on its row, up to FEW_MAX (sortItems puts them first).
+  const waiting = cuts[STATE] === undefined ? held.filter(x => x.waiting).length : 0
+  const rows = few ? held : held.slice(0, Math.max(STEP, ask.limit, Math.min(waiting, FEW_MAX)))
   return {
     kind: 'cut',
     chips: facets.flatMap(f => { const o = f.options.find(p => p.id === cuts[f.id]); return o ? [{ facet: f.id, label: o.label }] : [] }),
@@ -147,6 +149,13 @@ export function funnelView<T extends FunnelItem>(items: readonly T[], facets: re
     more: !reached && rows.length < held.length,
     asleep: cuts[STATE] === undefined ? cutItems(items, withCut(cuts, STATE, ASLEEP)).length : 0,
   }
+}
+
+/** The title over the rows of a cut. Without a cut by state, who waits leads the rows, whatever its age. */
+export function cutTitle(view: { rows: readonly FunnelItem[]; total: number; chips: readonly FunnelChip[] }): string {
+  const { rows, total } = view
+  if (!view.chips.some(c => c.facet === STATE) && rows.some(x => x.waiting)) return `Primeiro quem espera você · ${rows.length} de ${total}`
+  return rows.length === total ? `${total} ${total === 1 ? 'item' : 'itens'}` : `Os ${rows.length} mais recentes de ${total}`
 }
 
 // ---------- the desks ----------

@@ -109,6 +109,7 @@ describe('the app acts through a real House', () => {
   const sent: Sent[] = []
   let answer: (m: Sent) => Promise<Record<string, unknown>> = async () => ({ result: { state: 'done' } })
   const held: (() => void)[] = []
+  const logs: string[] = []
   let hold = false
   const request = (m: Sent): Promise<Record<string, unknown>> => {
     sent.push(m)
@@ -120,7 +121,7 @@ describe('the app acts through a real House', () => {
 
   before(async () => {
     const appActs = pipeWrites((m) => request(m as unknown as Sent), { timeoutMs: 300 })
-    bench = await startHouseBench({ origin: ORIGIN, appActs, appActTimeoutMs: 300, limits: { hsPerTicketPerMin: 1_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, appActs, appActTimeoutMs: 300, log: (m) => { logs.push(m) }, limits: { hsPerTicketPerMin: 1_000 } })
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh
   })
@@ -208,6 +209,20 @@ describe('the app acts through a real House', () => {
     assert.deepEqual(await send(OP['desks.color'], { deskId: 'desk-1', color: 'red' }), { status: RES_STATUS.failed, body: { error: 'failed' } }, 'a code outside the list')
     assert.ok(bench.audits().some((l) => l.act === 'desks.wake' && l.result === 'refused:no-app' && l.target === 'desk-2'))
     assert.equal(bench.audits().some((l) => JSON.stringify(l).includes(MARKER)), false)
+  })
+
+  test('the Regency off at the PC (`unknown-request`): the device is told `extension-off`, of an act and of a creation; the log says the way out', async () => {
+    answer = async () => { throw new DaemonError('unknown-request', `não há ${MARKER}`) }
+    logs.length = 0
+    const off = { status: RES_STATUS.failed, body: { error: 'extension-off' } }
+    assert.deepEqual(await send(OP['panes.move'], { deskId: 'desk-1', paneId: 's_1', to: 'desk-2' }), off)
+    assert.deepEqual(await send(OP['desks.hibernate'], { deskId: 'desk-7' }), off)
+    assert.deepEqual(await send(OP['create.terminal'], { deskId: 'desk-1', folder: '0123456789abcdef' }), off)
+    assert.ok(bench.audits().some((l) => l.act === 'desks.hibernate' && l.result === 'refused:extension-off' && l.target === 'desk-7'))
+    const said = logs.filter((l) => l.includes('regency'))
+    for (const op of ['panes.move', 'desks.hibernate', 'create.terminal']) assert.ok(said.some((l) => l.includes(op)), op)
+    for (const l of said) assert.match(l, /desligada.*Configurações > Extensões/)
+    assert.equal(logs.some((l) => l.includes(MARKER)), false)
   })
 
   test('a pipe that breaks once the act left, or an answer nobody can read: `unsure`, the same on every repeat, sent once', async () => {

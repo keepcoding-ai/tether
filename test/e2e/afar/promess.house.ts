@@ -14,12 +14,13 @@ import { ask, seedIssue, untilTrue } from '../boards-kit.ts'
 import { DESKS, desksShown, House } from './house.ts'
 
 export const AGENTS = 500, CHANNELS = 500, DESKS_TOTAL = 60, WAITING = 12
+// The colours are the palette's (app/shared/palette.ts HUE_NAMES): a label of any other colour is dropped on load.
 export const LABELS = [
-  { id: 'l-eletrica', name: 'Elétrica', color: 'amber', icon: 'tag' },
+  { id: 'l-eletrica', name: 'Elétrica', color: 'orange', icon: 'tag' },
   { id: 'l-hidraulica', name: 'Hidráulica', color: 'blue', icon: 'tag' },
   { id: 'l-pintura', name: 'Pintura', color: 'green', icon: 'tag' },
   { id: 'l-telhado', name: 'Telhado', color: 'red', icon: 'tag' },
-  { id: 'l-piso', name: 'Piso', color: 'violet', icon: 'tag' },
+  { id: 'l-piso', name: 'Piso', color: 'purple', icon: 'tag' },
   { id: 'l-vistoria', name: 'Vistoria', color: 'teal', icon: 'tag' },
 ]
 export const TARGET_STOP = 'Alvo de parar', TARGET_FIND = 'Achar este', ASKING_ROOM = 'sala-457', ISSUE_TITLE = 'Trocar o telhado'
@@ -58,6 +59,10 @@ export async function startBig(o: { tmp: string; env: Record<string, string> }):
     remote: true,
     env: { ...o.env, NODE_OPTIONS: `--import ${hook}` },
     prepare: async home => {
+      // Moving and hibernating from afar are done by the Regency's half in the app, which is off until the person turns it on.
+      const settings = join(home, 'settings.json'), set = JSON.parse(readFileSync(settings, 'utf8'))
+      set.extensions.enabled.push('regency')
+      writeFileSync(settings, JSON.stringify(set))
       // The store rewrites its whole index at each channel: held in memory here and written once, or the seed alone is 100 MB.
       const kept = new Map<string, string>()
       const io: typeof fsIo = {
