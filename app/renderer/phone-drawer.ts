@@ -1,7 +1,8 @@
 // The one drawer of the narrow window (narrow.ts, `body.nw`): whatever opens over the work there comes up from the bottom, above
-// the bars and below the top. A root view and at most one more over it, with "‹ Voltar". Pulling the handle up opens it whole, down
+// the bars and below the top. A root view and the ones pushed over it, each with "‹ Voltar" to the one before. Pulling the handle up opens it whole, down
 // closes it; a tap outside, Esc and the phone's back close it too. Who opens it brings the content; the look is phone-drawer.css.
 import { isAfar } from './afar.ts'
+import { FREEZES_ATTR } from './overlay-freeze.ts'
 
 export interface PhoneView {
   /** Plain text. */
@@ -19,7 +20,7 @@ export interface PhoneView {
 export interface PhoneDrawer {
   /** Opens with this view as the root; what was open closes first. `key` says who is open ("menu:…", "pad:…", "desks"). */
   open(key: string, view: PhoneView): void
-  /** A second view over the root, with "‹ Voltar". A third replaces the second. */
+  /** A view over the one in front, with "‹ Voltar" to it; each goes over the last (a pad, its menu, a submenu). */
   push(view: PhoneView): void
   back(): void
   close(): void
@@ -27,8 +28,11 @@ export interface PhoneDrawer {
   onChange(fn: () => void): { dispose(): void }
 }
 
-/** How long the drawer takes to leave (phone-drawer.css has the same time): its last view stays drawn in it until then. */
-export const DRAWER_LEAVE_MS = 200
+/** For who lends a live element to the drawer (a pad): the view stays drawn while the drawer goes down, and this says its element is free. */
+export interface LentView extends PhoneView { onLeft?(): void }
+
+/** How long the drawer takes to leave (phone-drawer.css has the same time). */
+const LEAVE_MS = 200
 /** The handle moved this much: it was pulled, not tapped. */
 const PULL_SLACK = 6
 const PULL_UP = 30
@@ -38,10 +42,12 @@ const PULL_DOWN_WHOLE = 220
 /** Inside the drawer, Esc is what these run or edit takes. */
 const ESC_OWNERS = '.xterm, .monaco-editor, .md-editor'
 
-interface Shown { view: PhoneView; element: HTMLElement }
+interface Shown { view: LentView; element: HTMLElement }
 
 class Drawer implements PhoneDrawer {
   private stack: Shown[] = []
+  /** What closed and is still drawn, on its way down. */
+  private left: Shown[] = []
   private openKey: string | undefined
   private readonly listeners = new Set<() => void>()
   private root: HTMLElement | undefined
@@ -75,6 +81,7 @@ class Drawer implements PhoneDrawer {
     this.stack = []
     this.openKey = undefined
     this.gone(old)
+    this.left.push(...old)
     this.settleLeave()
     const home = this.home()
     if (root.parentElement !== home) home.append(root)
@@ -91,10 +98,9 @@ class Drawer implements PhoneDrawer {
 
   push(view: PhoneView): void {
     if (this.openKey === undefined) { this.open('view', view); return }
-    this.gone(this.stack.splice(1))
-    for (const e of [...this.views.children]) if (e !== this.stack[0]?.element) e.remove()
-    this.stack[0]?.element.classList.add('under')
-    this.stack[0]?.element.toggleAttribute('inert', true)
+    const front = this.stack.at(-1)
+    front?.element.classList.add('under')
+    front?.element.toggleAttribute('inert', true)
     if (view.tall) this.sheet.classList.add('full')
     this.show(view)
     this.sheet.focus({ preventScroll: true })
@@ -103,9 +109,9 @@ class Drawer implements PhoneDrawer {
 
   back(): void {
     if (this.stack.length < 2) { this.close(); return }
-    const top = this.stack.splice(1)
-    for (const s of top) s.element.remove()
-    const under = this.stack[0]!
+    const top = this.stack.splice(-1)
+    this.takeOut(top)
+    const under = this.stack.at(-1)!
     under.element.classList.remove('under')
     under.element.removeAttribute('inert')
     this.sheet.setAttribute('aria-labelledby', under.element.dataset.title!)
@@ -119,13 +125,15 @@ class Drawer implements PhoneDrawer {
     const old = this.stack
     const held = this.root.contains(document.activeElement)
     this.stack = []
+    this.left.push(...old)
     this.openKey = undefined
     this.root.classList.remove('on')
-    this.leaving = window.setTimeout(() => { this.settleLeave() }, DRAWER_LEAVE_MS)
+    this.leaving = window.setTimeout(() => { this.settleLeave(); if (this.openKey === undefined) this.root?.remove() }, LEAVE_MS)
     const from = this.from
     this.from = undefined
-    // Back to where the keyboard was, but never to a field: on a phone that would bring the keys up over the work.
-    if (held && from?.isConnected && !from.closest('input, textarea, [contenteditable="true"]')) from.focus({ preventScroll: true })
+    // Back to where the keyboard was, but not to a field under a finger: that would bring the keys up over the work.
+    const field = matchMedia('(pointer: coarse)').matches && from?.matches('input, textarea, [contenteditable="true"]')
+    if (held && from?.isConnected && !field) from.focus({ preventScroll: true })
     else if (held) (document.activeElement as HTMLElement | null)?.blur()
     this.gone(old)
     this.changed()
@@ -141,11 +149,18 @@ class Drawer implements PhoneDrawer {
   /** The way down ended, or something opens before it did: the last view leaves the page. */
   private settleLeave(): void {
     clearTimeout(this.leaving)
-    this.leaving = 0
-    if (this.stack.length === 0) this.views.replaceChildren()
+    this.takeOut(this.left.splice(0))
+  }
+
+  private takeOut(views: readonly Shown[]): void {
+    for (const s of views) {
+      try { s.view.onLeft?.() } catch (err) { console.error('gaveta do celular: erro ao devolver', err) }
+      s.element.remove()
+    }
   }
 
   private changed(): void {
+    document.body.classList.toggle('pd-open', this.openKey !== undefined)
     this.keepHistory()
     for (const fn of [...this.listeners]) fn()
   }
@@ -195,6 +210,7 @@ class Drawer implements PhoneDrawer {
     if (this.root) return this.root
     const root = document.createElement('div')
     root.id = 'phone-drawer'
+    root.setAttribute(FREEZES_ATTR, '') // a native page (the browser's) would be painted over it
     const shade = document.createElement('div')
     shade.className = 'pd-shade'
     shade.addEventListener('click', ev => { ev.stopPropagation(); this.close() })
@@ -225,7 +241,8 @@ class Drawer implements PhoneDrawer {
   private escape(ev: KeyboardEvent): void {
     if (ev.key !== 'Escape' || this.openKey === undefined || ev.defaultPrevented) return
     if (this.home() !== this.root!.parentElement) return // a dialog came over it: Esc is the dialog's
-    if (document.getElementById('ctx-menu')?.checkVisibility()) return
+    const menu = document.getElementById('ctx-menu')
+    if (menu && !this.root!.contains(menu)) return // a menu drawn over the drawer
     const t = ev.target instanceof Element ? ev.target : undefined
     if (t && this.root!.contains(t) && t.closest(ESC_OWNERS)) return
     ev.preventDefault()
