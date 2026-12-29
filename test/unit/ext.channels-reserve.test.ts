@@ -36,7 +36,7 @@ describe('reserve: the pure rules', () => {
     const hers = { ...ch, owner: { kind: 'user' } } as unknown as Channel
     const open = { ...hers, reserved: undefined } as unknown as Channel
     assert.equal(reserveRefusal('a', open, []), 'not-moderator')
-    assert.equal(reserveRefusal(USER, { ...ch, reserved: undefined } as unknown as Channel, []), 'not-owner', 'in a channel of another')
+    assert.equal(reserveRefusal(USER, { ...ch, reserved: undefined } as unknown as Channel, []), undefined, 'in a channel of another too')
     assert.equal(reserveRefusal(USER, hers, []), 'already-reserved')
     assert.equal(reserveRefusal(USER, open, ['z']), 'not-member')
     assert.equal(reserveRefusal(USER, open, []), undefined, 'she alone is a reserved conversation too')

@@ -24,10 +24,10 @@ describe('deafen: the pure rules', () => {
     assert.equal(moderateRefusal('a', ch), 'deafened')
     assert.equal(moderateRefusal('c', ch), 'not-owner')
     const hers = { ...ch, owner: { kind: 'user' } } as unknown as Channel
-    assert.equal(moderateRefusal(USER, ch), 'not-owner')
+    assert.equal(moderateRefusal(USER, ch), undefined)
     assert.equal(moderateRefusal(USER, hers), undefined)
     assert.equal(deafenRefusal('a', ch, 'a'), 'not-moderator', 'never the agent itself, owner or not')
-    assert.equal(deafenRefusal(USER, ch, 'b'), 'not-owner', 'nor the person in a channel of another')
+    assert.equal(deafenRefusal(USER, ch, 'b'), undefined, 'the person, in a channel of another too')
     assert.equal(deafenRefusal(USER, hers, 'z'), 'not-member')
     assert.equal(deafenRefusal(USER, hers, 'b'), undefined)
   })
@@ -139,13 +139,13 @@ describe('deafen: the fan-out over the real store', () => {
       await assert.rejects(handlers.get('undeafen')!({ channel: obra, agent: 'A' }, { client }), (e: any) => e.code === 'not-moderator', client)
     }
     assert.ok(member('A').deafened, 'still out')
-    await assert.rejects(handlers.get('undeafen')!({ channel: obra, agent: 'A' }, { client: 'app' }), (e: any) => e.code === 'not-owner' && /só o dono do canal/.test(e.message))
-    assert.ok((await ch.give(USER, obra, USER)).ok, 'she takes the channel, and commands it')
+    assert.equal(ch.store.get(obra)!.owner.kind, 'agent', 'she calls it back with no need to take the channel')
     const r = await handlers.get('undeafen')!({ channel: obra, agent: 'A' }, { client: 'app' })
     assert.equal(r.already, false)
     assert.match(r.gap, /^\d\d:\d\d a \d\d:\d\d$/)
     disposables.forEach((d) => d.dispose())
     assert.equal(member('A').deafened, undefined)
+    assert.ok((await ch.give(USER, obra, USER)).ok)
   })
 
   test('a poll closes without the deafened one; its default to leaves it out; naming it is refused; it votes on nothing', async () => {

@@ -23,7 +23,7 @@ import { startDaemon, type Daemon } from '../../src/daemon/server.ts'
 import { createChannels, type Channels, type ChannelsApi } from '../../extensions/channels/daemon/fanout.ts'
 import { MOST_CITES, mergedNotice, returnNotice, withReplyHint } from '../../extensions/channels/daemon/notices.ts'
 import { openStore } from '../../extensions/channels/daemon/store.ts'
-import { isMember, USER } from '../../extensions/channels/rules.ts'
+import { agentOwnerOf, isMember, USER } from '../../extensions/channels/rules.ts'
 import { Recorder, removeHome, sleep, tempHome, uniquePipe, waitUntil } from './daemon.helpers.ts'
 
 const AGENT = fileURLToPath(new URL('../fixtures/channels/agent.cjs', import.meta.url))
@@ -209,7 +209,8 @@ describe('channels fan-out (H2)', () => {
     const said = await ch.say(owner, id, { body: 'ouve isto' })
     assert.ok(said.ok)
     assert.equal(said.receipts[inside], 'inside', 'muted still hears')
-    assert.deepEqual(await ch.mute(USER, id, inside), { ok: false, error: 'not-owner' }, 'nor the person, in a channel of another')
+    const again = await ch.mute(USER, id, inside)
+    assert.ok(again.ok && !again.changed, 'the person may too, in a channel of another')
     assert.deepEqual(await ch.mute(outside, id, inside), { ok: false, error: 'not-owner' })
     const un = await ch.unmute(owner, id, inside)
     assert.ok(un.ok && un.changed)
@@ -219,18 +220,30 @@ describe('channels fan-out (H2)', () => {
     await doorApi.slots.forget(stranger)
   })
 
-  test('the owner mutes and removes the person: no notice is delivered to her, speaking does not bring her in, the owner or the take does', async () => {
+  test('the owner mutes and removes the person: no notice is delivered to her, speaking does not bring her in, she comes back by herself, by the owner or by the take', async () => {
     const id = await channel(owner, 'dela')
     const isIn = (): boolean => Object.hasOwn(ch.store.get(id)!.members, USER)
     assert.deepEqual(await ch.mute(owner, id, USER), { ok: false, error: 'not-member' }, 'she never entered')
     assert.ok((await ch.say(USER, id, { body: 'entrei' })).ok)
     assert.ok((await ch.mute(owner, id, USER)).ok)
     assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'muted' })
+    assert.deepEqual(await ch.unmute(inside, id, USER), { ok: false, error: 'not-owner' })
+    const voice = await ch.unmute(USER, id, USER)
+    assert.ok(voice.ok && voice.changed, 'she gives herself her voice back')
+    assert.ok((await ch.say(USER, id, { body: 'voltei' })).ok)
+    assert.equal(agentOwnerOf(ch.store.get(id)!), owner, 'and the channel is still of its owner')
+    for (const act of ['mute', 'remove'] as const) assert.deepEqual(await ch[act](USER, id, USER), { ok: false, error: 'person' }, act)
+    assert.ok((await ch.mute(owner, id, USER)).ok)
     assert.ok((await ch.unmute(owner, id, USER)).ok)
     assert.ok((await ch.remove(owner, id, USER)).ok)
     assert.deepEqual(await ch.say(USER, id, { body: 'x' }), { ok: false, error: 'removed' })
-    assert.deepEqual(await ch.join(USER, id), { ok: false, error: 'removed' })
     assert.equal(isIn(), false)
+    const back = await ch.join(USER, id, USER)
+    assert.ok(back.ok && !back.already && isIn(), 'she comes back by herself')
+    assert.equal(ch.store.get(id)!.personRemovedBy, undefined)
+    assert.equal(agentOwnerOf(ch.store.get(id)!), owner)
+    assert.ok((await ch.say(USER, id, { body: 'entrei de novo' })).ok)
+    assert.ok((await ch.remove(owner, id, USER)).ok)
     assert.ok((await ch.join(owner, id, USER)).ok)
     assert.ok(isIn())
     assert.deepEqual(await ch.join(owner, id, USER), { ok: false, error: 'bad-request' }, 'only one that was removed')

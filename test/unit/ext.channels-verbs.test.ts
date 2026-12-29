@@ -322,9 +322,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     await waitUntil(() => sent.filter((s) => s.slotId === B && s.room === 'depois').length >= 2, 10_000, 'the next line by the new room')
     assert.ok(sent.filter((s) => s.slotId === B).every((s) => s.room !== 'antes' || !s.body.includes('oi no nome novo')), 'never by the old room')
 
-    // The person renames once the channel is hers.
-    assert.deepEqual(await ch.rename(USER, id, 'terceiro'), { ok: false, error: 'not-owner' })
-    assert.ok((await ch.give(USER, id, USER)).ok)
+    // The person renames a channel of another.
     const byUser = await ch.rename(USER, id, 'terceiro')
     assert.ok(byUser.ok && byUser.changed && byUser.was === 'depois')
     assert.equal(byUser.line!.body, '#depois agora é #terceiro, por usuário')
@@ -334,7 +332,7 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
 
     // On disk: a store opened again has the new name.
     assert.equal((await openStore(fsIo, home)).get(id)!.name, 'terceiro')
-    assert.ok((await ch.give(USER, id, A)).ok)
+    assert.equal(ch.store.get(id)!.owner.kind, 'agent', 'and it is still of its owner')
 
     assert.equal((await call(A, 'close', { canal: id })).isError, undefined)
     assert.equal(codeOf(await call(A, 'rename', { canal: id, name: 'quarto' })), 'closed')
@@ -374,9 +372,11 @@ describe('channels verbs (H3a: list, create, members, read, close, reopen)', () 
     assert.equal((await openStore(fsIo, home)).get(id)!.owner.kind, 'agent')
     assert.equal((await call(A, 'close', { canal: id })).isError, undefined)
     assert.equal(codeOf(await call(A, 'give', { canal: id, to: B })), 'closed')
-    // The person takes the closed channel of another: it stays closed, and she reopens it as its owner.
+    // The person reopens a channel of another. Taken closed, it stays closed until she reopens it.
     assert.deepEqual(await ch.give(USER, id, B), { ok: false, error: 'closed' })
-    assert.deepEqual(await ch.reopen(USER, id), { ok: false, error: 'not-owner' })
+    assert.ok((await ch.reopen(USER, id)).ok)
+    assert.deepEqual(await ch.give(USER, id, B), { ok: false, error: 'not-owner' }, 'giving it to another is still its owner\'s')
+    assert.ok((await ch.close(USER, id)).ok)
     const taken = await ch.give(USER, id, USER)
     assert.ok(taken.ok && taken.changed && taken.channel.closed)
     assert.ok((await ch.reopen(USER, id)).ok)

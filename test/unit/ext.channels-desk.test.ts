@@ -88,11 +88,11 @@ describe('the desk channel (F1)', () => {
       slots: doorApi.slots, attention: doorApi.attention, delivery: doorApi.delivery,
       events: { emit: (name, payload) => { if (name === 'line') lines.push(JSON.parse(JSON.stringify(payload)) as LineEvent) } }, settings: { get: () => undefined }, log: (m) => logs.push(m),
     }
-    ch = createChannels(api, await openStore(fsIo, home))
+    feed = createDeskOwnerFeed()
+    ch = createChannels(api, await openStore(fsIo, home), undefined, undefined, feed)
     // The desk channel sees the store through a counter: it proves which channels it looks at.
     const real = ch.store
     store = { ...real, get: (id) => { asked.add(id); return real.get(id) }, channels: () => { listed++; return real.channels() } }
-    feed = createDeskOwnerFeed()
     bind()
     rewire()
   })
@@ -467,6 +467,28 @@ describe('the desk channel (F1)', () => {
     for (const id of [sleeps, rests]) await doorApi.delivery.deliver(id, { kind: 'notice', from: { name: 'tether', id: 'tether', role: 'system' }, body: 'contraprova' })
     await waitUntil(() => about(rests).some((l) => l.includes('retomada')), 10_000, 'the delivery resumes the suspended pane')
     assert.deepEqual(about(sleeps), [])
+  })
+
+  test('the owner of the desk commands its channel when the channel is of another, and no common channel; without the desk, nothing', async () => {
+    const a = await running('mesa-a')
+    const b = await running('mesa-b')
+    desks.d22 = deskOf('d22', 'Comando', [a, b])
+    await sendMap()
+    await give('d22', a)
+    await said('#comando-desk nasceu com a mesa · owner: mesa-a', 'd22')
+    const id = deskChannelId('d22')
+    await until('both in', (c) => isMember(c!, a) && isMember(c!, b), 'd22')
+    assert.ok((await ch.store.setOwner(id, { kind: 'agent', id: b, name: 'mesa-b' })).ok)
+    assert.equal(agentOwnerOf(channelOf('d22')!), b)
+    const muted = await ch.mute(a, id, b)
+    assert.ok(muted.ok && muted.changed)
+    assert.ok((await ch.unmute(a, id, b)).ok)
+    const common = await ch.create(b, { name: 'fora-da-mesa' })
+    assert.ok(common.ok)
+    assert.ok((await ch.join(a, common.channel.id)).ok)
+    assert.deepEqual(await ch.quiet(a, common.channel.id, true), { ok: false, error: 'not-owner' })
+    await forAgents.objects.set('desk', 'd22', 'owner', { owner: a, since: new Date().toISOString(), givenBy: 'user', ended: { at: new Date().toISOString(), name: 'mesa-a' } })
+    assert.deepEqual(await ch.mute(a, id, b), { ok: false, error: 'not-owner' }, 'the desk has no live owner')
   })
 
   test('the desk channel renamed by its owner keeps the new name through the desk renamed, another owner, closed and reopened, and the tetherd restarted', async () => {

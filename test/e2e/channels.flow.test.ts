@@ -430,8 +430,9 @@ test('channels flow: create, join, say, many channels, mute, remove, close, reop
   assert.ok(closedHistory.lines.some((l: { body: string }) => l.body === 'aqui eu posso.'))
   assert.ok((await rig.cli(C, 'read', REVISAO)).ok, 'by the CLI too, by id')
   await rejectsWith(rig.ask('say', { channel: REVISAO, text: 'nada' }), 'closed')
-  await rejectsWith(rig.ask('reopen', { channel: REVISAO }), 'not-owner')
-  assert.ok((await rig.cli(A, 'reopen', REVISAO)).ok, 'only the owner reopens it, by id')
+  await rig.ask('reopen', { channel: REVISAO }) // the person, in a channel of another
+  assert.equal((await rig.cli(A, 'close', 'revisao')).ok, true)
+  assert.ok((await rig.cli(A, 'reopen', REVISAO)).ok, 'and the owner, by id')
   assert.ok((await rig.ask('list')).channels.some((c: { id: string }) => c.id === REVISAO), 'open again for the person')
   assert.ok((await rig.cli(A, 'say', 'revisao', 'Reaberto.')).ok)
   assert.equal((await rig.cli(A, 'close', 'revisao')).ok, true)

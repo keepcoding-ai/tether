@@ -16,7 +16,7 @@ describe('share: the pure rule', () => {
   test('only the person, with a member, a stretch of lines that exist, on an open channel', () => {
     assert.equal(shareRefusal(USER, ch, 'a', 2, 3, 5), undefined)
     assert.equal(shareRefusal('a', ch, 'a', 2, 3, 5), 'not-moderator')
-    assert.equal(shareRefusal(USER, { ...ch, owner: { kind: 'agent', id: 'a', name: 'alfa' } } as Channel, 'a', 2, 3, 5), 'not-owner')
+    assert.equal(shareRefusal(USER, { ...ch, owner: { kind: 'agent', id: 'a', name: 'alfa' } } as Channel, 'a', 2, 3, 5), undefined, 'in a channel of another too')
     assert.equal(shareRefusal(USER, ch, 'z', 2, 3, 5), 'not-member')
     assert.equal(shareRefusal(USER, ch, 'a', 0, 3, 5), 'unknown-line')
     assert.equal(shareRefusal(USER, ch, 'a', 4, 3, 5), 'unknown-line')
