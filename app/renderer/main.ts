@@ -164,7 +164,7 @@ import { offersStopNow, withStopRow } from './phone-stop-rules.ts'
 import { afarPins, windowPins } from './phone-pins.ts'
 import { PcActs } from './afar-acts.ts'
 import { seenName } from '../../src/remote/app-acts.ts'
-import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, personIsHere, WIDE_PX } from './afar.ts'
+import { AfarScreen, afarPaneLayout, afarStore, afarWhyOf, desksAreThePcs, isAfar, painted, personIsHere, WIDE_PX } from './afar.ts'
 import { extensions } from '../../extensions/index.renderer.ts'
 import { beingIdentity, onDidChangeBeings } from '../../extensions/for-agents/renderer/owner-name.ts'
 import { isBeingId } from '../../src/being-id.ts'
@@ -4567,6 +4567,8 @@ async function onConnection(state: ConnectionState): Promise<void> {
   void readPause()
   await refreshSlots()
   if (afar && !afar.drawing) { layoutRestored = false; geometry = undefined } // the desks did not come on an earlier connection
+  // How many wait for the person is known: on a phone she sees it before the desks, which take the page whole while they mount.
+  if (afar && !layoutRestored) { narrow?.refresh(); await painted() }
   if (!layoutRestored) {
     await restoreLayout()
     daemonIsReady = true

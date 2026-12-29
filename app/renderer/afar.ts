@@ -31,6 +31,17 @@ export function personIsHere(): boolean {
   return !isAfar() || (globalThis as { navigator?: { userActivation?: { hasBeenActive: boolean } } }).navigator?.userActivation?.hasBeenActive === true
 }
 
+/** How long a page nobody sees, which has no frames, waits for one. */
+const NO_FRAME_MS = 100
+
+/** What was drawn so far is on the glass: heavy work that comes next does not hold it back. */
+export function painted(): Promise<void> {
+  return new Promise(resolve => {
+    const late = setTimeout(resolve, NO_FRAME_MS)
+    requestAnimationFrame(() => { clearTimeout(late); setTimeout(resolve, 0) }) // the frame is painted after its callbacks
+  })
+}
+
 // ---------- the arrangement ----------
 
 export const ARRANGEMENT_VERSION = 1
