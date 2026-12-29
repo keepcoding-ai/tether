@@ -331,11 +331,12 @@ test('memberAria: one sentence per row (who, role, muted, how it hears); the dot
   assert.equal(memberAria(by('codex · conferência')), 'codex · conferência, calado, não ouve agora · falas em espera')
 })
 
-test('an agent name is a tether://tab link by its pane id; the person and the tether have none', () => {
+test('an agent name is a tether://tab link by its pane id; the person, the tether and a being have none', () => {
   assert.equal(agentLinkOf('921e9d3e'), 'tether://tab/921e9d3e')
   assert.equal(agentLinkOf('user'), undefined)
   assert.equal(agentLinkOf('tether'), undefined)
   assert.equal(agentLinkOf(undefined), undefined)
+  assert.equal(agentLinkOf('being-ana'), undefined)
   const rows = rowsOf([say(1, '921e9d3e', 'Atrium', 'member', 'oi'), say(2, 'user', 'usuário', 'moderator', 'oi')])
   const says = rows.filter((r): r is SayRow => r.kind === 'say')
   assert.deepEqual(says.map(r => agentLinkOf(r.authorId)), ['tether://tab/921e9d3e', undefined])

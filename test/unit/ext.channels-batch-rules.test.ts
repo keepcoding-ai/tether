@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  OWNER_BLOCKS_REMOVE, BATCH_ICON, NOTHING_MARKED, idleBatchActions, batchActions, clickGesture, keyGesture, openTip, zoneOf, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchMember,
+  OWNER_BLOCKS_REMOVE, BATCH_ICON, NOTHING_MARKED, idleBatchActions, batchActions, clickGesture, keyGesture, zoneOf, doneText, failureText, membersHeading, removeBatchDialog, selectedLabel, undoPlan, type BatchMember,
 } from '../../extensions/channels/renderer/batch-rules.ts'
 
 const m = (id: string, o: Partial<BatchMember> = {}): BatchMember => ({ id, name: id.toUpperCase(), owner: false, muted: false, deafened: false, ...o })
@@ -139,8 +139,4 @@ test('the keyboard on the row: Space ticks, Enter opens, other keys do nothing',
   assert.equal(keyGesture('Enter', false), 'open')
   assert.equal(keyGesture('a', false), 'none')
   assert.equal(keyGesture('Tab', false), 'none')
-})
-
-test('the tip of the identity names the agent', () => {
-  assert.equal(openTip('Kai'), 'Abrir Kai')
 })
