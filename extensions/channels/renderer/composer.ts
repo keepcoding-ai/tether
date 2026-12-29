@@ -1,7 +1,7 @@
 // The speaking box of the channel's pane (slice U1b): "para [todos ▾]", a text field, Enter sends,
 // Shift+Enter breaks the line. The recipient is an address, not a lock (P8): everyone hears, `to` only marks who it speaks to.
 // The line comes back through the channel's `line` event; this file only asks `say` and keeps the text when the ask fails.
-import { identityCells } from './identity-cells.ts'
+import { identityCells, type DeclaredType } from './identity-cells.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { createSelect } from '../../../app/renderer/select-button.ts'
@@ -88,7 +88,7 @@ export interface ComposerOptions {
 }
 
 /** Who a member of the "@" list is. */
-export interface MentionWho { id: string; ident: Identity }
+export interface MentionWho { id: string; type: DeclaredType; ident: Identity }
 
 /** One row of whichever list is open: its text, the discreet mark and what goes after the mark when it is picked. */
 interface Row { label: string; mark: string; token: string; all: boolean; /** Who the member is, when the row is a member. */ who?: MentionWho }
@@ -265,7 +265,7 @@ function whoCell(who: MentionWho | undefined): HTMLElement {
   const cell = el('span', 'ch-mention-who')
   if (!who) { cell.setAttribute('aria-hidden', 'true'); return cell }
   cell.style.setProperty('--oh', String(hueOf(who.id)))
-  cell.append(...identityCells(who.id, who.ident))
+  cell.append(...identityCells(who.id, who.type, who.ident))
   return cell
 }
 

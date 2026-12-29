@@ -3,8 +3,20 @@
 import { bareMark, engineSeal } from '../../../app/renderer/agent-identity.ts'
 import type { Identity } from '../../../app/renderer/agent-identity-rules.ts'
 import { isBeingId } from '../../../src/being-id.ts'
-import { USER } from '../rules.ts'
+import { USER, type LineFrom } from '../rules.ts'
 import { glyph } from './glyphs.ts'
+
+/** What the house says someone is; undefined when it does not. */
+export type DeclaredType = LineFrom['type']
+
+/**
+ * Who someone is to the eye: the type the house declares. Without one, a being is taken for a soul and the rest for agents. A being may
+ * be an agent, so its id alone never says it is a soul (what it opens is another matter: agentLinkOf).
+ */
+export function whoIs(id: string, type: DeclaredType): 'person' | 'soul' | 'agent' {
+  if (id === USER || type === 'human') return 'person'
+  return type ?? (isBeingId(id) ? 'soul' : 'agent')
+}
 
 export interface CellOptions {
   /** The owner's ring: on an agent's engine icon, on a soul's circle. */
@@ -40,14 +52,15 @@ function markCell(ident: Identity): HTMLElement {
   return m
 }
 
-/** The cells before a name, in their order. `id`: the person's (USER), a soul's or an agent's. */
-export function identityCells(id: string, ident: Identity, opts: CellOptions = {}): HTMLElement[] {
-  if (id === USER) {
+/** The cells before a name, in their order. */
+export function identityCells(id: string, type: DeclaredType, ident: Identity, opts: CellOptions = {}): HTMLElement[] {
+  const who = whoIs(id, type)
+  if (who === 'person') {
     const me = span('ch-em me ch-round')
     me.append(glyph('user'))
     return [me]
   }
-  if (isBeingId(id)) {
+  if (who === 'soul') {
     const face = markCell(ident)
     face.classList.add('ch-round')
     if (opts.crown) face.classList.add('crown')

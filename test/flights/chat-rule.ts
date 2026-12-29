@@ -432,7 +432,7 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   await photo('1-sala-do-soul')
   if (args.hidden) {
     await askSoul(ask, herRoom)
-    await soulIsPlain(page, soulRoom, soulBeing)
+    await soulIsPlain(page, soulRoom, soulBeing, otherBeing)
     await photo('4-nome-do-soul')
     return
   }
@@ -448,23 +448,32 @@ Escreva numa sala e o soul responde. Feche a janela para terminar (ou Ctrl+C aqu
 }
 
 /**
- * A soul's identity in the speeches of a room: the circle with its emblem or letter and the name are one element, which is no button and
- * opens nothing when clicked.
+ * The identities of a being's room, each one plain element that is no button and opens nothing when clicked: a soul is a circle and
+ * its name, with no engine icon; a being that is an agent (Outra) is an icon, a square and its name.
  */
-async function soulIsPlain(page: Page, channel: string, being: string): Promise<void> {
-  const whole = page.locator(`.ch-pane[data-channel="${channel}"] .ch-msgs .ch-who > .ch-ident[data-agent="${being}"]`).first()
-  if (!check(await whole.waitFor().then(() => true, () => false), 'o nome do soul não está nas falas como um conjunto só')) return
-  const seen = await whole.evaluate(e => ({
-    parts: ['.ch-round', '.ch-author', '.ch-em'].map(s => e.querySelectorAll(s).length),
-    button: e.closest('button, a, [role="button"], [role="link"]') !== null || e.querySelector('button, a, [role="button"], [role="link"]') !== null,
-    stop: e.tabIndex >= 0, hand: getComputedStyle(e).cursor === 'pointer',
-  }))
-  check(seen.parts.join() === '1,1,0', `o conjunto do soul não é um círculo e um nome, sem ícone de motor: ${seen.parts.join(', ')}`)
-  check(!seen.button && !seen.stop && !seen.hand, `o nome do soul parece clicável: ${JSON.stringify(seen)}`)
-  await whole.locator('.ch-author').click()
+async function soulIsPlain(page: Page, channel: string, being: string, other: string): Promise<void> {
+  const pane = `.ch-pane[data-channel="${channel}"]`
+  await isPlain(page, `${pane} .ch-msgs .ch-who > .ch-ident[data-agent="${being}"]`, 'o nome do soul', { circle: 1, icon: 0, square: 0, name: 1 })
+  await isPlain(page, `${pane} .ch-mrow[data-member="${other}"] .ch-ident`, 'o nome da Outra', { circle: 0, icon: 1, square: 1, name: 1 })
+}
+
+async function isPlain(page: Page, selector: string, who: string, parts: { circle: number; icon: number; square: number; name: number }): Promise<void> {
+  const whole = page.locator(selector).first()
+  if (!check(await whole.waitFor().then(() => true, () => false), `${who} não aparece como um conjunto só`)) return
+  const seen = await whole.evaluate(e => {
+    const count = (s: string): number => e.querySelectorAll(s).length
+    return {
+      parts: { circle: count('.ch-round'), icon: count('.ch-em:not(.ch-round)'), square: count(':is(.aid-letter, .ch-emblem):not(.ch-round)'), name: count('.ch-author, .ch-oname') },
+      button: e.closest('button, a, [role="button"], [role="link"]') !== null || e.querySelector('button, a, [role="button"], [role="link"]') !== null,
+      stop: e.tabIndex >= 0, hand: getComputedStyle(e).cursor === 'pointer',
+    }
+  })
+  check(JSON.stringify(seen.parts) === JSON.stringify(parts), `${who} tem as peças ${JSON.stringify(seen.parts)}, e não ${JSON.stringify(parts)}`)
+  check(!seen.button && !seen.stop && !seen.hand, `${who} parece clicável: ${JSON.stringify(seen)}`)
+  await whole.locator('.ch-author, .ch-oname').click()
   await sleep(500)
   const opened = await page.locator('dialog[open], #peek[data-open="true"]').count()
-  check(opened === 0, 'o clique no nome do soul abriu alguma coisa')
+  check(opened === 0, `o clique em ${who} abriu alguma coisa`)
 }
 
 /** Asks the soul what it has on Wednesday and prints what it said. `cites`: what the answer must have; without it, any answer does. */
@@ -752,7 +761,7 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   const numberIn = (text: string): number => Number(/\d+/.exec(text)?.[0] ?? NaN)
   check(rows > 0 && numberIn(bar) === rows && numberIn(head) === rows, `#sala-do-soul: a lista tem ${rows} linhas, o cabeçalho diz "${bar}" e a lista diz "${head.replace(/\s+/g, ' ')}"`)
   await photo('3-sala-do-soul')
-  await soulIsPlain(page, soulRoom, soulBeing)
+  await soulIsPlain(page, soulRoom, soulBeing, otherBeing)
   await photo('5-nome-do-soul')
 }
 
