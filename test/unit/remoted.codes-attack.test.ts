@@ -152,7 +152,7 @@ describe('one code, more than one use', () => {
 })
 
 describe('who can stop the code, and who gets it', () => {
-  test('a device the person does not let use the code cannot use up the guesses of the house', async () => {
+  test('a device the person does not let use the code counts no guess and stops nobody', async () => {
     const phone = new Phone()
     const bench = await startHouseBench({ origin: ORIGIN, now: phone.now, limits: FREE })
     try {
@@ -163,11 +163,12 @@ describe('who can stop the code, and who gets it', () => {
       const s = await connect(bench, hostile.device)
       const c = await challenge(s, 'unlock')
       setWays(bench, idOf(hostile.device), ['lock'])
-      for (let i = 0; i < 2 * LIMITS.codeWrongPerHouse; i++) {
+      for (let i = 0; i < 2 * LIMITS.codeGuessWarn; i++) {
         const r = await s.request(OP.assert, {}, { actId: actId(), uvProof: await codeProof(c.uvCtr, c.chal, await phone.bad()) })
         assert.notEqual(r.status, RES_STATUS.ok)
       }
-      assert.equal(bench.codes.status().blockedUntil, undefined)
+      assert.equal(bench.asks.some((a) => a.ask === 'code-wrong'), false, 'nothing of it is counted')
+      assert.equal(bench.audits().some((l) => l.act === 'uv.code-lockout'), false)
       const g = await connect(bench, good.device)
       assert.equal((await assertCode(g, await phone.code())).status, RES_STATUS.ok)
       g.leg.close(); s.leg.close()

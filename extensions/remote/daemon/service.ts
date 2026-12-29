@@ -426,11 +426,7 @@ export class RemoteService {
     if (a.ask === 'code-spent' || a.ask === 'code-wrong') {
       if (!d || d.state !== 'active' || !waysOf(d.ways).includes('code')) throw new Error('the code is off for this device')
       if (a.ask === 'code-spent') return this.#codes.spent(a)
-      const { until, by } = a.house
-      const first = until > this.#now && this.#codes.status().blockedUntil === undefined
-      await this.#codes.wrong(a)
-      const who = first ? this.#devices.find((x) => x.deviceId === by) : undefined
-      if (first) this.#notice(`Muitos códigos errados do autenticador${who ? `, a maioria do aparelho ${this.#named(who)}` : ''}. Nenhum código é aceito até ${this.#when(until)}. Se não foi você, revogue esse aparelho em Aparelhos: o bloqueio sai com ele.`)
+      if (await this.#codes.wrong(a)) this.#notice(`Muitos códigos errados do autenticador no aparelho ${this.#named(d)}: ${LIMITS.codeGuessWarn} em 24 horas. Alguém pode estar tentando adivinhar o código por ele. Se não foi você, revogue esse aparelho em Aparelhos.`)
       return
     }
     if (a.ask === 'sign-count') {

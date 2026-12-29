@@ -350,7 +350,7 @@ export interface RemoteStatusInput {
    * no other way that can serve now; removing the key locks them, and with `removed` they are locked already. Absent from a
    * daemon of before.
    */
-  code?: { state: 'none' | 'removed' | 'on'; madeAt?: string; blockedUntil?: number; pendingUntil?: number; onlyWay: string[] }
+  code?: { state: 'none' | 'removed' | 'on'; madeAt?: string; pendingUntil?: number; onlyWay: string[] }
   /** The Keep's terms in force, for whoever reads the status outside the screen (the CLI). */
   keepTerms?: { version: number; text: string }
 }

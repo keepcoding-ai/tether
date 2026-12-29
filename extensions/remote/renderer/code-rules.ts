@@ -25,7 +25,7 @@ export interface CodeSection {
   text: string
   /** The dot's colour. */
   intent: 'ok' | 'warn' | 'off'
-  /** What needs the person: a block, the devices that are locked, a key that waits. */
+  /** What needs the person: the devices that are locked, a key that waits. */
   notes: { tone: 'warn' | 'note'; text: string }[]
   acts: { id: 'code-new' | 'code-remove'; label: string; tip: string; main: boolean }[]
 }
@@ -36,9 +36,6 @@ export function codeSection(s: ScreenStatus | undefined, now: number): CodeSecti
   if (!c) return undefined
   const names = onlyWayNames(s)
   const notes: CodeSection['notes'] = []
-  if (c.blockedUntil !== undefined && c.blockedUntil > now) {
-    notes.push({ tone: 'warn', text: `Parado ${untilWords(c.blockedUntil, now)}: chegaram códigos errados demais de longe. PIN, digital e rosto seguem valendo. Se não foi você, veja a lista de aparelhos. Uma chave nova libera na hora.` })
-  }
   if (c.state === 'removed' && names.length > 0) notes.push({ tone: 'warn', text: `${some(names, 'está trancado', 'estão trancados')}, sem ler nem escrever, até você fazer uma chave nova ou mudar como ${names.length === 1 ? 'ele libera' : 'eles liberam'} a edição.` })
   const readers = c.state === 'none' ? onlyWayNames(s, 'reads') : []
   if (readers.length > 0) notes.push({ tone: 'note', text: `${some(readers, 'espera', 'esperam')} o código: por enquanto só ${readers.length === 1 ? 'lê' : 'leem'}.` })
@@ -135,7 +132,7 @@ const STANDING_TEXT: Record<Standing, string> = {
 }
 const STALE_TEXT = 'Trancado: o que ele registrou não serve no endereço atual do app. Desconecte e adicione de novo, ou mude aqui.'
 
-export function waysSection(d: Device, c: CodeStatus | undefined, now: number): WaysSection | undefined {
+export function waysSection(d: Device, c: CodeStatus | undefined): WaysSection | undefined {
   if (!c || !d.ways) return undefined
   const ways = d.ways
   const st = standing(d, ways, c.state)
@@ -143,8 +140,7 @@ export function waysSection(d: Device, c: CodeStatus | undefined, now: number): 
     if (!ways.includes(w)) return undefined
     if (w === 'lock' && staleLock(d, ways)) return 'Não serve mais: foi registrado em outro endereço do app. Para registrar de novo, desconecte e adicione.'
     if (w === 'lock') return d.biometrics ? undefined : 'Ainda não serve: ele não registrou nenhum ao parear. Para registrar, desconecte e adicione de novo.'
-    if (c.state !== 'on') return `Ainda não serve: falta a chave. Faça em “${CODE_TITLE}”, nesta tela.`
-    return c.blockedUntil !== undefined && c.blockedUntil > now ? `Parado ${untilWords(c.blockedUntil, now)}, por códigos errados demais.` : undefined
+    return c.state !== 'on' ? `Ainda não serve: falta a chave. Faça em “${CODE_TITLE}”, nesta tela.` : undefined
   }
   return {
     standing: st, text: st === 'locked' && staleLock(d, ways) ? STALE_TEXT : STANDING_TEXT[st], summary: st === 'writes' ? 'lê e escreve' : st === 'reads' ? 'só leitura' : 'trancado',

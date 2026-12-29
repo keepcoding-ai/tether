@@ -7,13 +7,13 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { b64url, toHex, utf8 } from '../../src/remote/bytes.ts'
-import { assertionChallenge, CLOSE, PRESENCE, registrationChallenge, relyingParty, RES_STATUS } from '../../src/remote/index.ts'
+import { assertionChallenge, CLOSE, OP_CODES, PRESENCE, registrationChallenge, relyingParty, RES_STATUS } from '../../src/remote/index.ts'
 import { deviceView, parseRegistry, serializeRegistry, type DeviceEntry } from '../../extensions/remote/rules.ts'
 import { act, actId, challenge, ORIGIN, present, RP_ID, SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { until, type DeviceSession, type TestDevice } from './remoted.helpers.ts'
 
-const OP = { info: 0x0001, renew: 0x0002, challenge: 0x0003, assert: 0x0004, register: 0x0005, lock: 0x0007, list: 0x0100, watch: 0x0101, revoke: 0x0601 }
+const OP = { info: 0x0001, renew: 0x0002, challenge: 0x0003, assert: 0x0004, register: 0x0005, lock: 0x0007, ways: OP_CODES['uv.ways'], list: 0x0100, watch: 0x0101, revoke: 0x0601 }
 
 const lastAudit = (bench: HouseBench, act: string) => bench.audits().filter((l) => l.act === act).at(-1)
 
@@ -180,22 +180,32 @@ describe('presence in the portal', () => {
     s.leg.close()
   })
 
-  test('refusals by the counter do not lock out; five invalid proofs close the sessions and lock the device out for 5 min', async () => {
+  test('refusals by the counter do not count, nor proofs with no live challenge; five bad ones lock what was open and make the lock wait, and no session closes', async () => {
     const s = await connect()
+    const c = await challenge(s, 'unlock')
+    const late = await auth.assert(c.challenge, c.uvCtr, { signCount: 6 })
+    await challenge(s, 'unlock') // replaced: the proof of the first one comes late
+    for (let i = 0; i < 6; i++) {
+      assert.equal((await s.request(OP.assert, {}, { actId: actId(), uvProof: late })).status, RES_STATUS.presenceRequired)
+      assert.equal(lastAudit(bench, 'uv.assert')?.result, 'refused:challenge')
+    }
     for (let i = 0; i < 4; i++) assert.equal((await present(s, auth, 'unlock', { signCount: 3 })).status, RES_STATUS.presenceRequired)
     for (let i = 0; i < 4; i++) assert.equal((await present(s, auth, 'unlock', { signCount: 7, origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
-    assert.equal(lastAudit(bench, 'uv.lockout'), undefined, 'four counter refusals and four invalid proofs: no lockout')
+    assert.equal(lastAudit(bench, 'uv.lockout'), undefined, 'six late proofs, four counter refusals and four invalid proofs: no lockout')
     assert.equal((await present(s, auth, 'unlock', { signCount: 7 })).status, RES_STATUS.ok, 'a valid proof starts the count again')
     const other = await connect()
     for (let i = 0; i < 4; i++) assert.equal((await present(s, auth, 'unlock', { signCount: 8, origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
     assert.equal((await present(s, auth, 'unlock', { signCount: 8, origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
-    await until(() => (s.closed && other.closed) || undefined, 5_000, 'every session of the device closed')
-    assert.deepEqual([s.closed!.code, other.closed!.code], [CLOSE.limit, CLOSE.limit])
     assert.deepEqual([lastAudit(bench, 'uv.lockout')?.result, lastAudit(bench, 'uv.lockout')?.deviceId], ['locked', id])
-    const back = await connect()
-    assert.equal(back.info!.presence, PRESENCE.locked, 'the lockout dropped the unlock')
-    assert.equal((await back.request(OP.challenge, { purpose: 'unlock' })).status, RES_STATUS.limit, 'locked out')
-    back.leg.close()
+    for (const x of [s, other]) assert.equal((await x.request(OP.info)).body.presence, PRESENCE.locked, 'the unlock dropped, and the session answers')
+    const { retryAt } = ((await s.request(OP.ways)).body as { lock: { retryAt?: number } }).lock
+    const left = retryAt! * 1000 - Date.now()
+    assert.ok(left > 25_000 && left <= 31_000, `${left}`)
+    assert.equal((await present(other, auth, 'unlock', { signCount: 9 })).status, RES_STATUS.limit, 'a good proof meets the wait, after its challenge was given')
+    assert.equal(lastAudit(bench, 'uv.assert')?.result, 'refused:locked-out')
+    assert.deepEqual([s.closed, other.closed], [undefined, undefined])
+    s.leg.close()
+    other.leg.close()
   })
 })
 

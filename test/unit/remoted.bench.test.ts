@@ -216,16 +216,21 @@ describe('remote portal on the bench (RR1.3)', () => {
     assert.equal((await session.request(OP.info)).status, RES_STATUS.ok)
   })
 
-  test('the fourth session of one device is refused (SESSIONS_PER_DEVICE) [62]', async () => {
+  test('the fourth session of one device takes the place of its stalest: never more than SESSIONS_PER_DEVICE [62]', async () => {
     // The sessions closed by earlier tests must be gone from the house's count first (a ROUTE_CLOSE travels).
     for (let i = 0; i < 100 && (await ext(cli, 'remote.status')).sessions !== 1; i++) await new Promise((r) => setTimeout(r, 50))
     assert.equal((await ext(cli, 'remote.status')).sessions, 1)
     const two = await device.connect()
     const three = await device.connect()
     assert.ok(!('failed' in two) && !('failed' in three))
-    assert.deepEqual(await device.connect(), { failed: 'hs-fail' })
-    ;(two as DeviceSession).leg.close()
+    assert.equal((await session.request(OP.info)).status, RES_STATUS.ok)
+    const four = await device.connect()
+    assert.ok(!('failed' in four), JSON.stringify(four))
+    await until(() => (two as DeviceSession).closed, 5_000, 'the one with the oldest request yields')
+    assert.deepEqual([(two as DeviceSession).closed, session.closed], [{ by: 'peer', code: 0x03 }, undefined])
+    assert.equal((await ext(cli, 'remote.status')).sessions, 3)
     ;(three as DeviceSession).leg.close()
+    ;(four as DeviceSession).leg.close()
   })
 
   test('revocation from the CLI: the live session falls in under a second with CLOSE(0x04), the next admission gets R_FAIL [37]', async () => {

@@ -29,6 +29,12 @@ describe('the limits that already existed keep their values and live in one plac
     assert.ok(Object.isFrozen(LIMITS))
   })
 
+  test('the waits of wrong proofs are per device and way, and short; the house has none', () => {
+    assert.deepEqual([LIMITS.uvWrongMax, LIMITS.uvWaitMs, LIMITS.uvWaitMaxMs, LIMITS.codeGuessWarn, LIMITS.codeWrongWindowMs], [5, 30_000, 5 * 60_000, 10, 24 * 3600_000])
+    assert.ok(LIMITS.codeWrongKept <= 1000, 'the file refuses more')
+    assert.deepEqual(Object.keys(LIMITS).filter((k) => /PerHouse$|^codeBlock/.test(k) && /code/i.test(k)), [])
+  })
+
   test('the house declares no limit of its own', () => {
     const src = readFileSync(join(ROOT, 'src', 'remoted', 'house.ts'), 'utf8')
     assert.doesNotMatch(src, /\bconst (HS_PER_TICKET_PER_MIN|HS_PENDING_MAX|HS_RATE_DENY_S|INFLIGHT_MAX|SESSIONS_MAX|ROUTE_QUEUE_MAX)\b/)

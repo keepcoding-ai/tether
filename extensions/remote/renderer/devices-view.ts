@@ -505,7 +505,7 @@ export class DevicesView {
   private waysOf(device: string): ReturnType<typeof waysSection> {
     const s = this.host.status()
     const d = s?.devices.find(x => x.id === device)
-    return d && waysSection(d, s?.code, this.host.now())
+    return d && waysSection(d, s?.code)
   }
 
   /** "Como libera a edição": one switch per way, why a way on does not serve yet, and what it all means for this device. */

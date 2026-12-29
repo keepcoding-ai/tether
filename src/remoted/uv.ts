@@ -1,17 +1,16 @@
 // The presence of one device in the portal's memory (fio-spec 6.2, 7.3, 7.4): destrancado, the elevation window, the
-// lockout after invalid assertions, and the serial lane that verifies and stores one assertion of the device at a time.
-// It lives per device (deviceId), never per session: a reconnection neither unlocks nor renews a deadline, because the
+// wait of each way after wrong proofs in a row, and the serial lane that verifies and stores one proof of the device at a
+// time. The two ways count apart: wrong codes never delay the device's own lock, nor the other way round. It lives per device (deviceId), never per session: a reconnection neither unlocks nor renews a deadline, because the
 // handshake proves the browser, not the person. A portal restart forgets it all (the window ends at restart, 6.2), but the
-// invalid proofs written with a wrong code (./codes.ts): a new portal starts from them.
+// wrong codes, which are on the disk (./codes.ts): a new portal starts from them.
 // What opened it is kept too (the device's own lock or a code): the person may take a way from the device, and what that way
 // opened closes with it.
 // The clock is the portal's: every expiry is computed against `nowMs` when the state is read. Pure: no node:*.
 import { ABS_LOCK_MS, ELEV_WINDOW_S, IDLE_LOCK_MS, PRESENCE, UV_CHALLENGE_TTL_MS, type Presence, type Way } from '../remote/index.ts'
+import { LIMITS, type Limits } from './limits.ts'
 import type { DeviceTries } from './totpfile.ts'
 
-/** Invalid assertions that lock the device out (spec 7.4 point 6), and for how long. */
-export const UV_INVALID_MAX = 5
-export const UV_LOCKOUT_MS = 5 * 60_000
+const noTries = (): Record<Way, DeviceTries> => ({ lock: { wrong: 0, until: 0 }, code: { wrong: 0, until: 0 } })
 
 /** A refusal by the signature counter is not an attack on the proof: it gets its own audit line and does not count here. */
 export type UvOutcome = 'ok' | 'invalid' | 'locked-out'
@@ -27,13 +26,15 @@ export class DevicePresence {
   /** The way of the last unlock, and the one of the window. */
   #openedBy: Way = 'lock'
   #elevatedBy: Way = 'lock'
-  #invalid = 0
-  #lockedOutUntilMs = 0
+  readonly #lim: Pick<Limits, 'uvWrongMax' | 'uvWaitMs' | 'uvWaitMaxMs'>
+  #tries = noTries()
   #tail: Promise<unknown> = Promise.resolve()
 
-  constructor(clock: PresenceClock = PRESENCE_CLOCK, before?: DeviceTries) {
+  /** `codes`: the wrong codes in a row the last portal left. */
+  constructor(clock: PresenceClock = PRESENCE_CLOCK, codes?: DeviceTries, lim: Pick<Limits, 'uvWrongMax' | 'uvWaitMs' | 'uvWaitMaxMs'> = LIMITS) {
     this.#clock = clock
-    if (before) { this.#invalid = before.wrong; this.#lockedOutUntilMs = before.until }
+    this.#lim = lim
+    if (codes) this.#tries.code = { ...codes }
   }
 
   /**
@@ -71,7 +72,7 @@ export class DevicePresence {
     this.#openedBy = by
     this.#unlockedAtMs = nowMs
     this.#lastGestureMs = nowMs
-    this.#invalid = 0
+    this.accepted()
   }
 
   /** An elevation also renews the unlock (spec 7.4 point 3). */
@@ -95,21 +96,25 @@ export class DevicePresence {
     return true
   }
 
-  /** A proof that verified: the count of invalid ones starts again. */
-  accepted(): void { this.#invalid = 0 }
+  /** A proof that verified, by either way: the counts and the waits of both are over. */
+  accepted(): void { this.#tries = noTries() }
 
-  /** One invalid assertion. The fifth locks the device out and drops its presence; the caller closes its sessions. */
-  invalid(nowMs: number): UvOutcome {
-    this.#invalid++
-    if (this.#invalid < UV_INVALID_MAX) return 'invalid'
-    this.#invalid = 0
-    this.#lockedOutUntilMs = nowMs + UV_LOCKOUT_MS
+  /** One wrong proof of `way`. From the fifth in a row on (limits.ts), that way waits and the presence drops; no session closes. */
+  invalid(way: Way, nowMs: number): UvOutcome {
+    const t = this.#tries[way]
+    t.wrong++
+    if (t.wrong < this.#lim.uvWrongMax) return 'invalid'
+    t.until = nowMs + Math.min(this.#lim.uvWaitMaxMs, this.#lim.uvWaitMs * 2 ** (t.wrong - this.#lim.uvWrongMax))
     this.lock()
     return 'locked-out'
   }
 
-  lockedOut(nowMs: number): boolean { return nowMs < this.#lockedOutUntilMs }
-  get tries(): DeviceTries { return { wrong: this.#invalid, until: this.#lockedOutUntilMs } }
+  /** Until when no proof of `way` is looked at (Unix ms), 0 when one is. */
+  waitUntil(way: Way, nowMs: number): number {
+    const { until } = this.#tries[way]
+    return until > nowMs ? until : 0
+  }
+  tries(way: Way): DeviceTries { return { ...this.#tries[way] } }
 }
 
 export type UvPurposeName = 'unlock' | 'elevate' | 'act'

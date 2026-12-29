@@ -8,13 +8,13 @@ import { PEEK_FRAME_MAX_BYTES, PEEK_RING_MAX_BYTES, PEEK_WINDOW_BYTES } from '..
 export interface Limits {
   /** Routes the relay may hold open on the house's socket (admissions, pairing and sessions together). */
   routesPerHouse: number
-  /** Live sessions of one device. */
+  /** Live sessions of one device, and its pending handshakes: over it the oldest makes room for the new one (house.ts). */
   sessionsPerDevice: number
   /** Every session of the portal, all devices together. */
   sessionsMax: number
-  /** Spec 5.8: handshakes per minute per ticketId hint. */
+  /** Spec 5.8: handshakes per minute per ticketId hint that is no live ticket of an active device. */
   hsPerTicketPerMin: number
-  /** Spec 5.8: handshakes pending in total. */
+  /** Spec 5.8: handshakes pending in total; at it, only a paired device's still enters, in the place of another. */
   hsPendingMax: number
   /** A ticketId that went over its rate stays in H_DENY this long (spec 5.8: 10 minutes). */
   hsRateDenyS: number
@@ -162,17 +162,23 @@ export interface Limits {
   relaySoftBytes: number
   relayHardBytes: number
 
-  // ---- the code of the authenticator app (src/remoted/codes.ts) ------------------------------------------------------
+  // ---- the proofs of presence (src/remoted/uv.ts, src/remoted/codes.ts) ----------------------------------------------
   /**
-   * Wrong codes of every device together within `codeWrongWindowMs` before the house looks at none for `codeBlockMs`,
-   * doubled for each block that follows another within a day, up to `codeBlockMaxMs`. Three codes in a million are good at
-   * any time (a step on each side of now), so whoever stays just under it, nine a day, has a chance in a hundred a year. The
-   * window is a day for that: with an hour, nine an hour would be one in five.
+   * Wrong proofs in a row of one way (the lock, the code) of one device before that way waits `uvWaitMs`, doubled by each
+   * further wrong one up to `uvWaitMaxMs`. The other way and the other devices never wait by it.
    */
-  codeWrongPerHouse: number
+  uvWrongMax: number
+  uvWaitMs: number
+  uvWaitMaxMs: number
+  /**
+   * Wrong codes of one device within `codeWrongWindowMs` at which the person is warned on the machine. Nothing stops by it:
+   * at one guess per `uvWaitMaxMs`, with three codes in a million good at any time, a paired device has about one chance in
+   * a thousand a day, so what ends a guesser is the revocation the warning asks for.
+   */
+  codeGuessWarn: number
   codeWrongWindowMs: number
-  codeBlockMs: number
-  codeBlockMaxMs: number
+  /** Wrong codes of the window kept on the disk, every device together; past it the oldest go. */
+  codeWrongKept: number
 }
 
 export const LIMITS: Readonly<Limits> = Object.freeze({
@@ -221,10 +227,12 @@ export const LIMITS: Readonly<Limits> = Object.freeze({
   typingAuditEveryMs: 10_000,
   relaySoftBytes: 1024 * 1024,
   relayHardBytes: 4 * 1024 * 1024,
-  codeWrongPerHouse: 10,
+  uvWrongMax: 5,
+  uvWaitMs: 30_000,
+  uvWaitMaxMs: 5 * 60_000,
+  codeGuessWarn: 10,
   codeWrongWindowMs: 24 * 3600_000,
-  codeBlockMs: 3600_000,
-  codeBlockMaxMs: 24 * 3600_000,
+  codeWrongKept: 200,
 })
 
 const WINDOW_MS = 60_000

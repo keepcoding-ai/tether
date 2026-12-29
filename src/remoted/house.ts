@@ -18,7 +18,7 @@ import {
   ActCache, ADMIT_TTL_S, CLOCK_SKEW_S, CLOSE, DENY_MAX, NOTICE, decodeOuter, decodeReq, encodeEvt, encodeOuter, encodeRes, fromB64url, fromHex,
   HousePairing, HouseHandshake, houseFingerprint, houseIdOf, issueAdmitTicket, keyIdOf, PairLockout, parseAdmitTicket,
   opByCode, opByName, parseJsonObject, parseKeyCert, PRESENCE, qrFragment, RES_STATUS, ROUTE_KIND,
-  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, IDLE_LOCK_MS, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
+  admitRenewKeyAllowed, b64url, sanitizeDeclaredName, toHex, WireError, PAIR_STATE, IDLE_LOCK_MS, HB_INTERVAL_MS, SESSIONS_PER_DEVICE, EVT, SCOPE_FAMILIES, PERSON_TAB_SCOPE, TAB_PHOTO_SCOPES,
   assertionChallenge, registrationChallenge, verifyAssertion, verifyRegistration, WEBAUTHN_LIMITS,
   type Bytes, type CloseCode, type DeviceRecord, type EvtLine, type EvtName, type HouseHsEffect, type HousePairEffect, type OpLine, type OuterFrame, type Req,
   type PresenceContext, type Presence, type RelyingParty, type ResStatus, type RoleKey, type Session, type SessionEffect,
@@ -73,12 +73,12 @@ const CHANNEL_ID = /^[\w.:-]{1,64}$/
  */
 /** `late`: the device was answered by the deadline, and this is the act's real outcome when it comes (an audit `late:<result>`). */
 /** `after`: what runs right after the answer was written to the device (a stream's first screen follows its open's answer). */
-interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; lockout?: boolean; final?: false; closeSession?: true; late?: Promise<string>; after?: () => void
+interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: string; final?: false; closeSession?: true; late?: Promise<string>; after?: () => void
   /** An accepted act of a gesture line that is not a new gesture of the person (a reopen), so the idle clock is not reset. */
   noGesture?: boolean }
 /** An act done, as the act cache keeps it: its op too, so its actId never answers for another op. */
 interface DoneAct { op: number; status: ResStatus; body: Bytes }
-type ProofVerdict = { ok: true; purpose: UvPurposeName; by: Way } | { ok: false; status: ResStatus; audit: string; lockout?: boolean; error?: ErrorCode }
+type ProofVerdict = { ok: true; purpose: UvPurposeName; by: Way } | { ok: false; status: ResStatus; audit: string; error?: ErrorCode }
 
 /** Old ticket denied this long after a renewal (spec 5.5). The limits are all in ./limits.ts. */
 export const RENEW_DENY_AFTER_MS = 60_000
@@ -236,6 +236,10 @@ interface SessionRoute {
   freshPair: boolean
   openedMs: number
   lastReqMs: number
+  /** The last frame that arrived on its route, a heartbeat included. */
+  lastFrameMs: number
+  /** Its place was given to a newer session: it is closing, and no longer counts. */
+  yielded?: true
   inflight: number
   watching: boolean
   /** The page is on the person's screen (session.visible; true until it says otherwise): no push goes to its device. */
@@ -689,11 +693,11 @@ export class House {
     this.#shots.drop(deviceId)
   }
 
-  /** `uv.ways`: what the person allows this device, what is ready of it, and until when no proof is looked at. */
+  /** `uv.ways`: what the person allows this device, what is ready of it, and until when no proof of each way is looked at. */
   #uvWays(deviceId: string): Served {
     const nowMs = this.#d.now()
     const p = this.#memOf(deviceId).presence
-    const view = waysView(waysOf(this.#devices.get(deviceId)?.ways), this.#ways(deviceId), p.lockedOut(nowMs) ? p.tries.until : 0, this.#codes.blockedUntil(nowMs))
+    const view = waysView(waysOf(this.#devices.get(deviceId)?.ways), this.#ways(deviceId), p.waitUntil('lock', nowMs), p.waitUntil('code', nowMs))
     return { status: RES_STATUS.ok, bytes: resultBody('uv.ways', view) }
   }
 
@@ -824,6 +828,7 @@ export class House {
 
   #routeOpen(route: number, kind: number, hint: Bytes): void {
     if (this.#routes.has(route)) return this.#close(route)
+    if (kind === ROUTE_KIND.admit && this.#knownHint(toHex(hint))) return this.#admitKnown(route, toHex(hint))
     if (this.#routes.size >= this.#lim.routesPerHouse) return this.#close(route)
     if (kind === ROUTE_KIND.pair) {
       if (!this.#pairing || this.#isOver(this.#pairing.view.state)) return this.#close(route)
@@ -834,7 +839,7 @@ export class House {
     // Admission: the hint (ticketId) is unauthenticated and used only for the limits of spec 5.8.
     const hintHex = toHex(hint)
     const nowMs = this.#d.now()
-    const pending = [...this.#routes.values()].filter((r) => r.kind === 'admit').length
+    const pending = this.#pendingHs().length
     const recent = (this.#hsRate.get(hintHex) ?? []).filter((t) => nowMs - t < 60_000)
     recent.push(nowMs)
     this.#hsRate.set(hintHex, recent)
@@ -850,8 +855,48 @@ export class House {
       return this.#close(route)
     }
     if (pending >= this.#lim.hsPendingMax) return this.#close(route)
-    const hs = new HouseHandshake({ kH: this.#d.keys.kH, nowMs, lookup: (id) => this.#lookup(toHex(id)) })
-    this.#routes.set(route, { kind: 'admit', route, hs, hint: hintHex })
+    this.#admit(route, hintHex)
+  }
+
+  #admit(route: number, hint: string): void {
+    const hs = new HouseHandshake({ kH: this.#d.keys.kH, nowMs: this.#d.now(), lookup: (id) => this.#lookup(toHex(id)) })
+    this.#routes.set(route, { kind: 'admit', route, hs, hint })
+  }
+
+  /** The handshakes in course, the oldest first (the order of the map). */
+  #pendingHs(): Extract<Route, { kind: 'admit' }>[] {
+    return [...this.#routes.values()].filter((r) => r.kind === 'admit')
+  }
+
+  /**
+   * The hint is a live ticket of an active device. An honest relay verified the ticket and its key before it opened the
+   * route; a hostile one can send any hint, so telling them apart gives it nothing. A comparison of strings, no crypto.
+   */
+  #knownHint(hint: string): boolean {
+    if (this.#deny.has(hint)) return false
+    const nowS = this.#d.now() / 1000
+    for (const dv of this.#devices.values()) {
+      if (dv.state === 'active' && dv.tickets.some((t) => t.ticketId === hint && t.exp > nowS)) return this.#mem.get(dv.deviceId)?.revoking !== true
+    }
+    return false
+  }
+
+  /**
+   * A paired device's admission is never paced nor denied: a dropped network reconnects many times a minute and leaves dead
+   * handshakes behind. Over `sessionsPerDevice` pending ones of its hint the oldest goes; at the ceilings of the house it
+   * takes the place of the oldest pending one, of an unknown hint first. Only sessions on every route leave it no place.
+   */
+  #admitKnown(route: number, hint: string): void {
+    const give = (r: Extract<Route, { kind: 'admit' }>): void => { this.#close(r.route); void r.hs.routeClosed() }
+    const own = this.#pendingHs().filter((r) => r.hint === hint)
+    if (own.length >= this.#lim.sessionsPerDevice) give(own[0]!)
+    const pending = this.#pendingHs()
+    if (pending.length >= this.#lim.hsPendingMax || this.#routes.size >= this.#lim.routesPerHouse) {
+      const oldest = pending.find((r) => !this.#knownHint(r.hint)) ?? pending[0]
+      if (!oldest) return this.#close(route)
+      give(oldest)
+    }
+    this.#admit(route, hint)
   }
 
   #lookup(deviceId: string): DeviceRecord | undefined {
@@ -862,7 +907,8 @@ export class House {
     const { presence, elevUntilS } = this.#devicePresence(deviceId, this.#d.now())
     return {
       pubD: fromHex(dv.pubD), revoked: mem?.revoking === true, expired: false, maxVerUsed: dv.maxVerUsed,
-      liveSessions: mem?.sessions.size ?? 0, presence, elevUntil: elevUntilS,
+      // Never at the ceiling: a device that proves itself over it yields a session of its own (#makeRoom), it is not refused.
+      liveSessions: Math.min(mem?.sessions.size ?? 0, SESSIONS_PER_DEVICE - 1), presence, elevUntil: elevUntilS,
     }
   }
 
@@ -930,7 +976,10 @@ export class House {
       const pr = this.#pairing
       if (!pr) return this.#close(route)
       this.#pairEffects(await pr.p.onFrame(route, inner, nowMs))
-    } else this.#sessionEffects(r, await r.session.receive(inner, nowMs))
+    } else {
+      r.lastFrameMs = nowMs
+      this.#sessionEffects(r, await r.session.receive(inner, nowMs))
+    }
   }
 
   #routeClosed(route: number): void {
@@ -970,7 +1019,7 @@ export class House {
       else if (e.t === 'close') { if (this.#routes.get(r.route) === r) this.#close(r.route) }
       else {
         const deviceId = toHex(e.device.deviceId)
-        if (this.#routes.get(r.route) !== r || this.#sessionCount() >= this.#lim.sessionsMax) {
+        if (this.#routes.get(r.route) !== r || !this.#makeRoom(deviceId)) {
           void e.session.close(CLOSE.limit, this.#d.now()).then((x) => this.#flush(r.route, x))
           continue
         }
@@ -983,9 +1032,52 @@ export class House {
     }
   }
 
+  /**
+   * Room for one more session of `deviceId`, which just proved itself: over `sessionsPerDevice` it yields one of its own; at
+   * `sessionsMax`, a stale one of the house goes, else one of the device that holds the most, never a device's only one.
+   * False: none can yield, and the new one is refused.
+   */
+  #makeRoom(deviceId: string): boolean {
+    const nowMs = this.#d.now()
+    const all = [...this.#routes.values()].filter((r) => r.kind === 'session').filter((s) => !s.yielded)
+    const own = all.filter((s) => s.deviceId === deviceId)
+    if (own.length >= this.#lim.sessionsPerDevice) this.#yield(this.#mostStale(own, nowMs))
+    else if (all.length >= this.#lim.sessionsMax) {
+      const stale = all.filter((s) => this.#isStale(s, nowMs))
+      const held = [...Map.groupBy(all, (s) => s.deviceId).values()].reduce((most, of) => (of.length > most.length ? of : most), [] as SessionRoute[])
+      if (stale.length > 0) this.#yield(this.#mostStale(stale, nowMs))
+      else if (held.length > 1) this.#yield(this.#mostStale(held, nowMs))
+      else return false
+    }
+    return true
+  }
+
+  /** Both ends write a PING each HB_INTERVAL: a session silent for longer is most likely a connection that fell. */
+  #isStale(s: SessionRoute, nowMs: number): boolean { return nowMs - s.lastFrameMs > HB_INTERVAL_MS }
+
+  /** The session missed the least: the longest silent among the stale, else a hidden one, else the one with the oldest request. */
+  #mostStale(of: SessionRoute[], nowMs: number): SessionRoute {
+    const least = (list: SessionRoute[], at: (s: SessionRoute) => number): SessionRoute | undefined => list.toSorted((a, b) => at(a) - at(b))[0]
+    return least(of.filter((s) => this.#isStale(s, nowMs)), (s) => s.lastFrameMs)
+      ?? least(of.filter((s) => !s.visible), (s) => s.lastReqMs)
+      ?? least(of, (s) => s.lastReqMs)!
+  }
+
+  /**
+   * CLOSE.idle: the one code after which a page waits for the person instead of dialling again (remote/web ended()), so the
+   * pages of a device never take the place of one another in a loop. Marked at once: the close is sealed asynchronously.
+   */
+  #yield(s: SessionRoute): void {
+    s.yielded = true
+    void s.session.close(CLOSE.idle, this.#d.now()).then((fx) => {
+      this.#flush(s.route, fx)
+      this.#endSession(s, 'yielded to a newer session')
+    })
+  }
+
   #adopt(route: number, session: Session, deviceId: string, freshPair: boolean): void {
     const nowMs = this.#d.now()
-    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
+    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, lastFrameMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
     this.#routes.set(route, s)
     this.#memOf(deviceId).sessions.add(s)
     this.#noteSessions()
@@ -1012,7 +1104,7 @@ export class House {
   #memOf(deviceId: string): DeviceMem {
     let m = this.#mem.get(deviceId)
     if (!m) {
-      m = { acts: new ActCache<DoneAct>({ sizeOf: (d) => d.body.length }), pending: new Map(), limiter: new DeviceLimiter(this.#lim), sessions: new Set(), revoking: false, presence: new DevicePresence(this.#clock, this.#codes.triesOf(deviceId)) }
+      m = { acts: new ActCache<DoneAct>({ sizeOf: (d) => d.body.length }), pending: new Map(), limiter: new DeviceLimiter(this.#lim), sessions: new Set(), revoking: false, presence: new DevicePresence(this.#clock, this.#codes.triesOf(deviceId), this.#lim) }
       this.#mem.set(deviceId, m)
     }
     return m
@@ -1180,10 +1272,8 @@ export class House {
     if (served.late && audited(line)) void served.late.then((r) => this.#audit(line.name, `late:${r}`, s.deviceId, served.target))
     await this.#send(s, req.reqId, status, bytes)
     served.after?.()
-    // The fifth invalid proof (spec 7.4 point 6): the answer goes, then every session of the device.
-    if (served.lockout) await this.#closeDevice(s.deviceId, CLOSE.limit)
     // A device that insists over its speech ceiling (limits.ts strikes): the answer goes, then this session, as #overRate.
-    else if (served.closeSession) this.#sessionEffects(s, await s.session.close(CLOSE.limit, this.#d.now()))
+    if (served.closeSession) this.#sessionEffects(s, await s.session.close(CLOSE.limit, this.#d.now()))
   }
 
   /** The handler of one request that passed the gate. Every body is built by the projector of its op (src/remote/projection.ts). */
@@ -1194,7 +1284,7 @@ export class House {
     if (line.presence === 'per-act') {
       const v = await this.#checkProof(s, line, req)
       // Not kept for the actId: the same act may come again with a good proof.
-      if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit, final: false, ...(v.lockout ? { lockout: true } : {}) }
+      if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit, final: false }
     }
     if (line.name === 'procs.new') return this.#procNew(s, req, body)
     if (isAfarOp(line.name)) return this.#afarServe(s, line.name, body)
@@ -2065,6 +2155,7 @@ export class House {
    * `uv.challenge { purpose, op? }`: a new counter and the one pending challenge of the session (a new one replaces it).
    * For an unlock or an elevation the answer carries the challenge; for an act only the counter, because the challenge of
    * an act is computed from the request that carries the proof, by the device before sending and by the portal on receipt.
+   * Never refused for a wait: the request does not say which way will answer, and each way waits by itself (#checkProof).
    */
   async #uvChallenge(s: SessionRoute, body: Record<string, unknown>): Promise<Served> {
     const bad: Served = { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
@@ -2074,7 +2165,6 @@ export class House {
     if (purpose === 'act' ? typeof op !== 'number' || opByCode(op)?.presence !== 'per-act' : op !== undefined) return bad
     const nowMs = this.#d.now()
     if (this.#ways(s.deviceId).length === 0) return { status: RES_STATUS.presenceRequired, bytes: emptyBody() }
-    if (this.#memOf(s.deviceId).presence.lockedOut(nowMs)) return { status: RES_STATUS.limit, bytes: emptyBody() }
     if (s.uvCtr >= 0xffffffff) return { status: RES_STATUS.failed, bytes: errorBody('refused') }
     const uvCtr = ++s.uvCtr
     s.uvPending = { uvCtr, purpose, ...(purpose === 'act' ? { op: op as number } : {}), issuedMs: nowMs }
@@ -2091,7 +2181,7 @@ export class House {
   async #uvAssert(s: SessionRoute, line: OpLine, req: Req): Promise<Served> {
     if (!req.uvProof) return { status: RES_STATUS.badRequest, bytes: errorBody('bad-request') }
     const v = await this.#checkProof(s, line, req)
-    if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit, ...(v.lockout ? { lockout: true } : {}) }
+    if (!v.ok) return { status: v.status, bytes: v.error ? errorBody(v.error) : emptyBody(), audit: v.audit }
     const p = this.#memOf(s.deviceId).presence
     const nowMs = this.#d.now()
     if (v.purpose === 'elevate') p.elevate(nowMs, v.by)
@@ -2113,7 +2203,8 @@ export class House {
   /**
    * Verifies the proof of `req` against the pending challenge of the session, which is taken here whatever follows (one
    * use). Inside the device's lane: the stored counter is compared and the new one written before the next proof of the
-   * same device is looked at. A refusal by the counter has its own line and does not count toward the lockout.
+   * same device is looked at. A refusal by the counter has its own line and does not count toward the wait, nor does a lock's
+   * proof with no live challenge to answer (a slow network): it tests nothing. A code with none counts, or it would be free.
    */
   async #checkProof(s: SessionRoute, line: OpLine, req: Req): Promise<ProofVerdict> {
     const pending = s.uvPending
@@ -2128,7 +2219,7 @@ export class House {
           deviceId: s.deviceId, presence: mem.presence, challenge, answer: proof.signature,
           allowed: () => !this.#deviceShut(s.deviceId) && this.#ways(s.deviceId).includes('code'),
         })
-        if (!v.ok && v.lockout) this.#audit('uv.lockout', 'locked', s.deviceId, line.name)
+        if (!v.ok && v.lockout) this.#lockedOut(s, line)
         return v.ok ? { ok: true, purpose: pending!.purpose, by: 'code' } : v
       }
       const cred = this.#credential(s.deviceId)
@@ -2139,35 +2230,36 @@ export class House {
       }
       // The relying party stored with the credential, which usableCredential found equal to the remote's current one.
       const rp: RelyingParty = { origin: cred.origin!, rpId: cred.rpId! }
-      if (mem.presence.lockedOut(nowMs)) return { ok: false, status: RES_STATUS.limit, audit: 'refused:locked-out' }
+      if (mem.presence.waitUntil('lock', nowMs)) return { ok: false, status: RES_STATUS.limit, audit: 'refused:locked-out' }
       const challenge = await this.#expected(s, line, req, pending, nowMs)
-      let reason = 'challenge'
-      if (challenge) {
-        const v = await verifyAssertion({ rp, challenge, proof, credential: { publicKey: fromHex(cred.publicKey), signCount: cred.signCount } })
-        if (v.ok) {
-          if (v.signCount !== cred.signCount) {
-            try { await this.#d.ask({ ask: 'sign-count', deviceId: s.deviceId, signCount: v.signCount }) } catch {
-              return { ok: false, status: RES_STATUS.failed, audit: 'failed:registry' }
-            }
-            cred.signCount = v.signCount
+      if (!challenge) return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:challenge' }
+      const v = await verifyAssertion({ rp, challenge, proof, credential: { publicKey: fromHex(cred.publicKey), signCount: cred.signCount } })
+      if (v.ok) {
+        if (v.signCount !== cred.signCount) {
+          try { await this.#d.ask({ ask: 'sign-count', deviceId: s.deviceId, signCount: v.signCount }) } catch {
+            return { ok: false, status: RES_STATUS.failed, audit: 'failed:registry' }
           }
-          // Asked again after the disk: the person may have taken the way from the device meanwhile.
-          if (!this.#credential(s.deviceId)) return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:lock-off' }
-          mem.presence.accepted()
-          return { ok: true, purpose: pending!.purpose, by: 'lock' }
+          cred.signCount = v.signCount
         }
-        if (v.reason === 'sign-count') {
-          this.#audit('uv.sign-count', 'refused', s.deviceId, line.name)
-          return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:sign-count' }
-        }
-        reason = v.reason
+        // Asked again after the disk: the person may have taken the way from the device meanwhile.
+        if (!this.#credential(s.deviceId)) return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:lock-off' }
+        mem.presence.accepted()
+        this.#codes.cleared(s.deviceId)
+        return { ok: true, purpose: pending!.purpose, by: 'lock' }
       }
-      if (mem.presence.invalid(nowMs) === 'locked-out') {
-        this.#audit('uv.lockout', 'locked', s.deviceId, line.name)
-        return { ok: false, status: RES_STATUS.presenceRequired, audit: `refused:${reason}`, lockout: true }
+      if (v.reason === 'sign-count') {
+        this.#audit('uv.sign-count', 'refused', s.deviceId, line.name)
+        return { ok: false, status: RES_STATUS.presenceRequired, audit: 'refused:sign-count' }
       }
-      return { ok: false, status: RES_STATUS.presenceRequired, audit: `refused:${reason}` }
+      if (mem.presence.invalid('lock', nowMs) === 'locked-out') this.#lockedOut(s, line)
+      return { ok: false, status: RES_STATUS.presenceRequired, audit: `refused:${v.reason}` }
     })
+  }
+
+  /** A way of the device began to wait (./uv.ts): what was open locks, in every session of it, and the sessions stay. */
+  #lockedOut(s: SessionRoute, line: OpLine): void {
+    this.#lockDevice(s.deviceId)
+    this.#audit('uv.lockout', 'locked', s.deviceId, line.name)
   }
 
   /**

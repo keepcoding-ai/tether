@@ -9,6 +9,7 @@ import { assertionChallenge, codeProof, OP_CODES, PRESENCE, RES_STATUS, type Way
 import { importTotpKey, totpCode, totpStep } from '../../src/remote/totp.ts'
 import { CodeKeyFeed } from '../../src/remoted/codes.ts'
 import { LIMITS } from '../../src/remoted/limits.ts'
+import { parseTotpFile } from '../../src/remoted/totpfile.ts'
 import { act as lockAct, actId, ORIGIN, present, registerAndUnlock, type SoftAuthenticator } from './remoted.authenticator.ts'
 import { keyOfUri } from './remote.authenticator-app.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
@@ -314,6 +315,41 @@ describe('both ways on one device', () => {
     for (const purpose of ['unlock', 'elevate']) assert.equal((await s.request(OP.challenge, { purpose })).status, RES_STATUS.presenceRequired)
     assert.equal((await s.request(OP.revoke, { deviceId: id }, { actId: actId() })).status, RES_STATUS.presenceRequired)
   })
+
+  const waits = async (x: DeviceSession): Promise<boolean[]> => {
+    const w = (await x.request(OP.ways)).body as { lock: { retryAt?: number }; code: { retryAt?: number } }
+    return [w.lock.retryAt !== undefined, w.code.retryAt !== undefined]
+  }
+
+  test('five wrong codes: what was open locks, no session closes, and the lock opens at once; its unlock ends the wait, on the disk too', async () => {
+    setWays(bench, id, ['lock', 'code'])
+    const other = await connect(bench)
+    assert.equal((await present(s, auth)).status, RES_STATUS.ok)
+    for (let i = 0; i < LIMITS.uvWrongMax; i++) assert.deepEqual(refusal(await assertCode(s, await phone.bad())), [RES_STATUS.presenceRequired, 'code-wrong'])
+    assert.equal(audited(bench, 'uv.lockout'), 'locked')
+    for (const x of [s, other]) assert.equal((await x.request(OP.info)).body.presence, PRESENCE.locked, 'the unlock dropped, the session answers')
+    assert.deepEqual([s.closed, other.closed], [undefined, undefined])
+    assert.deepEqual(await waits(s), [false, true])
+    phone.tick(); phone.offsetMs -= 5_000 // a new code, within the wait
+    assert.deepEqual(refusal(await assertCode(s, await phone.code())), [RES_STATUS.limit, 'code-blocked'], 'the code waits')
+    assert.equal((await present(s, auth)).status, RES_STATUS.ok, 'the lock does not')
+    assert.deepEqual(await waits(s), [false, false])
+    await bench.restart()
+    s = await connect(bench)
+    assert.deepEqual(await waits(s), [false, false], 'a restart does not bring the wait back')
+    phone.tick()
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
+  })
+
+  test('five bad signatures of the lock: the lock waits, the code opens at once', async () => {
+    for (let i = 0; i < LIMITS.uvWrongMax; i++) assert.equal((await present(s, auth, 'unlock', { origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
+    assert.deepEqual(await waits(s), [true, false])
+    assert.equal((await present(s, auth)).status, RES_STATUS.limit)
+    phone.tick()
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
+    assert.deepEqual(await waits(s), [false, false], 'an unlock by either way ends both waits')
+    assert.equal(s.closed, undefined)
+  })
 })
 
 describe('guessing', () => {
@@ -334,67 +370,86 @@ describe('guessing', () => {
     return r
   }
 
-  test('five wrong codes lock the device out, whether it reconnects or the portal restarts between them; a good one meets the lockout', async () => {
+  /** How long the codes of a device still wait (ms, rounded up to the second by `retryAt`); 0 for no wait. */
+  const waitOf = async (d: TestDevice): Promise<number> => {
+    const s = await connect(bench, d)
+    const { retryAt } = ((await s.request(OP.ways)).body as { code: { retryAt?: number } }).code
+    s.leg.close()
+    return retryAt === undefined ? 0 : retryAt * 1000 - phone.now()
+  }
+  const near = (got: number, want: number, what: string): void => assert.ok(got > want - 5_000 && got <= want + 1_000, `${what}: ${got} for ${want}`)
+  const tries = () => parseTotpFile(bench.totpFile()!)!.tries
+  const warned = (): (string | undefined)[] => bench.audits().filter((l) => l.act === 'uv.code-lockout').map((l) => l.deviceId)
+
+  test('five wrong codes make the codes of that device wait 30 s, across reconnections and a restart; a good one meets the wait; no other device does', async () => {
     for (let i = 0; i < 4; i++) {
       assert.deepEqual(refusal(await guess(pcs[0]!)), [RES_STATUS.presenceRequired, 'code-wrong'])
       if (i === 2) await bench.restart()
     }
+    assert.equal(await waitOf(pcs[0]!), 0)
     await guess(pcs[0]!)
     assert.equal(audited(bench, 'uv.lockout'), 'locked')
     await bench.restart()
+    near(await waitOf(pcs[0]!), 30_000, 'the wait outlives the restart')
+    const good = await phone.code()
     const s = await connect(bench, pcs[0])
-    assert.equal((await s.request(OP.challenge, { purpose: 'unlock' })).status, RES_STATUS.limit, 'the lockout outlives the restart')
-    const w = (await s.request(OP.ways)).body as { code: { state: string; retryAt?: number } }
-    assert.ok(w.code.state === 'ready' && w.code.retryAt! * 1000 > phone.now())
+    assert.deepEqual(refusal(await assertCode(s, good)), [RES_STATUS.limit, 'code-blocked'], 'the challenge is given, the code is not looked at')
     s.leg.close()
+    assert.deepEqual(refusal(await guess(pcs[1]!)), [RES_STATUS.presenceRequired, 'code-wrong'], 'a wrong one of another device is its first')
     const other = await connect(bench, pcs[1])
-    assert.equal((await assertCode(other, await phone.code())).status, RES_STATUS.ok, 'another device goes on')
+    assert.equal((await assertCode(other, good)).status, RES_STATUS.ok, 'and the code, never spent, serves it')
     other.leg.close()
   })
 
-  test('the guesses of every device add up: at the ceiling of the house no code of any device is looked at, also after a restart', async () => {
-    for (let i = 5; i < LIMITS.codeWrongPerHouse; i++) await guess(pcs[i % 2 ? 1 : 2]!)
-    assert.equal(audited(bench, 'uv.code-lockout'), 'locked')
-    phone.tick()
-    for (const again of [false, true]) {
-      if (again) await bench.restart()
-      const s = await connect(bench, pcs[2])
-      assert.deepEqual(refusal(await assertCode(s, await phone.code())), [RES_STATUS.limit, 'code-blocked'], again ? 'after a restart' : 'a good code')
-      s.leg.close()
+  test('each further wrong one doubles the wait up to 5 min, also after a restart; at ten in a day the person is warned once; a good one ends it', async () => {
+    for (const [i, want] of [60_000, 120_000, 240_000, 300_000, 300_000, 300_000].entries()) {
+      phone.offsetMs += await waitOf(pcs[0]!) + 1_000
+      assert.deepEqual(warned(), i < 5 ? [] : [idOf(pcs[0]!)])
+      assert.deepEqual(refusal(await guess(pcs[0]!)), [RES_STATUS.presenceRequired, 'code-wrong'])
+      if (i === 1) await bench.restart()
+      near(await waitOf(pcs[0]!), want, `wrong one ${i + 6}`)
+      assert.equal(await waitOf(pcs[2]!), 0)
     }
-    const until1 = bench.codes.status().blockedUntil!
-    assert.ok(Math.abs(until1 - phone.now() - LIMITS.codeBlockMs) < 5 * 60_000)
+    assert.deepEqual(warned(), [idOf(pcs[0]!)], 'the eleventh warns no more')
+    assert.deepEqual([tries().devices[idOf(pcs[0]!)]!.wrong, tries().house.until, tries().house.level], [11, 0, 0])
+    phone.offsetMs += 301_000
+    const s = await connect(bench, pcs[0])
+    assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
+    s.leg.close()
+    assert.equal(tries().devices[idOf(pcs[0]!)], undefined)
+    await guess(pcs[0]!)
+    assert.equal(await waitOf(pcs[0]!), 0, 'the count starts again')
   })
 
-  test('after the block the way serves again, and the next block is twice as long', async () => {
-    phone.offsetMs += LIMITS.codeBlockMs + 60_000
+  test('the guesses of the devices do not add up: ten between two of them stop nobody and warn of nobody', async () => {
+    phone.offsetMs += 25 * 3600_000
+    const before = warned().length
+    for (let i = 0; i < 8; i++) await guess(pcs[i % 2 ? 1 : 2]!)
+    await guess(pcs[3]!); await guess(pcs[3]!)
+    assert.deepEqual([warned().length, await waitOf(pcs[1]!), await waitOf(pcs[2]!)], [before, 0, 0])
+    assert.equal(tries().house.at.length, 10, 'the ones of the day before are gone')
+  })
+
+  test('a file of before, with the house blocked until tomorrow, blocks nothing, and the next wrong one writes the block away', async () => {
+    const { keyId } = parseTotpFile(bench.totpFile()!)!
+    await bench.codes.wrong({ ask: 'code-wrong', deviceId: idOf(pcs[3]!), keyId, tries: { wrong: 0, until: 0 }, house: { at: [], until: phone.now() + 24 * 3600_000, level: 5, by: idOf(pcs[3]!) } })
+    await bench.restart()
+    assert.ok(tries().house.until > phone.now())
+    assert.equal(await waitOf(pcs[2]!), 0)
+    phone.tick()
     const s = await connect(bench, pcs[2])
     assert.equal((await assertCode(s, await phone.code())).status, RES_STATUS.ok)
     s.leg.close()
-    // Six minutes apart: the lockout of one device (five) does not stand in the way of the count of the house.
-    for (let i = 0; i < LIMITS.codeWrongPerHouse; i++) { phone.offsetMs += 6 * 60_000; await guess(pcs[i % 3]!) }
-    const left = bench.codes.status().blockedUntil! - phone.now()
-    assert.ok(left > 1.9 * LIMITS.codeBlockMs && left <= 2 * LIMITS.codeBlockMs, `${left}`)
+    await guess(pcs[1]!)
+    assert.deepEqual([tries().house.until, tries().house.level, tries().house.by], [0, 0, undefined])
   })
 
-  test('the block goes with the device that caused it, here and on the disk; revoking another one keeps it', async () => {
-    const extra = pcs[3]!
-    phone.offsetMs += 3 * LIMITS.codeBlockMs
-    for (let i = 0; i < LIMITS.codeWrongPerHouse; i++) { phone.offsetMs += 6 * 60_000; await guess(i < 2 ? pcs[1]! : extra) }
-    const wrong = bench.asks.filter((a) => a.ask === 'code-wrong').at(-1)!
-    assert.equal(wrong.ask === 'code-wrong' && wrong.house.by, idOf(extra))
-    const blocked = async (): Promise<number | undefined> => {
-      const s = await connect(bench, pcs[2])
-      const w = (await s.request(OP.ways)).body as { code: { retryAt?: number } }
-      s.leg.close()
-      return w.code.retryAt
-    }
-    await bench.house.revoke(idOf(pcs[0]!), [])
-    assert.ok(await blocked())
-    await bench.house.revoke(idOf(extra), [])
-    await bench.codes.forget(idOf(extra))
-    assert.equal(await blocked(), undefined)
-    assert.equal(bench.codes.status().blockedUntil, undefined)
+  test('a revoked device takes its guesses with it, on the disk too; the ones of another stay', async () => {
+    await guess(pcs[3]!)
+    await bench.house.revoke(idOf(pcs[3]!), [])
+    await bench.codes.forget(idOf(pcs[3]!))
+    assert.equal(tries().devices[idOf(pcs[3]!)], undefined)
+    assert.deepEqual(tries().house.at.map((a) => a.device), [idOf(pcs[1]!)])
   })
 })
 
