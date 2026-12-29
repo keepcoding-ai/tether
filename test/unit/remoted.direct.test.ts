@@ -114,6 +114,14 @@ describe('the Direto from afar: arguments and projectors', () => {
     assert.deepEqual(fed, { slot: 's1', events: [{ id: 'a2', kind: 'agent', text: 'cresceu', pos: 4096 }] }, 'a line that grew keeps its pos in the feed')
   })
 
+  test('an interrupt says whether the stop was seen, only as a boolean; a control never does', () => {
+    const of = (op: 'talk.interrupt' | 'talk.control', answer: unknown): unknown => json(resultBody(op, { answer, home: undefined }))
+    for (const proven of [true, false]) assert.deepEqual(of('talk.interrupt', { state: 'stopped', proven, screen: 'x' }), { state: 'stopped', proven })
+    assert.deepEqual(of('talk.interrupt', { state: 'stopped', proven: 'yes' }), { state: 'stopped' })
+    assert.deepEqual(of('talk.interrupt', { state: 'refused', reason: 'with-user' }), { state: 'refused', reason: 'with-user' })
+    assert.deepEqual(of('talk.control', { state: 'done', proven: true }), { state: 'done' })
+  })
+
   test('the card; the refusals of send and answer pass as they came', () => {
     const card = { state: 'question', card: { title: 'Qual cor?', text: 'escolha', options: [{ id: '1', label: 'Azul' }, { id: '2', label: 'Verde' }, { id: '<x>', label: 'no' }] } }
     assert.deepEqual(json(resultBody('direct.card', { answer: card })), { state: 'question', card: { title: 'Qual cor?', text: 'escolha', options: [{ id: '1', label: 'Azul' }, { id: '2', label: 'Verde' }] } })

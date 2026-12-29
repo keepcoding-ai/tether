@@ -58,9 +58,10 @@ export const stopAllLabel = (n: number): string => (n === 1 ? 'Parar o único qu
 /** What the person is told; `end`: with "Encerrar" beside it. */
 export interface Said { text: string; end?: true }
 
+/** `proven` is absent in the answer of an older portal: only an explicit `false` is a stop nobody saw. */
 export function interruptSaid(name: string, r: PersonInterrupted | undefined): Said {
   switch (r?.state) {
-    case 'stopped': return r.proven ? { text: `${name} parou.` } : { text: `Mandei ${name} parar, mas a tela dele não confirmou.`, end: true }
+    case 'stopped': return r.proven === false ? { text: `Mandei ${name} parar, mas a tela dele não confirmou.`, end: true } : { text: `${name} parou.` }
     case 'not-busy': return { text: `${name} já estava parado.` }
     case 'sent': return { text: `Pedi a ${name} que parasse, mas ainda não vi parar.`, end: true }
     case 'refused':
@@ -82,7 +83,7 @@ export async function interruptAgent(ask: Ask, id: string, name: string): Promis
     const r = await ask({ t: 'ext-request', ext: 'for-agents', name: 'direct.interrupt', args: { slot: id } })
     if (r.t === 'error') return { text: `${name}: ${r.message}` }
     const result = (r as { result?: PersonInterrupted }).result
-    const seen = result?.state === 'stopped' ? result.proven : result === undefined || (result.state === 'sent' && !result.proven) ? false : undefined
+    const seen = result?.state === 'stopped' ? result.proven !== false : result === undefined || (result.state === 'sent' && result.proven === false) ? false : undefined
     return { ...interruptSaid(name, result), ...(seen !== undefined ? { seen } : {}) }
   } catch { return { text: `${LOST} Não sei se ${name} parou.`, seen: false } } // the key may have gone
 }

@@ -340,6 +340,8 @@ function controls(s: Answered): { controls: Obj[] } {
 }
 /** What became of an act on the agent, by its code; `reason` of a control is a sentence of the extension's, in Portuguese. */
 const outcome = (s: Answered): Obj => { const a = rec(s.answer); return opt<Obj>({ state: word(a.state) ?? 'refused' }, { reason: typeof a.reason === 'string' ? label(a.reason, 300, s.home) : undefined }) }
+/** An interrupt also says whether the stop was seen; an answer without it says nothing of it. */
+const interrupted = (s: Answered): Obj => { const { proven } = rec(s.answer); return opt<Obj>(outcome(s), { proven: typeof proven === 'boolean' ? proven : undefined }) }
 const replied = (s: Answered): Obj => { const a = rec(s.answer); return a.ok === true ? { ok: true } : { ok: false, reason: word(a.reason) ?? 'failed' } }
 
 // ---- the Soul's conversation in a tab (extensions/soul/chat-protocol.ts)
@@ -434,7 +436,7 @@ export const TALK_RESULTS = {
   'talk.soul': (s: Answered) => soulView(s.answer, s.home),
   'talk.soul-read': soulPage,
   'talk.reply': replied,
-  'talk.interrupt': outcome,
+  'talk.interrupt': interrupted,
   'talk.control': outcome,
   'talk.edit': (s: Answered) => { const a = rec(s.answer); return opt<Obj>({ changed: a.changed === true }, { seq: int(a.seq, 1) }) },
   'talk.pin': (s: Answered) => ({ seq: int(rec(s.answer).seq, 1) ?? 0, ...pinsOf(s) }),

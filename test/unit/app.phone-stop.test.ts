@@ -167,6 +167,16 @@ describe('what is said', () => {
     assert.equal(interruptSaid('Ana', undefined).text, 'O computador não disse se Ana parou.')
   })
 
+  test('only an explicit `proven: false` is a stop not seen; an older portal leaves it out', async () => {
+    const h = house(ok({ result: { state: 'stopped', proven: true } }), ok({ result: { state: 'stopped' } }), ok({ result: { state: 'stopped', proven: false } }), ok({ result: { state: 'sent', proven: false } }), ok({ result: { state: 'sent' } }))
+    const say = () => interruptAgent(h.ask, 'a', 'Ana')
+    assert.deepEqual(await say(), { text: 'Ana parou.', seen: true })
+    assert.deepEqual(await say(), { text: 'Ana parou.', seen: true })
+    assert.deepEqual(await say(), { text: 'Mandei Ana parar, mas a tela dele não confirmou.', end: true, seen: false })
+    assert.deepEqual(await say(), { text: 'Pedi a Ana que parasse, mas ainda não vi parar.', end: true, seen: false })
+    assert.deepEqual(await say(), { text: 'Pedi a Ana que parasse, mas ainda não vi parar.', end: true })
+  })
+
   test('errors and a house that does not answer are said too', async () => {
     const h = house(error('x', 'Muitos pedidos.'), new Error('gone'), error('with-user', 'ocupado'))
     assert.equal((await interruptAgent(h.ask, 'a', 'Ana')).text, 'Ana: Muitos pedidos.')
