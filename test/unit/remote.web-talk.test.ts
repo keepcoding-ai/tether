@@ -8,10 +8,11 @@ import { SAY_TEXT_MAX } from '../../src/remote/talk.ts'
 import { createTalker, TalkRefused, type KeyValue, type TalkSession } from '../../remote/web/src/talk.ts'
 import {
   checkSay, confirmUpTo, counterOf, COUNTER_FROM, DRAFTS_MAX, expire, FIRST_REPLY_MS, OUTBOX_MAX, parseDrafts, parseOutbox, pushItem,
-  RESEND_WINDOW_MS, SEEN_LANE, seenDone, seenTake, seenWant, serializeDrafts, serializeOutbox, stepOf, TIMEOUT_RESEND_MS, toResend, withDraft, type OutItem,
+  RESEND_WINDOW_MS, SEEN_LANE, seenDone, seenTake, seenWant, serializeDrafts, serializeOutbox, stepOf, TIMEOUT_RESEND_MS, toResend, whyText, withDraft, type OutItem,
 } from '../../remote/web/src/talk-rules.ts'
 
 const OP = { say: opByName('channels.say')!.code, react: opByName('channels.react')!.code, vote: opByName('channels.vote')!.code, seen: opByName('channels.seen')!.code }
+const INFO = opByName('session.info')!.code
 const item = (o: Partial<OutItem> = {}): OutItem => ({ id: 'a'.repeat(32), channel: 'obra', text: 'oi', to: [], at: 1_000, state: 'sending', ...o })
 const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
@@ -141,12 +142,16 @@ function bench() {
   return { make, advance, mem, now: () => clock }
 }
 
-/** A session that answers each request with what `answer` says (a promise that never settles: no answer). */
-function session(answer: (op: number, body: Record<string, unknown>, n: number) => Promise<{ status: number; body: Record<string, unknown> }>) {
-  const calls: { op: number; body: Record<string, unknown>; actId: string }[] = []
+/** A session that answers each request with what `answer` says (a promise that never settles: no answer). `born`: the portal's birth; absent, a house of before. */
+function session(answer: (op: number, body: Record<string, unknown>, n: number) => Promise<{ status: number; body: Record<string, unknown> }>, born?: string) {
+  const calls: { op: number; body: Record<string, unknown>; actId: string; born?: string }[] = []
   const s: TalkSession & { calls: typeof calls; ended: unknown } = {
     calls, ended: undefined,
-    request: (op, body, o) => { calls.push({ op, body, actId: o?.actId ? toHex(o.actId as Bytes) : '' }); return answer(op, body, calls.length) },
+    request: (op, body, o) => {
+      if (op === INFO) return Promise.resolve({ status: RES_STATUS.ok, body: born ? { born } : {} })
+      calls.push({ op, body, actId: o?.actId ? toHex(o.actId as Bytes) : '', ...(o?.born ? { born: toHex(o.born as Bytes) } : {}) })
+      return answer(op, body, calls.length)
+    },
   }
   return s
 }
@@ -227,6 +232,57 @@ describe('the talker', () => {
     await b.advance(0)
     assert.equal(s2.calls[0]!.actId, s1.calls[0]!.actId)
     assert.equal(t.items('obra')[0]!.seq, 11)
+  })
+
+  test('the birth of the portal is kept with the speech, through a reload, and goes on every send; another birth answers `unsure` and only the person repeats it', async () => {
+    const A = 'a1'.repeat(8), B = 'b2'.repeat(8)
+    const b = bench()
+    const first = b.make()
+    const s1 = session(() => { s1.ended = { by: 'route' }; return Promise.resolve({ status: -1, body: {} }) }, A)
+    first.attach(s1)
+    await first.say('obra', 'na queda', [])
+    first.dispose()
+    // The page reloads, and the portal is another.
+    const t = b.make()
+    const s2 = session((_op, _b, n) => (n === 1 ? Promise.resolve({ status: RES_STATUS.failed, body: { error: 'unsure' } }) : ok({ seq: 4 })), B)
+    t.attach(s2)
+    await b.advance(60_000)
+    assert.deepEqual([...s1.calls, ...s2.calls].map(c => c.born), [A, A])
+    assert.equal(s2.calls[0]!.actId, s1.calls[0]!.actId)
+    assert.deepEqual(t.items('obra').map(x => [x.state, x.why]), [['failed', 'unsure']])
+    assert.match(whyText('unsure'), /^Não sei se chegou/)
+    t.retry(t.items('obra')[0]!.id)
+    await b.advance(0)
+    assert.equal(s2.calls[1]!.born, B)
+    assert.notEqual(s2.calls[1]!.actId, s2.calls[0]!.actId)
+    assert.equal(t.items('obra')[0]!.state, 'sent')
+  })
+
+  test('a speech that left for a house that tells its birth is not sent to one that does not, nor the reverse; one that never left goes under the birth of now', async () => {
+    const A = 'a1'.repeat(8)
+    for (const [was, is] of [[A, undefined], [undefined, A]] as const) {
+      const b = bench()
+      const t = b.make()
+      const s1 = session(() => { s1.ended = { by: 'route' }; return Promise.resolve({ status: -1, body: {} }) }, was)
+      t.attach(s1)
+      await t.say('obra', 'saiu', [])
+      assert.equal(s1.calls[0]!.born, was, 'a house of before is sent no mark')
+      const s2 = session(() => ok({ seq: 4 }), is)
+      t.attach(s2)
+      await b.advance(60_000)
+      assert.equal(s2.calls.length, 0)
+      assert.deepEqual(t.items('obra').map(x => [x.state, x.why]), [['failed', 'unsure']])
+    }
+    const b = bench()
+    const t = b.make()
+    const p = t.say('obra', 'sem sessão', [])
+    await b.advance(FIRST_REPLY_MS)
+    await p
+    const s = session(() => ok({ seq: 5 }), A)
+    t.attach(s)
+    await b.advance(0)
+    assert.deepEqual(s.calls.map(c => c.born), [A])
+    assert.equal(t.items('obra')[0]!.state, 'sent')
   })
 
   test('locked: the screen asks for presence; once unlocked the same act goes again', async () => {

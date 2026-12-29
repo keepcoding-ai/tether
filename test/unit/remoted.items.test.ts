@@ -242,7 +242,7 @@ describe('the boards watched from afar', () => {
     asked.length = 0
     now += 4 * 60_000
     await watch('quiet', 'b_quiet00')
-    assert.deepEqual(asked, [], 'still watched: tetherd is not asked again')
+    assert.equal(asked.length, 0, 'still watched: tetherd is not asked again')
     f.take(now + 2 * 60_000, () => true)
     assert.equal(asked.length, 201, 'the ones nobody said again: the 200 of one, and the shared one')
     assert.ok(asked.includes(`unwatch ${id(0)}`) && !asked.includes('unwatch b_quiet00'))

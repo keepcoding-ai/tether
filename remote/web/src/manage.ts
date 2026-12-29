@@ -14,6 +14,7 @@
 import { fromHex, isCodeProof, opByName, randomBytes, RES_STATUS, type Bytes, type UvProof } from '../../../src/remote/index.ts'
 import type { RemoteProc, RemoteRonda } from '../../../src/remote/projection.ts'
 import type { OpName } from '../../../src/remote/scopes.ts'
+import { birthOf, noteBirth } from './birth.ts'
 import { ACT_DEADLINE_MS, actStepOf, capsOf, NO_CAPS, PROOF_TRIES, type Caps, type Reply } from './manage-rules.ts'
 import { NO_PEEK, peekCapsOf, type PeekCaps } from './peek-rules.ts'
 import type { PresenceFail, PresenceOutcome } from './presence.ts'
@@ -92,8 +93,6 @@ export function createManager(d: ManagerDeps): Manager {
   let procList: RemoteProc[] | undefined
   const rondas = new Map<string, RemoteRonda | null>()
   const waiters = new Set<() => void>()
-  /** The portal's birth, as each session's `session.info` says it; undefined: a house of before, which does not take the mark. */
-  const births = new WeakMap<ManageSession, Promise<string | undefined>>()
 
   const live = (): ManageSession | undefined => (session && !session.ended ? session : undefined)
   const sleep = (ms: number): Promise<void> => new Promise(done => { later(done, ms) })
@@ -127,7 +126,7 @@ export function createManager(d: ManagerDeps): Manager {
     attach(s) {
       session = s
       const info = s.request(SESSION_INFO, {})
-      births.set(s, info.then(r => (r.status === RES_STATUS.ok && typeof r.body.born === 'string' && /^[0-9a-f]{16}$/.test(r.body.born) ? r.body.born : undefined), () => undefined))
+      noteBirth(s, info)
       for (const w of [...waiters]) w()
       void info.then(r => {
         if (session !== s || r.status !== 0) return
@@ -179,7 +178,7 @@ export function createManager(d: ManagerDeps): Manager {
       for (;;) {
         const s = await sessionWithin(deadline)
         if (!s) return giveUp()
-        const born = await births.get(s)
+        const born = await birthOf(s)
         if (s.ended && now() < deadline) { if (session === s) session = undefined; continue }
         // It left for a house that told its birth and this one does not, or the reverse: the portal is not the same.
         if (left && (left.born === undefined) !== (born === undefined)) return { ok: false, code: 'unsure' }
