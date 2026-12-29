@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
-import { HOUSE_CODES, HOUSE_EVT } from '../../src/remote/afar/house.ts'
+import { HOUSE_CODES, HOUSE_EVT, houseAsk } from '../../src/remote/afar/house.ts'
+import { board, issueDoc, issueSummary } from '../../src/remote/afar/items-shapes.ts'
 import { opByCode, OPS, RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { pipeActs } from '../../src/remoted/acts.ts'
 import { Changes, parts } from '../../src/remoted/afar/kinds.ts'
@@ -208,6 +209,39 @@ describe('the family house of the screen afar', () => {
     await quiet()
     assert.deepEqual(events(from, HOUSE_EVT.houseSlots.code), [])
     wear(all)
+  })
+})
+
+describe('a text that is only shown goes without the home; what the person sends back goes as written', () => {
+  const P = `${HOME}\\segredo-dir\\a.md`, OUT = '~\\segredo-dir\\a.md'
+
+  test('an ask: its words cleaned, line by line; its ids and the text she edits as they are', () => {
+    const a = houseAsk({
+      id: 'k1', kind: 'question', slotId: 'a1', title: `Leio ${P}?`, body: `em /home/bia\nlinha 2\n${P}`, options: [{ id: 'o1', label: P }], actions: [{ id: 'x', label: P, hint: P }],
+      advanced: { details: P, options: [{ id: 'f', label: P, type: 'text', value: P, placeholder: P }, { id: 's', label: 'S', type: 'select', value: 'c', choices: [{ id: 'c', label: P }] }] },
+    }, HOME)!
+    assert.equal(a.title, `Leio ${OUT}?`)
+    assert.equal(a.body, `em ~\nlinha 2\n${OUT}`, 'a path takes nothing of the next line')
+    assert.deepEqual(a.options, [{ id: 'o1', label: OUT }])
+    assert.deepEqual(a.actions, [{ id: 'x', label: OUT, hint: OUT }])
+    assert.deepEqual(a.advanced, { details: OUT, options: [{ id: 'f', label: OUT, type: 'text', value: P, placeholder: OUT }, { id: 's', label: 'S', type: 'select', choices: [{ id: 'c', label: OUT }], value: 'c' }] })
+  })
+
+  test('an issue: what is shown, the files by their names, and what is edited', () => {
+    const summary = { id: 'i_abc1234', number: 7, title: P, stage: 'doing', updated: AT, now: P, question: P, outcome: P, delivery: { id: 'd1', text: P, file: P } }
+    const s = issueSummary(summary, HOME) as Record<string, unknown>
+    assert.deepEqual([s.title, s.now, s.question, s.outcome, s.delivery], [P, OUT, OUT, OUT, { id: 'd1', text: OUT, file: 'a.md' }])
+    const { head, rows } = issueDoc({
+      summary, description: P, block: P, visionChange: { at: AT, why: P, before: P }, attachments: [{ name: P }],
+      questions: [{ id: 'q1', state: 'open', text: P, detail: P, suggestion: P, options: [P] }], yours: [{ id: 'y1', text: P }],
+      deliverables: [{ id: 'd1', state: 'delivered', text: P, description: P, note: P, file: P, passlist: [{ id: 'c1', text: P }] }],
+    }, HOME)!
+    assert.deepEqual([head.description, head.block, head.visionChange, head.attachments], [P, P, { at: AT, why: OUT, before: P }, [{ name: 'a.md' }]])
+    assert.deepEqual(rows.map((r) => r.item), [
+      { id: 'q1', state: 'open', text: OUT, detail: OUT, suggestion: P, options: [P] }, { id: 'y1', text: P },
+      { id: 'd1', state: 'delivered', text: OUT, description: OUT, note: OUT, file: 'a.md', passlist: [{ id: 'c1', text: OUT }] },
+    ])
+    assert.equal((board({ id: 'b_aaaaaaa', name: P, view: 'list', filter: {}, rev: 1 }, HOME) as { name: string }).name, P)
   })
 })
 

@@ -38,7 +38,7 @@ export function houseFamily(h: AfarHouse): AfarFamily {
   const askNews = new Changes<HouseAsk>(), procNews = new Changes<HouseProc>()
   const asksOf = (payload: unknown): Map<string, HouseAsk> => {
     const items = (payload as { items?: unknown } | undefined)?.items
-    return new Map((Array.isArray(items) ? items : []).flatMap((v) => { const a = houseAsk(v); return a ? [[a.id, a] as const] : [] }))
+    return new Map((Array.isArray(items) ? items : []).flatMap((v) => { const a = houseAsk(v, h.home); return a ? [[a.id, a] as const] : [] }))
   }
   const readAsks = (): Promise<void> => (asksFlight ??= h.reads!.read('house.asks', {}).then((r) => { asks ??= asksOf(r) }).finally(() => { asksFlight = undefined }))
   const readProcs = (): Promise<void> => {
