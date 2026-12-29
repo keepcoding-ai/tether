@@ -1,4 +1,4 @@
-// `channels quiet`: the owner mutes the whole channel: only the person speaks, members still hear.
+// `channels quiet`: who commands the channel mutes the whole channel: only the person speaks, members still hear.
 import { actorOf, CANAL_PROP, ok, refOf, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 
 export const quietVerb: VerbDef = {

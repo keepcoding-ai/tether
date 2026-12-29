@@ -71,7 +71,7 @@ export interface ChannelSummary {
 }
 
 /**
- * `out`: not in the channel, having never entered it (she speaks, and is in). `muted`, `removed`: by its owner; `by` is that one's
+ * `out`: not in the channel, having never entered it (she speaks, and is in). `muted`, `removed`: by who commands it; `by` is that one's
  * seat, when known.
  */
 export interface PersonState { state: 'out' | 'muted' | 'removed'; by?: string }
@@ -218,9 +218,8 @@ export function pageMembersOf(api: RequestsApi, c: Pick<Channels, 'nameOf'>, ch:
 /** What the person reads when the channel is another's: she commands it, and what is still its owner's alone she does once she takes it (`give` to herself). */
 const NOT_HERS: Partial<Record<string, string>> = {
   'not-owner': 'só o dono do canal faz isto; para fazer você, torne-se a dona dele antes',
-  'not-author': 'só quem abriu a enquete a encerra, ou a dona do canal; para encerrar você, torne-se a dona dele antes',
-  muted: 'o dono silenciou você neste canal; para falar, devolva a sua voz',
-  removed: 'o dono tirou você deste canal; para falar, volte a ele',
+  muted: 'você foi silenciada neste canal; para falar, devolva a sua voz',
+  removed: 'você foi tirada deste canal; para falar, volte a ele',
 }
 
 const refuse =(code: string, message: string): DoorError => new DoorError(code as ErrorCode, message)

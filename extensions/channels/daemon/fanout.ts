@@ -65,7 +65,7 @@ import type { DeskMapDesk, DeskMapPane, SlotState } from '../../../src/daemon/pr
 import { newRound, parseTarget, receivedOf, repliedOf, resolveTarget, roundPage, withDefaultStates, ROUND_TIMEOUT_DEFAULT_MS, type AgentFacts, type Round, type RoundClosedBy, type RoundMember, type RoundCounts, type RoundFilter, type RoundPage } from '../broadcast.ts'
 import { createRoundBook, type WavePatch } from './rounds.ts'
 import {
-  agentOwnerOf, agentsOf, isRemoved, personBarred, personRefusal, silenceRefusal, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, audienceRefusal, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
+  agentOwnerOf, agentsOf, isRemoved, personBarred, allVoted, AMEND_WINDOW, amendRefusal, hears, targetOf, visibleTo, pinRefusal, closeRefusal, deliveryRoleOf, deskChannelId, isCalled, isDeafened, isDeskChannel, outOf, audienceRefusal, reserveRefusal, shareRefusal, SHARE_DELIVER_MAX, foldAmends, isMember, joinRefusal, joinsByDesk, mayClosePoll, moderateRefusal, deafenRefusal,
   nextPollDeadline, nextReactionDue, reactionNoticeDelay, reactionWaits, numberedOptions, oneLine, openPolls, owesRequest, parseReaction, parseVoteOption, POLL_QUESTION_MAX, POLL_REASON_MAX,
   POLL_TIMEOUT_DEFAULT_MS, POLL_TIMEOUT_MAX_MS, POLL_TIMEOUT_MIN_MS, POLL_VOTE_CHANGES, pollOpenRefusal, pollOptions, pollResult, pollResultText, reactionKey,
   giveRefusal, reactionLimit, reactionRide, reactRefusal, REACTION_WINDOW, REACTIONS_PER_MINUTE, renameRefusal, reopenRefusal, sayRefusal, speakerRoleOf, slugOf, sumReactions, tallyText, USER,
@@ -273,7 +273,7 @@ export interface Channels {
    */
   amend(who: Who, id: ChannelId, input: AmendInput): Promise<Outcome<{ changed: boolean; line?: Line; target: Line }>>
   /**
-   * The person pins (`on`) or unpins one speech (any member's, not a notice or a deleted one); a member only pins its own. The
+   * Who commands the channel pins (`on`) or unpins one speech (any member's, not a notice or a deleted one); a member only pins its own. The
    * channel's `pins` (at most PINS_MAX) and a notice appended to the record (`pin`/`unpin`, never a rewrite) that every other member gets, and the `line` event so the
    * pane changes only its strip and that speech. `unknown-line`, `not-a-message`, `deleted`, `closed`, `too-many-pins`, `already-pinned`,
    * `not-pinned`, `not-owner`, and for a member `deafened` and `reserved`, are the refusals.
@@ -290,7 +290,7 @@ export interface Channels {
    * `changed: false` (no line) when it is the same option and reason. The last one still called voting closes it (`closed`).
    */
   vote(who: Who, id: ChannelId, input: VoteInput): Promise<Outcome<{ changed: boolean; option: number; poll: OpenPoll; line?: Line; closed?: PollClosed }>>
-  /** Its author or the person closes an open poll before its time. */
+  /** Its author, or who commands the channel, closes an open poll before its time. */
   pollClose(who: Who, id: ChannelId, poll: number, opts?: ActVia): Promise<Outcome<PollClosed>>
   /** The one clock of the polls: armed or not, and for when (ms since the epoch). For tests and diagnosis. */
   pollClock(): { armed: boolean; at?: number }
@@ -2006,7 +2006,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const [target] = await store.peek(id, seq, seq)
         if (!target || target.seq !== seq) return fail('unknown-line')
         const author = authorOf(who, opts)
-        const refusal = pinRefusal(on ? 'pin' : 'unpin', who, ch, target, author.id)
+        const refusal = pinRefusal(on ? 'pin' : 'unpin', who, ch, target, deskOwnerOf(ch))
         if (refusal) return fail(refusal)
         const set = await store.setPinned(id, seq, on)
         if (!set.ok) return set
@@ -2035,7 +2035,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
           if (input.to?.length) return fail('bad-request')
           if (input.mode !== undefined && input.mode !== 'closed' && input.mode !== 'open') return fail('bad-request')
         } else if (input.target !== undefined || input.mode !== undefined) return fail('bad-request')
-        // A being with the person's power is not bound by what the owner took from her: it opens as itself.
+        // A being with the person's power is not bound by what was taken from her: it opens as itself.
         const refusal = pollOpenRefusal(personBarred(ch) ? author.id : who, ch, recent.length)
         if (refusal) return fail(refusal)
         if (isBroadcast(ch)) {
@@ -2116,7 +2116,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         if (!p) return notOpen(id, seq, who)
         if (!(await sees(ch, who, p.seq))) return fail('unknown-poll')
         const closer = authorOf(who, opts)
-        if (!mayClosePoll(who, ch, p, closer.id)) return fail('not-author')
+        if (!mayClosePoll(who, ch, p, deskOwnerOf(ch))) return fail('not-author')
         const closed = await closePoll(ch, p, { by: 'author', closer }, opts)
         arm()
         return { ok: true as const, ...closed }
@@ -2151,10 +2151,9 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
         const target = agent ?? who
-        // The person enters by speaking or by owning; only one that was removed is put back, by herself or by who commands the channel.
-        if (target === USER ? !isRemoved(ch, USER) : !isAgent(target)) return fail(target === USER ? 'bad-request' : 'unknown-agent')
-        // A broadcast has no members to join: each message picks whom it reaches.
-        if (isBroadcast(ch)) return fail('broadcast')
+        if (target !== USER && !isAgent(target)) return fail('unknown-agent')
+        // A broadcast has no members to join: each message picks whom it reaches. The person removed from one still comes back.
+        if (isBroadcast(ch) && !(target === USER && isRemoved(ch, USER))) return fail('broadcast')
         const refusal = joinRefusal(who, ch, target, deskOwnerOf(ch))
         if (refusal) return fail(refusal)
         const author = authorOf(who, opts)
@@ -2194,7 +2193,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch, deskOwnerOf(ch)) ?? silenceRefusal(who, agent, ch)
+        const may = moderateRefusal(who, ch, deskOwnerOf(ch))
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const name = nameOf(agent)
@@ -2217,7 +2216,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch, deskOwnerOf(ch)) ?? silenceRefusal(who, agent, ch)
+        const may = moderateRefusal(who, ch, deskOwnerOf(ch))
         if (may) return fail(may)
         const author = authorOf(who, opts)
         const done = await store.mute(id, agent, author.id)
@@ -2263,7 +2262,7 @@ export function createChannels(api: ChannelsApi, store: ChannelStore, clock: Pol
       return lane(id, async () => {
         const ch = store.get(id)
         if (!ch) return fail('unknown-channel')
-        const may = moderateRefusal(who, ch, deskOwnerOf(ch)) ?? personRefusal(agent, ch)
+        const may = moderateRefusal(who, ch, deskOwnerOf(ch))
         if (may) return fail(may)
         const done = await store.unmute(id, agent)
         if (!done.ok) return done

@@ -1,4 +1,4 @@
-// `channels mute`: the owner silences a member. A muted member still hears; it cannot speak.
+// `channels mute`: who commands the channel silences a member. A muted member still hears; it cannot speak.
 import { actorOf, AGENT_PROP, CANAL_PROP, whoRow, ok, refOf, resolveMember, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 
 export const muteVerb: VerbDef = {
@@ -6,7 +6,7 @@ export const muteVerb: VerbDef = {
   beings: true,
   houseEffect: 'The agent can no longer speak in the room.',
   houseTargets: ['canal', 'agent'],
-  description: 'Mute a member of a channel you command (yours, or the channel of a desk you own): it still hears, but cannot speak. `already: true` when it was muted. The person, by her name or `user`, is muted only by the agent that owns the channel, and gives herself her voice back at any time.',
+  description: 'Mute a member of a channel you command (yours, or the channel of a desk you own): it still hears, but cannot speak. `already: true` when it was muted. The person is a member like any other, by her name or `user`; she gives herself her voice back at any time.',
   help: 'Cala um membro de um canal que você comanda (ele continua ouvindo).',
   input: { type: 'object', properties: { canal: CANAL_PROP, agent: AGENT_PROP }, required: ['canal', 'agent'] },
   positional: ['canal', 'agent'],

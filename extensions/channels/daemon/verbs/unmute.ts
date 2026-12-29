@@ -1,4 +1,4 @@
-// `channels unmute`: the owner gives a muted member its voice back.
+// `channels unmute`: who commands the channel gives a muted member its voice back.
 import { actorOf, AGENT_PROP, CANAL_PROP, whoRow, ok, refOf, resolveMember, resolveChannel, settle, wantString, type VerbDef } from './common.ts'
 
 export const unmuteVerb: VerbDef = {

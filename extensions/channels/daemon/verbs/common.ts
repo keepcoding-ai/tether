@@ -201,8 +201,7 @@ export function resolveAgent(deps: VerbDeps, caller: VerbCaller, ref: string): A
 const isPersonsName = (deps: VerbDeps, ref: string): boolean => ref === deps.channels.nameOf(USER) || ['usuário', 'usuario'].includes(ref.toLowerCase())
 
 /**
- * Who `ref` names, for a gesture on who is in the channel: the person by her id, or by her name when no agent has it (where it
- * may not be done to her the fan-out refuses, `person`), else an agent.
+ * Who `ref` names, for a gesture on who is in the channel: the person by her id, or by her name when no agent has it, else an agent.
  */
 export function resolveMember(deps: VerbDeps, caller: VerbCaller, ch: Channel, ref: string): Who {
   if (ref === USER || seatById(deps.api, ref) === USER) return USER
@@ -246,7 +245,7 @@ const REFUSALS: Record<Refusal, string> = {
   'bad-name': 'nome de canal: letras minúsculas, números e hífens, de 1 a 40 caracteres',
   exists: 'o canal já existe',
   'not-member': 'o agente não está no canal',
-  person: 'é a pessoa: ninguém a põe fora da conversa, só o agente dono do canal a cala ou tira, e no canal de que ela é dona ninguém',
+  person: 'é a pessoa: ela ouve e lê sempre, ninguém a põe fora da conversa',
   closed: 'o canal está encerrado',
   muted: 'você está calado neste canal',
   quiet: 'o canal está calado; fale com a pessoa ou espere ela reabrir',
@@ -280,7 +279,7 @@ const REFUSALS: Record<Refusal, string> = {
   'poll-closed': 'a enquete já fechou',
   'not-called': 'a enquete não chama você',
   'bad-option': 'opção inválida: use o número da opção ou o texto dela',
-  'not-author': 'só quem abriu a enquete (ou a pessoa, num canal dela) a encerra',
+  'not-author': 'só quem abriu a enquete ou quem comanda o canal a encerra',
   'broadcast-not-asked': 'num broadcast só o dono fala; você responde só a uma rodada aberta que perguntou a você (reply = o número da mensagem dele)',
   'no-target': 'num broadcast cada mensagem do dono diz quem atinge: passe target ({} atinge os agentes ativos)',
   'nobody-targeted': 'o alvo não atinge nenhum agente',
