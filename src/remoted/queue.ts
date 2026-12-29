@@ -5,7 +5,8 @@
 //
 // Lanes: each has its own slots, so a slow act of one path never holds another path. Inside a lane: the class first, then
 // the device with the fewest running there, then its op with the fewest running, then the op started longest ago, then the
-// oldest. One op of one session is FIFO (two speeches keep their order).
+// oldest. One op of one session is FIFO (two speeches keep their order), and so is
+// what waits in another's line (IN_LINE_OF).
 //
 // Progress: an op that loops loses every tie to one that did not start since, and never holds the whole read lane; one read
 // slot goes in turn to the classes below the first one waiting; what is not an act and still waits after READ_EXPIRY_MS
@@ -45,6 +46,8 @@ const REST_OPS: ReadonlySet<string> = new Set([
   'items.issues', 'items.desk-owners', 'items.boards', 'items.board.folders', 'items.efforts', 'items.labels', 'items.efforts.code',
 ])
 const TYPING = 'peek.terminal.input'
+/** Ops that wait in the line of another: a close of a Direto never passes the open asked before it, nor the reverse. */
+const IN_LINE_OF: Readonly<Record<string, string>> = { 'direct.close': 'direct.open' }
 
 /**
  * The class of a request. An op nobody listed still has one: a gesture is an act, a line that changes state by itself (a
@@ -389,11 +392,12 @@ export class RequestQueue<T> {
   #place(item: Item<T>, own: Own<T>): void {
     const { line } = item.waiters[0]!.req
     const lane = this.#lanes[item.lane as PacedLane]
-    const key = `${item.cls}${line.name}`
+    const op = IN_LINE_OF[line.name] ?? line.name
+    const key = `${item.cls}${op}`
     let b = own.buckets.get(key)
     if (!b) {
-      let pair = own.dev.pairs.get(line.name)
-      if (!pair) own.dev.pairs.set(line.name, pair = { op: line.name, queued: 0, running: 0, lastStart: 0 })
+      let pair = own.dev.pairs.get(op)
+      if (!pair) own.dev.pairs.set(op, pair = { op, queued: 0, running: 0, lastStart: 0 })
       b = { own, pair, lane: item.lane as PacedLane, cls: item.cls, key, read: !line.mutates, answer: answerOf(line.name), items: new Set() }
       own.buckets.set(key, b)
       lane.ready[item.cls].add(b)

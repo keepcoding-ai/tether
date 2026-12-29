@@ -81,6 +81,11 @@ export interface AfarApi {
 const REST: ReadonlySet<OpName> = new Set<OpName>(['channels.seen', 'talk.asks', 'house.seen', 'house.labels', 'house.names', 'house.habits', 'house.procs', 'house.profiles', 'items.labels', 'items.board.watch', 'items.efforts.code'])
 /** Acts the screen does by itself, or in many pieces: nobody is asked about one of them, and who sent it hears `unsure`. */
 const BY_ITSELF = /\.(?:un|vision-)?seen$|\.(?:write|watch|mute-device)$|^(?:peek|attention|channels\.upload)\b/
+/**
+ * Reads the house counts: each ask takes or gives back its one hold of this device. None is joined to an equal one on its
+ * way, or an open, a close and an open of one Direto would reach the house as an open and a close.
+ */
+const COUNTED: ReadonlySet<OpName> = new Set<OpName>(['direct.open', 'direct.close'])
 /** A read this soon after a tap or a key is of what the person opened. */
 const OF_A_TAP_MS = 1_000
 const NOT_YET = 'Isto ainda não funciona de longe.'
@@ -152,6 +157,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
     emit: (e) => { for (const l of [...events]) try { l(e) } catch (err) { console.error('onEvent', err) } },
     async call(op, body = {}) {
       if (opByName(op)!.mutates) return surely(op, body, () => ask(op, body, () => {}))
+      if (COUNTED.has(op)) return ask(op, body, () => {})
       const key = `${op} ${JSON.stringify(body)}`
       const held = reads.get(key)
       // Infinity: it did not leave yet, so nothing is newer than its answer.

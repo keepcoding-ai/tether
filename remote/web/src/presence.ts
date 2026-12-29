@@ -114,6 +114,26 @@ export async function readWays(live: Pick<ProofSession, 'request'>, hasCredentia
   return { lock: lock.state === 'ready' && !hasCredential ? { state: 'absent' } : lock, code }
 }
 
+/** One assertion asked of the device: aborted when its session ends or when another starts. `free`: when the browser takes the next. */
+interface Ceremony { stop: AbortController; free: Promise<unknown> }
+/**
+ * A browser holds one ceremony at a time and refuses the next while the first waits for the person, for up to CEREMONY_MS. So the
+ * last one asked is the one that counts, whatever it proves: starting it aborts the one before. The registration (`create`) is
+ * not part of this: it has to start inside the tap, with nothing awaited before it.
+ */
+let latest: Ceremony | undefined
+
+function beginCeremony(live: Pick<ProofSession, 'over'>): Ceremony {
+  latest?.stop.abort()
+  const mine: Ceremony = { stop: new AbortController(), free: latest?.free ?? Promise.resolve() }
+  latest = mine
+  void live.over?.then(() => mine.stop.abort())
+  return mine
+}
+
+/** The device's prompt still open is closed: nobody waits for its answer any more. */
+export function stopCeremony(): void { latest?.stop.abort() }
+
 /** The challenge of the registration, `registrationChallenge(sessionId, pub_D)`, computed when the offer is shown. */
 export function registrationOf(fresh: Live, pubD: Uint8Array): Promise<Bytes> {
   return registrationChallenge(fresh.sessionId, pubD)
@@ -201,6 +221,8 @@ export async function withPresence(o: { live: Live; credentialId: Uint8Array | u
 export interface ProofSession {
   request(op: number, body?: Record<string, unknown> | Bytes, o?: { mutates?: boolean; actId?: Bytes; uvProof?: UvProof }): Promise<Reply>
   readonly ended: unknown
+  /** Settles when the session ends (./live.ts). */
+  readonly over?: Promise<unknown>
   readonly sessionId: Bytes
 }
 
@@ -228,6 +250,10 @@ export async function elevate(o: { live: ProofSession; credentialId: Uint8Array 
 async function proveFor(live: ProofSession, credentialId: Uint8Array | undefined, ask: PresenceAsk, act?: { actId: Bytes; body: Bytes }, code?: string): Promise<PresenceOutcome<{ uvProof: UvProof }>> {
   if (code === undefined && !credentialId) return { ok: false, fail: 'no-credential' }
   if (live.ended) return { ok: false, fail: 'cut' }
+  // From here, not from the prompt on: the one before stops as soon as this one is asked for.
+  const ceremony = code === undefined ? beginCeremony(live) : undefined
+  /** Its session ended, or another took its place: what the device says now is of no use, and is never sent. */
+  const dropped = (): PresenceFail | undefined => (live.ended ? 'cut' : ceremony?.stop.signal.aborted ? 'cancelled' : undefined)
   const ch = await live.request(CHALLENGE, CHALLENGE_BODY(ask))
   if (ch.status !== RES_STATUS.ok) return { ok: false, fail: replyFail(ch) }
   const uvCtr = uvCtrOf(ch)
@@ -237,10 +263,14 @@ async function proveFor(live: ProofSession, credentialId: Uint8Array | undefined
   // The portal may echo the bytes it expects; this device signs only what it derived, and a mismatch is not signed.
   const echoed = ch.body.challenge
   if (echoed !== undefined && echoed !== b64url(challenge)) return { ok: false, fail: 'house-refused' }
-  if (code !== undefined) return { ok: true, uvProof: await codeProof(uvCtr, challenge, code) }
+  if (!ceremony) return { ok: true, uvProof: await codeProof(uvCtr, challenge, code!) }
+  await ceremony.free
+  const early = dropped()
+  if (early) return { ok: false, fail: early }
   let res: AuthenticatorAssertionResponse
   try {
-    const c = await navigator.credentials.get({
+    const asked = navigator.credentials.get({
+      signal: ceremony.stop.signal,
       publicKey: {
         challenge: buf(challenge),
         allowCredentials: [{ type: 'public-key', id: buf(credentialId!), transports: ['internal'] }],
@@ -248,8 +278,12 @@ async function proveFor(live: ProofSession, credentialId: Uint8Array | undefined
         timeout: CEREMONY_MS,
       },
     })
+    ceremony.free = asked.then(() => undefined, () => undefined)
+    const c = await asked
+    const late = dropped()
+    if (late) return { ok: false, fail: late }
     if (!(c instanceof PublicKeyCredential)) return { ok: false, fail: 'browser-refused' }
     res = c.response as AuthenticatorAssertionResponse
-  } catch (e) { return { ok: false, fail: browserFail(e) } }
+  } catch (e) { return { ok: false, fail: dropped() ?? browserFail(e) } }
   return { ok: true, uvProof: { uvCtr, authenticatorData: bytesOf(res.authenticatorData), clientDataJSON: bytesOf(res.clientDataJSON), signature: bytesOf(res.signature) } }
 }

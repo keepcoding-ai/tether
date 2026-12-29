@@ -91,6 +91,19 @@ describe('the class and the lane of every line', () => {
   })
 })
 
+describe('the open and the close of a Direto keep the order they were asked in', () => {
+  test('waiting with every slot taken, a close never passes the open before it, nor the next open that close', async () => {
+    const b = bench()
+    // Opens already running, so `direct.open` is the busier op and another one would go first.
+    for (let i = 0; i < READ_WINDOW.start - 1; i++) b.ask('direct.open', `held${i}`)
+    b.ask('direct.read', 'read')
+    for (const [op, tag] of [['direct.open', 'open1'], ['direct.close', 'close1'], ['direct.open', 'open2'], ['direct.close', 'close2']] as const) assert.equal(b.ask(op, tag), 'queued')
+    await b.drain()
+    assert.deepEqual(b.tags().slice(READ_WINDOW.start), ['open1', 'close1', 'open2', 'close2'])
+    b.empty()
+  })
+})
+
 describe('the order', () => {
   test('a burst of 2000 reads with an act in the middle: the act starts at once, nothing is refused, all are answered', async () => {
     const b = bench()

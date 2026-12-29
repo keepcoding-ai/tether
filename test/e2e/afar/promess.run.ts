@@ -6,11 +6,12 @@
 // lines into one report (PROMESS_REPORT, or tether-promess-relatorio.md in the temp folder): a whole run starts it over, a
 // partial one replaces its own lines and keeps the rest.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Locator, Page } from 'playwright-core'
+import type { CDPSession, Locator, Page } from 'playwright-core'
+import { encodeProjectDir } from '../../../src/agents/claude-like.ts'
 import { claim, killOwned, type Owned } from '../../kill.ts'
 import { removeHome } from '../../unit/daemon.basics.ts'
 import { ask, root, sleep, untilTrue } from '../boards-kit.ts'
@@ -23,7 +24,7 @@ const out = mkdtempSync(join(tmpdir(), 'tether-promess-'))
 const shots = process.env.AFAR_SHOTS ?? join(out, 'shots')
 /** The built page, kept between runs of one commit so it is written once. */
 const webDir = join(tmpdir(), `tether-promess-web-${WEB}`)
-const TITLES: Record<string, string> = { c2: 'Abre', c3: 'Fica conectado', c4: 'Age', c5: 'Volta', c6: 'Não trava', c7: 'Acha', c8: 'É o mesmo tether', d: 'Mover para', c: 'Direto que cedeu a vaga', b: 'Não sei se foi', a: 'Parado e Desbloquear', e: 'Primeira abertura' }
+const TITLES: Record<string, string> = { c2: 'Abre', c3: 'Fica conectado', c4: 'Age', c5: 'Volta', c6: 'Não trava', c7: 'Acha', c8: 'É o mesmo tether', d: 'Mover para', c: 'Direto depois de nove conversas', b: 'Não sei se foi', a: 'Parado e Desbloquear', e: 'Primeira abertura' }
 const ONLY = (process.env.PROMESS_ONLY ?? '').split(',').map(x => x.trim()).filter(Boolean)
 if (ONLY.some(id => !TITLES[id])) throw new Error(`PROMESS_ONLY: use ${Object.keys(TITLES).join(', ')}`)
 const wanted = (id: string): boolean => ONLY.length === 0 || ONLY.includes(id)
@@ -113,16 +114,19 @@ async function check(id: string, page: Page, run: () => Promise<{ ok: boolean; s
   console.log(lines.get(id))
 }
 
+// One touch session per page, never detached: detaching any session of a page drops the virtual authenticator another session added.
+const touches = new WeakMap<Page, CDPSession>()
+
 /** A finger held on an element, as the phone asks for a menu. */
 async function hold(page: Page, at: Locator): Promise<void> {
   const box = await at.boundingBox()
   if (!box) throw new Error('nothing to hold')
-  const cdp = await page.context().newCDPSession(page)
+  let cdp = touches.get(page)
+  if (!cdp) { cdp = await page.context().newCDPSession(page); touches.set(page, cdp) }
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
   await page.waitForTimeout(800)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  await cdp.detach()
 }
 
 /** The menu of the pane in front, as a finger asks for it: held on its tab (or its board's chip), else its "⋯". */
@@ -202,7 +206,9 @@ async function main(): Promise<void> {
   await serve(['remote/web/serve.mjs', '--dir', webDir, '--port', String(WEB)])
   await serve(['remote/relay/src/main.ts', 'serve', '--port', String(RELAY_INNER), '--aud', `localhost:${RELAY}`, '--origins', new URL(url).origin])
   await new Promise<void>(r => proxy.listen(RELAY, 'localhost', r))
-  big = await startBig({ tmp: out, env: { TETHER_TEST_REMOTE: '1', TETHER_TEST_REMOTE_NOTICE: join(out, 'notices.txt') } })
+  /** The agents' transcripts, which check `c` writes. */
+  const claudeDir = join(out, 'claude-cfg')
+  big = await startBig({ tmp: out, env: { TETHER_TEST_REMOTE: '1', TETHER_TEST_REMOTE_NOTICE: join(out, 'notices.txt'), CLAUDE_CONFIG_DIR: claudeDir } })
   const { house, pc } = big
 
   const audit = (): any[] => { const f = join(house.home, 'remote', 'audit.jsonl'); return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : [] }
@@ -303,7 +309,11 @@ async function main(): Promise<void> {
       await afar.waitForTimeout(1_000)
     }
     const lines = audit().slice(before)
-    const bad = lines.filter(l => /limit|strike|deny|denied|refus|close/i.test(`${l.act} ${l.result}`))
+    // A line with `n` counts the equal ones of the window of up to 60 s before it, written as the window closes
+    // (extensions/remote/daemon/audit.ts): a `session.end` count of the first 60 s may be of ends from before this check, and
+    // one that began inside it has its own first line here.
+    const earlier = (l: any): boolean => l.act === 'session.end' && l.n !== undefined && Date.parse(l.ts) - since < 60_000
+    const bad = lines.filter(l => !earlier(l) && /limit|strike|deny|denied|refus|close/i.test(`${l.act} ${l.result}`))
     const by = new Map<string, number>()
     for (const l of bad) by.set(`${l.act}/${l.result}`, (by.get(`${l.act}/${l.result}`) ?? 0) + 1)
     for (const l of bad) console.log(`  c3 auditoria: ${JSON.stringify({ ...l, sinceStart: (Date.parse(l.ts ?? l.at) - since) / 1000 })}`)
@@ -490,24 +500,36 @@ async function main(): Promise<void> {
     return { ok: true, said: `${agent(108)} passou para Obra 20 no PC em ${Date.now() - at} ms` }
   })
 
-  // Nine conversations of agents, one more than a device holds open (DIRECT_OPEN_PER_DEVICE).
+  // Nine conversations of agents opened in turn, one more than a device holds open (DIRECT_OPEN_PER_DEVICE). At 390 px one
+  // face is on screen at a time and leaving it closes it at the house, so the house lets none go: the first one, opened
+  // again, follows by itself. The bar of a conversation let go ("Voltar a acompanhar") needs more than eight faces on screen
+  // at once, a wide window: test/unit/ext.for-agents-direct-afar.test.ts covers it.
   await check('c', afar, async () => {
-    // All of one desk, so no face is dropped by leaving the desk before the ninth opens.
     const indexOf = new Map(big!.slots.map((s, i) => [s.id, i]))
     const desk = (await desksShown(pc)).map(d => d.panes.map(p => indexOf.get(p)).filter((i): i is number => i !== undefined && i > 1))
       .find(list => list.length >= 9)
     if (!desk) throw new Error('nenhuma mesa com nove agentes')
     const names = desk.slice(0, 9).map(agent)
-    for (const name of names) { await openByName(afar, name); await afar.waitForTimeout(1_000) }
-    const stopped = await afar.locator('.fa-stopped').count()
+    // A conversation for the first one: its transcript, and the session the test tetherd binds it to (promess.fake-hook.mjs).
+    const slotId = big!.slots[desk[0]!]!.id, sessionId = '0d1ec7a0-0000-4000-8000-000000000162'
+    const project = join(claudeDir, 'projects', encodeProjectDir(house.home))
+    const says = (uuid: string, text: string): void => appendFileSync(join(project, `${sessionId}.jsonl`), `${JSON.stringify({ parentUuid: null, isSidechain: false, type: 'assistant', uuid, timestamp: new Date().toISOString(), cwd: house.home, sessionId, message: { role: 'assistant', content: [{ type: 'text', text }] } })}\n`)
+    mkdirSync(project, { recursive: true })
+    const run = Date.now(), first = `antes das nove ${run}`, later = `dito na volta ${run}`
+    says(`a-${run}`, first)
+    writeFileSync(join(house.home, 'promess-direct'), JSON.stringify({ slotId, sessionId }))
+    await untilTrue('the session of the first agent', async () => ((await house.client.request({ t: 'list' })) as any).slots.some((s: any) => s.slotId === slotId && s.binding?.sessionId === sessionId), 15_000)
+    const seen = (text: string): Promise<boolean> => front(afar).getByText(text).first().waitFor({ state: 'visible', timeout: 8_000 }).then(() => true, () => false)
     await openByName(afar, names[0]!)
-    const follow = front(afar).getByRole('button', { name: 'Voltar a acompanhar' }).first()
-    const shown = await follow.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true, () => false)
-    await screenshot(afar, shots, 'c-voltar-a-acompanhar')
-    if (!shown) throw new Error(`não vi "Voltar a acompanhar" depois de ${names.length} Diretos abertos (${stopped} guias marcadas como paradas na página)`)
-    await follow.tap()
-    const gone = await follow.waitFor({ state: 'hidden', timeout: 8_000 }).then(() => true, () => false)
-    return { ok: gone, said: `o primeiro de ${names.length} Diretos mostrou "Voltar a acompanhar"; ${gone ? 'voltou ao tocar' : 'o aviso ficou depois do toque'}` }
+    if (!await seen(first)) throw new Error('a conversa do primeiro agente não abriu')
+    for (const name of names.slice(1)) await openByName(afar, name)
+    await openByName(afar, names[0]!)
+    says(`b-${run}`, later)
+    const live = await seen(later)
+    const barred = await front(afar).getByRole('button', { name: 'Voltar a acompanhar' }).count()
+    const failed = await front(afar).getByText('Não foi possível abrir o Direto').count()
+    await screenshot(afar, shots, 'c-de-volta-ao-primeiro')
+    return { ok: live && barred === 0 && failed === 0, said: `de volta ao primeiro de ${names.length} Diretos: ${live ? 'a fala nova apareceu' : 'a fala nova NÃO apareceu'}; ${barred} avisos de parada; ${failed} erros` }
   })
 
   const unlockIfAsked = async (): Promise<boolean> => {

@@ -9,7 +9,7 @@ import { browserLocks, holdHouse, type HouseLock } from '../house-lock.ts'
 import { deviceOfPage } from '../guard-rules.ts'
 import { connect, type Ended, type Live } from '../live.ts'
 import { paceOf } from '../pace.ts'
-import { readWays, withPresence, type PresenceFail } from '../presence.ts'
+import { readWays, stopCeremony, withPresence, type PresenceFail } from '../presence.ts'
 import { renewDue, renewTicket } from '../renew.ts'
 import { SIGN_OUT_TEXT } from '../sign-out.ts'
 import { deleteHouse, loadHouse, saveHouse, type HouseRecord } from '../store.ts'
@@ -187,23 +187,30 @@ function drawLocked(l: Live, offer: Offer | undefined, now: { fail?: PresenceFai
     kind: 'locked', title: 'Trancado', ...(offer && !offer.none ? { text: `Confirme que é você para ver ${record?.houseName || 'a sua casa'}.` } : {}),
     parts: unlockParts({ offer, ...now, device, now: Date.now(), onLock: () => void unlock(l, offer), onCode: (code) => void unlock(l, offer, code), onAgain: () => void locked(l, idle) }),
     // The house says again whether it is still for lack of use alone.
-    focus: () => unlockFocus(cover, { offer, ...(now.fail ? { fail: now.fail } : {}), device }), quiet: idle ? { label: 'Agora não', run: () => void open(l, true) } : leave,
+    focus: () => unlockFocus(cover, { offer, ...now, device }), quiet: idle ? { label: 'Agora não', run: () => { unlocking++; stopCeremony(); void open(l, true) } } : leave,
   })
 }
 
+/** The last unlock asked for: only its failure is drawn (she may ask again while the device says nothing). */
+let unlocking = 0
+
 async function unlock(l: Live, offer: Offer | undefined, code?: string): Promise<void> {
   if (live !== l) return
+  const mine = ++unlocking
   drawLocked(l, offer, { busy: code === undefined ? 'lock' : 'code' })
   const r = await withPresence({ live: l, credentialId: record?.credentialId, ask: { purpose: 'unlock' }, ...(code !== undefined ? { code } : {}) })
   if (live !== l) return
   if (r.ok) {
+    // One asked again while this one was on its way to the house has nothing left to prove.
+    if (mine !== unlocking) { unlocking++; stopCeremony() }
     unlocked()
     await open(l)
     return
   }
+  if (mine !== unlocking) return
   // What serves now may have changed with it: a block began, or the PC took the way off.
   const w = r.fail === 'cancelled' ? undefined : await readWays(l, record?.credentialId !== undefined)
-  if (live === l) drawLocked(l, w ? offerOf(w) : offer, { fail: r.fail })
+  if (live === l && mine === unlocking) drawLocked(l, w ? offerOf(w) : offer, { fail: r.fail })
 }
 
 /** The session answers: unlocked, the renderer gets it (the first time, it is loaded); locked, the person is asked. */
