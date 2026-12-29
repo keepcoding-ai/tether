@@ -323,6 +323,37 @@ describe('remote session', () => {
     assert.deepEqual(kinds(await flight.device.receive((await flight.hc.seal('PING', encodePing(flight.hc.recvNext))).frame, NOW)), ['send'])
   })
 
+  test('heartbeat: a PING on demand, one at a time, says what arrived and never looks like withheld frames', async () => {
+    const p = await rawPair()
+    const res = [one(await p.house.send('RES', utf8('a'), NOW)), one(await p.house.send('RES', utf8('b'), NOW))]
+    assert.equal(p.house.peerRecvNext, 0)
+    const ping = one(await p.house.ping(NOW))
+    assert.deepEqual(await p.house.ping(NOW + 1), [], 'one is unanswered')
+    assert.deepEqual(await p.house.tick(NOW + HB_INTERVAL_MS - 1), [], 'the periodic one counts from it')
+    for (const f of res) await p.device.receive(f, NOW)
+    // The device had sent something the house has not received: the case the peer closes on when two PINGs repeat a counter.
+    const late = one(await p.device.send('REQ', utf8('late'), NOW))
+    const pong = one(await p.device.receive(ping, NOW))
+    await p.house.receive(late, NOW)
+    assert.deepEqual(await p.house.receive(pong, NOW), [])
+    assert.equal(p.house.peerRecvNext, 3, 'both answers and the PING arrived')
+    for (let i = 0; i < 5; i++) {
+      const q = one(await p.device.send('REQ', utf8('x'), NOW))
+      const answer = await p.device.receive(one(await p.house.ping(NOW)), NOW)
+      assert.deepEqual(kinds(answer), ['send'], 'answered, never closed')
+      await p.house.receive(q, NOW)
+      await p.house.receive(one(answer), NOW)
+    }
+    assert.equal(p.device.state, 'open')
+
+    // A periodic PING unanswered holds the one on demand too; a closed session sends none.
+    const beat = await rawPair()
+    one(await beat.house.tick(NOW + HB_INTERVAL_MS))
+    assert.deepEqual(await beat.house.ping(NOW + HB_INTERVAL_MS), [])
+    beat.house.drop('over')
+    assert.deepEqual(await beat.house.ping(NOW), [])
+  })
+
   test('close: a CLOSE record ends both ends; CLOSE(0x04) reaches the device as revoked; nothing survives', async () => {
     const p = await rawPair()
     const out = await p.house.close(CLOSE.revoked, NOW)

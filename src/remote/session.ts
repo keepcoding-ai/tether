@@ -107,6 +107,8 @@ export class Session {
   /** Records this end has sent; the peer's `recvNext` can never be above it. */
   get sent(): number { return this.#ch.sent }
   get recvNext(): number { return this.#ch.recvNext }
+  /** The counter the peer last said it expects next, in a PING or a PONG: every record below it arrived there. */
+  get peerRecvNext(): number { return this.#lastReported }
 
   /** Feeds one inner frame that arrived on the route. */
   receive(frame: Uint8Array, nowMs: number): Promise<SessionEffect[]> {
@@ -132,10 +134,19 @@ export class Session {
       if (this.#gate === 'await-hs-done') return []
       if (this.#ch.rekeyDue(nowMs)) return this.#closeWith(CLOSE.rekey, 'rekey limit')
       if (nowMs - this.#lastPingMs < HB_INTERVAL_MS) return []
-      this.#lastPingMs = nowMs
-      const { frame, ctr } = await this.#ch.seal('PING', encodePing(this.#ch.recvNext))
-      this.#pings.add(ctr)
-      return [{ t: 'send', frame }]
+      return this.#ping(nowMs)
+    })
+  }
+
+  /**
+   * A PING now, to learn what arrived (`peerRecvNext`). Never while one is unanswered: the peer closes on two PINGs in a row
+   * with the same counter below what it had sent, and only a PONG received in between makes the counter grow for sure.
+   */
+  ping(nowMs: number): Promise<SessionEffect[]> {
+    return this.#serial.run(async () => {
+      if (this.#closed || this.#gate === 'await-hs-done' || this.#pings.size > 0) return []
+      if (this.#ch.rekeyDue(nowMs)) return this.#closeWith(CLOSE.rekey, 'rekey limit')
+      return this.#ping(nowMs)
     })
   }
 
@@ -148,6 +159,13 @@ export class Session {
   drop(reason: string): SessionEffect[] { return this.#die(reason) }
 
   // -- internals ---------------------------------------------------------------------------------------------------
+
+  async #ping(nowMs: number): Promise<SessionEffect[]> {
+    this.#lastPingMs = nowMs
+    const { frame, ctr } = await this.#ch.seal('PING', encodePing(this.#ch.recvNext))
+    this.#pings.add(ctr)
+    return [{ t: 'send', frame }]
+  }
 
   #finish(): void {
     this.#closed = true
