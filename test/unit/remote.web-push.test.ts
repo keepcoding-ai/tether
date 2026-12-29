@@ -61,6 +61,9 @@ describe('the service worker shows notices and keeps nothing', () => {
     // B-6: a notice that does not parse falls back to the house's fixed title too.
     assert.match(src, /n\?\.title \?\? PUSH_TITLE\b/)
     assert.match(src, /\^\\\?\(\?:c=\[A-Za-z0-9_\.:-\]\{1,80\}\|tab=waiting\)\$/)
-    assert.doesNotMatch(src, /localStorage|indexedDB|postMessage|importScripts|fetch\([^)]*data/)
+    assert.doesNotMatch(src, /localStorage|indexedDB|importScripts|fetch\([^)]*data/)
+    // The one message out: a click tells the page already open where the notice leads.
+    assert.equal(src.match(/\.postMessage\(/g)?.length, 1)
+    assert.match(src, /open\.postMessage\(\{ type: OPEN_PLACE, search: new URL\(url\)\.search \}\)/)
   })
 })

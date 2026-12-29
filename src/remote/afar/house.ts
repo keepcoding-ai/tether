@@ -506,7 +506,7 @@ export const HOUSE_ASKS: Asks = {
   ...all('event', 'data resized', never('a terminal is seen by its own lines')),
   'event function-call': never('the functions are the app\'s window'),
 
-  ...all('api', 'request notice onEvent onConnection getConnection reconnect ext afar', device),
+  ...all('api', 'request notice onEvent onConnection getConnection reconnect ext afar onFocusSlot onOpenTarget', device),
   ...all('api', 'getTheme setTheme onTheme getUi setUi onUi getTerminalAppearance setTerminalAppearance onTerminalAppearance onFontSizeCommand', device),
   ...all('api', 'settingsList settingsSet settingsReset onSettingsChanged onSettingsErrors onSettingsWriteFailed setExtSetting onExtSetting', device),
   ...all('api', 'getConfirmations rememberConfirmation onConfirmations keybindingsRead onKeybindingsChanged attentionMute writeClipboard readClipboard openExternal windowsPtySync', device),
@@ -516,7 +516,7 @@ export const HOUSE_ASKS: Asks = {
   ...all('api', 'getHandsAccount listHandsAgents signInHands cancelHandsSignIn signOutHands onHandsAccount handsBySignIn claudeForHands', never('the account of the machine')),
   ...all('api', 'settingsFile settingsOpen listMainExtensions outsideExtensions setExtensionEnabled turnOnExtension onExtensionTurnedOn externalExtensionsSync externalStep externalReady externalError', never('the settings and the extensions of the machine')),
   ...all('api', 'updateGet updateCheck updateClaim onUpdate updateApply updateCancel updateClose updateAskPending onUpdateAsk', never('the app of the machine')),
-  ...all('api', 'command houseAct closeWindow onFocusSlot onOpenDrawer onAsk answer standaloneDialog answerStandalone standaloneSize onOpenTerminalTheme panelVisible pendingTetherLink linkAssociation associateLinks onTetherLink osToast onOpenTarget targetsReady toastReport', never('the window of the machine')),
+  ...all('api', 'command houseAct closeWindow onOpenDrawer onAsk answer standaloneDialog answerStandalone standaloneSize onOpenTerminalTheme panelVisible pendingTetherLink linkAssociation associateLinks onTetherLink osToast targetsReady toastReport', never('the window of the machine')),
   ...all('api', 'surfacePlace surfaceRelease onSurfaceEvent surfaceCapture surfaceFreeze offerFunctions onFunctionCall functionResult', never('the window of the machine')),
   ...all('api', 'perfGet perfHistory perfReport reportFault listFaults handFault', never('the rulers and the faults of the machine')),
 }

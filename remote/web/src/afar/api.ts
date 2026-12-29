@@ -2,10 +2,12 @@
 // Each thing the renderer asks has one line in the classification (src/remote/afar/, AFAR_ASKS): the house answers it by its
 // lines, this device answers it, or it stops here. An ask with no line stops here too, before the wire; and the house refuses
 // it again whatever a page sends.
-import { NO_DAEMON, type ConnectionState, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
+import { NO_DAEMON, type ConnectionState, type AfarDevice, type RequestBody, type TetherApi } from '../../../../app/shared/api.ts'
+import type { ToastTarget } from '../../../../app/shared/toast-target.ts'
 import type { Event as DaemonEvent, Reply } from '../../../../src/daemon/protocol.ts'
 import { askOf } from '../../../../src/remote/afar/index.ts'
 import { EVT, opByName, RES_STATUS, type Bytes, type UvProof } from '../../../../src/remote/index.ts'
+import { noticeTag } from '../../../../src/remote/webpush.ts'
 import { createManager, type Prover } from '../manage.ts'
 import { refusalWords } from '../manage-rules.ts'
 import { deviceApi, type DeviceOptions } from './device.ts'
@@ -13,6 +15,7 @@ import { houseFamily } from './house.ts'
 import { itemsFamily } from './items.ts'
 import { Away, Refused, type AfarWire, type AskBody, type DeviceFamily } from './kinds.ts'
 import { notesFamily } from './notes.ts'
+import type { NoticePlace } from './notice-place.ts'
 import { nothing, ON_THE_PC } from './nothing.ts'
 import { talkFamily } from './talk.ts'
 
@@ -31,6 +34,8 @@ export interface AfarScreenOptions extends DeviceOptions {
   onLocked(): void
   /** The renderer asked for the connection again. */
   reconnect(): void
+  /** The device this screen runs on; absent in a test. */
+  here?: AfarDevice
 }
 
 export interface AfarApi {
@@ -41,6 +46,8 @@ export interface AfarApi {
   down(why: string): void
   /** An event of the session, by its code. */
   event(code: number, body: Record<string, unknown>): void
+  /** The person tapped a notice: its channel or agent comes forward, now or once there is a session. */
+  go(place: NoticePlace): void
 }
 
 /** How many requests are on the wire at once: the house takes 16 a session, and the other screens' share stays free. */
@@ -122,9 +129,36 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
     }
   }
 
+  // ---- a notice's click, by the doors the renderer has for a toast of the app: it waits for the desks and the channels by itself
+  const toSlot = new Set<(slotId: string) => void>(), toTarget = new Set<(t: ToastTarget) => void>()
+  let wanted: NoticePlace | undefined
+  const deliver = async (): Promise<void> => {
+    const place = wanted
+    if (!place || !session) return
+    wanted = undefined
+    try {
+      if ('channel' in place) {
+        // The notice names no speech: the channel opens at its newest one.
+        const last = ((await wire.call('talk.page', { channel: place.channel, limit: 1 })).lines as { seq?: unknown }[] | undefined)?.at(-1)?.seq
+        if (typeof last === 'number') for (const l of [...toTarget]) l({ kind: 'channel', id: place.channel, seq: last })
+        return
+      }
+      const { slots } = await requests.list!({ t: 'list' }) as unknown as { slots: { slotId: string }[] }
+      const slot = slots.find((s) => noticeTag('a', s.slotId) === place.agentTag)
+      if (slot) for (const l of [...toSlot]) l(slot.slotId)
+    } catch (e) {
+      // The session went meanwhile: the next one takes it there. What the house refuses (the channel is gone) leads nowhere.
+      if (e instanceof Away) wanted ??= place
+      else if (!(e instanceof Refused)) throw e
+    }
+  }
+
   const say = (s: ConnectionState): void => { state = s; for (const l of [...connections]) l(s) }
   const tether: TetherApi = {
     ...nothing, ...device.api, ...house.api!,
+    afar: { ...device.api.afar, ...(o.here ? { device: o.here } : {}) },
+    onFocusSlot: (l) => { toSlot.add(l); return () => { toSlot.delete(l) } },
+    onOpenTarget: (l) => { toTarget.add(l); return () => { toTarget.delete(l) } },
     request,
     // Typing in a terminal has lines of its own; from here nothing is written blindly.
     notice: () => {},
@@ -148,7 +182,9 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
       session = s
       acts.attach(s)
       say({ connected: true, pipe: o.houseName, pid: 1, version: '' })
+      void deliver()
     },
+    go(place) { wanted = place; void deliver() },
     down(why) {
       session = undefined
       acts.detach()

@@ -2,8 +2,10 @@
 // the ≡ menu, the keyboard switch and the native menu now lives in this one list. Ids are stable (the CLI and
 // the tests name them); titles are what the palette and the menu show. Add an action here first: the palette,
 // the menu and the chord follow.
+import type { AfarDevice } from '../shared/api.ts'
 import type { HouseActAnswer, HouseActAsk } from '../shared/house-act.ts'
 import type { TerminalAppearance } from '../shared/terminal-theme.ts'
+import { afarStore } from './afar.ts'
 import type { CommandActs, DeskAsk, GroupAsk, OpenAsk, ShowAsk, TabChoice } from './command-acts.ts'
 import * as inputs from './command-inputs.ts'
 import type { Command, RunContext, RunSource } from './commands.ts'
@@ -182,7 +184,29 @@ const OPENED = 'The result has the ids of the new pane and of its desk.'
 
 const PADS_EFFECT = 'It changes the side bars of the window the person is using.'
 
+const NOTICES_TITLE = 'Avisos neste aparelho'
+const NOTICES_STATE = { on: 'ligados', off: 'desligados', blocked: 'bloqueados no navegador', unsupported: 'indisponíveis aqui' } as const
+
+/** Of a paired device alone (TetherApi.afar.device): its notices, and leaving it, which the page it goes to asks once more. */
+function deviceCommands(device: AfarDevice): Command[] {
+  let state: keyof typeof NOTICES_STATE | undefined
+  let readAt = 0
+  const read = (): void => { readAt = Date.now(); void device.notices().then(s => { state = s }, () => {}) }
+  read()
+  return [
+    { id: 'device.notices', group: GROUP.app, icon: 'bell', scope: 'person',
+      // The browser may change it on its own: whoever draws the title has it read again for the next time.
+      get title() { if (Date.now() - readAt > 2_000) read(); return state ? `${NOTICES_TITLE}: ${NOTICES_STATE[state]}` : NOTICES_TITLE },
+      run: () => device.setNotices(state !== 'on').catch(async (e: unknown) => {
+        const { showToast } = await import('./toast.ts')
+        showToast({ text: e instanceof Error ? e.message : String(e) })
+      }).finally(read) },
+    { id: 'device.leave', title: 'Sair deste aparelho…', group: GROUP.app, icon: 'sign-out', scope: 'person', danger: true, run: () => device.leave() },
+  ]
+}
+
 export function appCommands(host: CommandHost): Command[] {
+  const device = afarStore()?.device
   const confirmed = (ask: (o?: HouseActAsk) => unknown) => (source: RunSource, arg?: unknown): unknown =>
     source === 'agent' ? ask({ agent: true, confirmed: given<{ confirm?: boolean }>(arg)?.confirm === true }) : ask()
   const pane = { when: (ctx: { pane: boolean }) => ctx.pane }
@@ -427,5 +451,6 @@ export function appCommands(host: CommandHost): Command[] {
       description: 'Use it only when the person asked to leave tether and end everything. The result says whether it started; it starts right after the answer.',
       input: inputs.confirmInput('Every agent and terminal of the house is ended, the work of the turns under way is lost and the app closes; the caller goes with them.'),
       run: confirmed(ask => host.quitAll(ask)) },
+    ...(device ? deviceCommands(device) : []),
   ]
 }

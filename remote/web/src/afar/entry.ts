@@ -15,6 +15,8 @@ import type { AskBox, Chosen } from '../unlock.ts'
 import { offerOf, UNLOCK_TITLE, type Offer } from '../unlock-rules.ts'
 import { unlockFocus, unlockParts } from '../unlock-view.ts'
 import { watchUpdates } from '../update.ts'
+import { noticePlace, placeOfMessage, type NoticePlace } from './notice-place.ts'
+import { deviceHere } from './notices.ts'
 import type { Screen } from './screen.ts'
 
 const RETRY_MAX_MS = 30_000
@@ -27,6 +29,8 @@ let record: HouseRecord | undefined
 let live: Live | undefined
 let screen: Screen | undefined
 let lock: HouseLock | undefined
+/** Where a notice leads, until there is a screen to take it there. */
+let place: NoticePlace | undefined
 let mine = false
 let dialling = false
 let attempt = 0
@@ -95,6 +99,8 @@ function toPairing(o: { said?: 'revoked' | 'pending-failed'; leave?: true } = {}
   const query = q.toString()
   location.replace(`./pair.html${query ? `?${query}` : ''}${location.hash}`)
 }
+
+const here = deviceHere(() => toPairing({ leave: true }))
 
 const leave: Act = { label: SIGN_OUT_TEXT.action, run: () => toPairing({ leave: true }) }
 
@@ -174,10 +180,12 @@ async function open(l: Live): Promise<void> {
   if (!screen) {
     const [{ openScreen }, { createProver }] = await Promise.all([import('./screen.ts'), import('../unlock.ts')])
     const prover = createProver({ credentialId: () => record?.credentialId, ask: askInCover })
-    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, onLocked: () => { if (live) void locked(live) }, reconnect: retryNow })
+    screen ??= await openScreen({ house: record!.id, houseName: record!.houseName, active: r.body.active as string[], prover, here: here.device, onLocked: () => { if (live) void locked(live) }, reconnect: retryNow })
     if (live !== l) return
   }
   sayVisible()
+  here.attach(l)
+  if (place) { screen.go(place); place = undefined }
   screen.up(l)
   draw(undefined)
 }
@@ -218,6 +226,7 @@ async function dial(): Promise<void> {
 }
 
 async function ended(e: Ended): Promise<void> {
+  here.detach()
   const code = e.by === 'route' ? undefined : e.code
   if (e.by === 'peer' && code === CLOSE.revoked) {
     // Unpaired at the machine: the keys, and what this screen kept, leave the device (store.ts deleteHouse).
@@ -264,7 +273,9 @@ async function boot(): Promise<void> {
   } catch { draw({ kind: 'unsupported', title: 'Este navegador não consegue abrir o tether' }); return }
   if (!record) { toPairing(); return }
   // A pairing link opened on a device that has its house: the secret leaves the address, and nothing else happens.
-  if (location.hash.startsWith('#pair=')) history.replaceState(null, '', location.pathname + location.search)
+  // The place a notice names is taken once: a reload does not go there again.
+  place = noticePlace(location.search)
+  if (location.search || location.hash.startsWith('#pair=')) history.replaceState(null, '', location.pathname)
   // One session per device across tabs, as in the other page.
   lock = holdHouse(browserLocks(navigator), record.id, {
     own: () => { mine = true; retryNow() },
@@ -273,6 +284,7 @@ async function boot(): Promise<void> {
       clearTimeout(timer)
       const l = live
       live = undefined
+      here.detach()
       screen?.down('')
       if (l && !l.ended) void l.close(CLOSE.normal)
       draw({ kind: 'elsewhere', title: 'O tether está aberto em outra janela', act: { label: 'Usar aqui', run: () => lock?.takeOver() } })
@@ -287,6 +299,12 @@ document.addEventListener('visibilitychange', () => {
 })
 
 // The worker of the shell (../sw.ts), as the other page registers it: a new version waits for the person's tap.
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+  const to = placeOfMessage(e.data)
+  if (!to) return
+  if (screen) screen.go(to)
+  else place = to
+})
 if ('serviceWorker' in navigator) addEventListener('load', () => {
   navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => watchUpdates(reg, (bar) => {
     updateBar = bar

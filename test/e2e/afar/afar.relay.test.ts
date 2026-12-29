@@ -92,22 +92,15 @@ test('the app\'s own screen over the real relay: the desks of the house, live, l
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })
   const unlock = async (): Promise<void> => {
     await untilTrue('the cover to ask who it is', async () => await mode(afar) === 'locked', 60_000)
-    await afar.click('.afar-act')
+    await afar.click('#afar-cover [data-uv="lock"]')
     await untilTrue('the screen', async () => await mode(afar) === 'open', 60_000)
   }
   await afar.goto(url)
   await pair(afar)
   await afar.click('#guard-protect')
-  // The house may ask for one more proof before the first screen.
-  await untilTrue('the present screens', async () => {
-    if (await afar.isVisible('[data-panel="lock"] #unlock:not([disabled])')) await afar.click('#unlock', { timeout: 1_500 }).catch(() => undefined)
-    return afar.isVisible('.bl[data-link="live"]')
-  }, 45_000)
-
-  // From the screens of today, by their menu. The device stays unlocked at the house: nothing is asked again.
-  await afar.click('.bl-brand')
-  await afar.getByText('Abrir as mesas do computador').click()
+  // Protected and unlocked on the page that pairs, it goes to `/`. The device stays unlocked at the house: nothing is asked again.
   await afar.waitForSelector('#conn.on', { state: 'attached', timeout: 60_000 }).catch(async e => { throw new Error(`${e}\n${await mode(afar)} ${await afar.textContent('#afar-cover')}\n${lost.join('\n')}`) })
+  assert.equal(new URL(afar.url()).pathname, '/')
   const same = async (what: string): Promise<void> => {
     await untilTrue(what, async () => await desks(afar) === await desks(pc)).catch(async e => { throw new Error(`${e}\nPC:   ${await desks(pc)}\nafar: ${await desks(afar)}\n${lost.join('\n')}`) })
   }
