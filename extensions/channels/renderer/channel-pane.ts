@@ -516,9 +516,14 @@ export function createChannelViews(host: ChannelHost) {
     private readonly foot = el('div', 'ch-foot')
     /** The strip between the conversation and the box: one chip per agent at work. Its height is fixed (css), empty or not. */
     private readonly thinkEl = el('div', 'ch-thinking')
-    /** What each member says it is doing now, drawn at the end of the conversation, where its next speech will be born. */
+    /** What each member says it is doing now, drawn at the end of the conversation as its next speech, still waiting for the text. */
     private doing = new Map<string, { name: string; text: string }>()
-    private readonly doingEl = el('div', 'ch-doings')
+    /** What was heard of it while the first page was being read (null: no longer). */
+    private readonly earlyDoing = new Map<string, { name: string; text: string } | null>()
+    /** The waiting speeches drawn, by member: kept while they wait, so a repaint never takes an identity from under the mouse. */
+    private readonly waits = new Map<string, { key: string; el: HTMLElement; words: HTMLElement }>()
+    /** The day's line over the first of them, when the day turned since the last speech. */
+    private waitDay: HTMLElement | undefined
     private readonly thinkMore = el('span', 'ch-work-more')
     private readonly thinkAll = el('button', 'ch-stop all') as HTMLButtonElement
     /** The chips drawn, by agent: kept while the agent works, so a repaint never takes a button from under the mouse. */
@@ -1151,6 +1156,8 @@ export function createChannelViews(host: ChannelHost) {
         const earlyPolls = this.earlyPolls
         this.earlyPolls = []
         for (const ev of earlyPolls) if (ev.line.seq > page.last) this.heardPoll(ev, false)
+        for (const [member, now] of this.earlyDoing) if (now) this.doing.set(member, now); else this.doing.delete(member)
+        this.earlyDoing.clear()
       } catch (e) {
         if (this.disposed) return
         // tetherd not connected yet (the app starting) or again: read again by itself, the error goes when it answers.
@@ -1345,7 +1352,7 @@ export function createChannelViews(host: ChannelHost) {
       // A member that speaks is no longer waited for in this turn.
       if (host.busy && has('waitEndsOnLine') && ev.line.from.seat !== USER && this.answer?.members.some(m => m.id === ev.line.from.seat)) { this.spoke.add(ev.line.from.seat); this.paintThinking() }
       // Before the first answer the line may or may not be in it: keep it, and apply it when the page is in (a repeat is ignored).
-      if (!this.loaded) { if (this.early.length < PAGE_SIZE * 4) this.early.push(ev.line); return }
+      if (!this.loaded) { this.endWait(ev.line); if (this.early.length < PAGE_SIZE * 4) this.early.push(ev.line); return }
       const r = applyLine(this.timeline, ev.line, this.quiet, sparse)
       if (!r.added) {
         // Sparse keys: a held line again is the same speech grown; only it is drawn again.
@@ -1353,6 +1360,7 @@ export function createChannelViews(host: ChannelHost) {
         return
       }
       this.timeline = r.timeline
+      this.endWait(ev.line)
       // A broadcast's message that reached new agents changes the header's count.
       if (ev.line.target && this.isBroadcast()) this.paintHead()
       for (const q of this.quiet) if (q <= this.timeline.last) this.quiet.delete(q)
@@ -1428,6 +1436,7 @@ export function createChannelViews(host: ChannelHost) {
         this.contentRo?.observe(e)
         after = e
       }
+      this.paintWaits()
       this.find.painted()
       return true
     }
@@ -1440,6 +1449,7 @@ export function createChannelViews(host: ChannelHost) {
       this.toolOpen.clear()
       this.epoch = undefined
       this.early = []
+      this.earlyDoing.clear()
       this.loaded = false
       this.unread = 0
       this.stick = true
@@ -1940,7 +1950,7 @@ export function createChannelViews(host: ChannelHost) {
      * number and are no line (like a reaction): they only change their card, never the "novas" count or a repaint of the rest.
      */
     onPoll(ev: PollEvent): void {
-      if (!this.loaded) { if (this.earlyPolls.length < EARLY_REACTIONS_MAX) this.earlyPolls.push(ev); return }
+      if (!this.loaded) { this.endWait(ev.line); if (this.earlyPolls.length < EARLY_REACTIONS_MAX) this.earlyPolls.push(ev); return }
       this.heardPoll(ev, true)
     }
 
@@ -2357,6 +2367,8 @@ export function createChannelViews(host: ChannelHost) {
         this.setPins(page.pins ?? [])
         this.absorbReaders(page)
         this.quiet.clear()
+        // Who the page no longer has at something spoke, or gave up, in what was missed.
+        if (page.doing) for (const id of [...this.doing.keys()]) if (!page.doing.some(d => d.member === id)) this.doing.delete(id)
         if (!this.stick) this.unread += this.timeline.lines.filter(l => l.seq > before).length
         this.paintMsgs()
         if (this.stick) this.scrollEnd()
@@ -3492,12 +3504,13 @@ export function createChannelViews(host: ChannelHost) {
       this.toEnd()
     }
 
-    private rows(): Row[] {
+    /** `coming`: lines not said yet, taken as if they were the next ones (waitRows). */
+    private rows(coming: readonly Line[] = []): Row[] {
       // A quick question's replies are its list under the owner's message, not speeches of the timeline.
       const hidden = this.isBroadcast() ? quickReplySeqs(this.timeline.lines) : undefined
       const lines = hidden?.size ? this.timeline.lines.filter(l => !hidden.has(l.seq)) : this.timeline.lines
       const ownerId = this.answer ? ownerIdNow(this.answer.channel) : undefined
-      return rowsOf(lines, {
+      return rowsOf(coming.length > 0 ? [...lines, ...coming] : lines, {
         moderatorName: moderatorName(),
         ...(this.dividerAt !== undefined ? { newFrom: this.dividerAt } : {}),
         ...(marks.of(this.channelId).firstToMe !== undefined ? { firstToMe: marks.of(this.channelId).firstToMe! } : {}),
@@ -3605,6 +3618,7 @@ export function createChannelViews(host: ChannelHost) {
       // A speech (or one of its pills) that holds the keyboard keeps it through the redraw: a new line must not throw the focus away.
       const held = document.activeElement instanceof HTMLElement && m.contains(document.activeElement) ? document.activeElement : undefined
       const heldSeq = held?.closest<HTMLElement>('.ch-msg')?.dataset.seq
+      const heldWait = held?.closest<HTMLElement>('.ch-wait')?.dataset.agent
       const heldKey = held?.classList.contains('ch-pill') ? held.dataset.key : undefined
       // A poll's card too: the reason being typed (from afar every notice of the house draws the conversation again).
       const heldPoll = held?.closest<HTMLElement>('.ch-prow')?.dataset.seq
@@ -3612,7 +3626,7 @@ export function createChannelViews(host: ChannelHost) {
       // And a control of a broadcast's round, on either row.
       const heldAct = held?.closest('.bc-to, .bc-head, .bc-round') ? held.dataset.act : undefined
       m.replaceChildren()
-      try { this.fillMsgs(m); this.paintDoing() } finally {
+      try { this.fillMsgs(m); this.paintWaits() } finally {
         if (keepTop !== undefined && this.visible()) {
           m.scrollTop = keepTop
           if (reading) {
@@ -3626,6 +3640,7 @@ export function createChannelViews(host: ChannelHost) {
         const again = heldKey !== undefined ? msg?.querySelector<HTMLElement>(`.ch-pill[data-key="${CSS.escape(heldKey)}"]`) : undefined
         ;(again ?? msg)?.focus({ preventScroll: true })
       }
+      if (heldWait !== undefined) this.focusWaited(heldWait)
       const pollRow = pollBack && m.querySelector<HTMLElement>(`.ch-prow[data-seq="${heldPoll}"]`)
       if (pollRow) pollBack(pollRow)
       const round = heldAct !== undefined && m.querySelector<HTMLElement>(`[data-seq="${heldSeq ?? heldPoll}"]`)
@@ -3674,30 +3689,101 @@ export function createChannelViews(host: ChannelHost) {
 
     onDoing(ev: DoingEvent): void {
       if (this.disposed) return
-      if (ev.text === null) this.doing.delete(ev.member)
-      else this.doing.set(ev.member, { name: ev.name, text: ev.text })
-      this.paintDoing()
-      if (this.stick && this.pendingScroll === undefined) this.scrollEnd()
+      const now = ev.text === null ? null : { name: ev.name, text: ev.text }
+      // The page being read may predate it: it goes over the page's (load).
+      if (!this.loaded) { this.earlyDoing.set(ev.member, now); return }
+      const had = this.doing.get(ev.member)
+      if (now) this.doing.set(ev.member, now); else this.doing.delete(ev.member)
+      // Only the words changed: nothing else of the waiting speech is touched (a click or the focus on its identity goes on).
+      const drawn = this.waits.get(ev.member)
+      if (now && drawn && had?.name === now.name) { drawn.words.textContent = now.text; return }
+      this.paintWaits()
+      if (this.stick && this.pendingScroll === undefined && !this.find.isFiltering()) this.scrollEnd()
     }
 
-    /** The passing lines: never part of the history, and not read aloud (they change at every step). */
-    private paintDoing(): void {
-      const box = this.doingEl
-      // The search shows matching speeches only.
-      if (this.doing.size === 0 || !this.loaded || this.find.isFiltering()) { box.remove(); return }
-      box.setAttribute('aria-live', 'off')
-      box.replaceChildren(...[...this.doing].map(([id, { name, text }]) => {
-        const row = el('div', 'ch-doing')
-        row.dataset.agent = id
-        const who = el('span', 'ch-oname', name)
-        hueStyle(who, hueOf(id))
-        const what = el('span', 'ch-doing-text', text)
-        what.append(el('span', 'ch-thinking-dots', '…'))
-        row.append(who, what)
-        return row
-      }))
-      if (this.msgs.lastElementChild !== box) this.msgs.append(box)
-      this.contentRo?.observe(box)
+    /** Who spoke is no longer waited for: called before the speech is drawn, so the two are never on the screen together. */
+    private endWait(l: Line): void {
+      if (l.kind !== 'message' && l.kind !== 'poll') return
+      if (this.loaded) this.doing.delete(l.from.seat); else this.earlyDoing.set(l.from.seat, null)
+    }
+
+    /** The speeches being waited for, as `rowsOf` would draw them if they came now, in this order: with no header where they would have none, and the day's line when it turned. */
+    private waitRows(): Row[] {
+      if (this.doing.size === 0 || !this.loaded || this.find.isFiltering()) return []
+      const at = new Date().toISOString()
+      const last = this.timeline.lines.at(-1)
+      const rows = this.rows([...this.doing].map(([member, { name }], i): Line => ({
+        seq: -1 - i, at, kind: 'message', from: { id: member, name, role: 'member', seat: member }, body: '',
+        // To whom it will speak is not known yet: to the same as its speech right before, when there is one.
+        ...(last?.from.seat === member && last.to ? { to: last.to } : {}),
+      })))
+      const first = rows.findIndex(r => r.kind === 'say' && r.seq < 0)
+      return rows.slice(rows[first - 1]?.kind === 'day' ? first - 1 : first)
+    }
+
+    /**
+     * The speeches being waited for, after the conversation and before the person's held ones. They are no speeches yet: no
+     * `.ch-msg` and no `data-seq` (what reacts, answers, searches, counts and walks goes by those), and not read aloud. One that is
+     * drawn already is not moved nor built again.
+     */
+    private paintWaits(): void {
+      const rows = this.waitRows()
+      if (rows.length === 0 && this.waits.size === 0) return
+      const m = this.msgs
+      const held = document.activeElement instanceof HTMLElement && m.contains(document.activeElement) ? document.activeElement.closest<HTMLElement>('.ch-wait')?.dataset.agent : undefined
+      const had = new Map(this.waits)
+      this.waits.clear()
+      this.waitDay?.remove()
+      this.waitDay = undefined
+      const want: HTMLElement[] = []
+      for (const r of rows) {
+        if (r.kind === 'day') {
+          this.waitDay = this.rowEl(r)
+          this.waitDay.setAttribute('aria-live', 'off')
+          want.push(this.waitDay)
+        } else if (r.kind === 'say') {
+          const text = this.doing.get(r.authorId)?.text ?? ''
+          const key = JSON.stringify([r.name, r.continued, r.crown])
+          const old = had.get(r.authorId)
+          const w = old?.key === key ? old : { key, ...this.waitEl(r) }
+          if (w.words.textContent !== text) w.words.textContent = text
+          this.waits.set(r.authorId, w)
+          want.push(w.el)
+        }
+      }
+      for (const [id, w] of had) if (this.waits.get(id) !== w) w.el.remove()
+      let next = m.querySelector<HTMLElement>(':scope > .ch-pend')
+      for (const e of want.reverse()) {
+        if (e.parentElement !== m || e.nextElementSibling !== next) m.insertBefore(e, next)
+        this.contentRo?.observe(e)
+        next = e
+      }
+      if (held !== undefined) this.focusWaited(held)
+    }
+
+    /** The keyboard was on the identity of a waiting speech that was drawn again: it goes to that identity, or to the one of the speech that came in its place, or to the conversation. */
+    private focusWaited(id: string): void {
+      const place = this.waits.get(id)?.el ?? this.walkLines().at(-1)
+      const ident = place?.querySelector<HTMLElement>(`:scope > .ch-who > .ch-ident-link[data-agent="${CSS.escape(id)}"]`) ?? this.msgs
+      if (ident !== document.activeElement) ident.focus({ preventScroll: true })
+    }
+
+    /** A waiting speech: the shell of a speech (rowEl) with what its author is doing where the text will be, and the room of the foot. */
+    private waitEl(r: Extract<Row, { kind: 'say' }>): { el: HTMLElement; words: HTMLElement } {
+      const e = el('div', `ch-wait${r.continued ? ' continued' : ''}`)
+      e.dataset.agent = r.authorId
+      e.setAttribute('aria-live', 'off')
+      hueStyle(e, r.hue)
+      if (!r.continued) {
+        const who = el('div', 'ch-who')
+        who.append(this.authorEl(r))
+        e.append(who)
+      }
+      const words = el('span', '')
+      const body = el('div', 'ch-wait-text')
+      body.append(words, el('span', 'ch-thinking-dots', '…'))
+      e.append(body, el('div', 'ch-mfoot'))
+      return { el: e, words }
     }
 
     private fillMsgs(m: HTMLElement): void {
