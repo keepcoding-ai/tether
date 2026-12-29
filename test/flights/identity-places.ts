@@ -146,16 +146,17 @@ async function eventually<T>(f: () => T | undefined | false | Promise<T | undefi
 let passed = 0
 let failed = 0
 let page: Page | undefined
-/** One step, one line. What `body` throws is the FAIL, with a photo when there is a window. */
-async function step(name: string, body: () => Promise<string>, ms = 120_000): Promise<void> {
-  if (gaveUp()) return
-  try { say(`PASS ${name}: ${await within(ms, name, body())}`); passed++ } catch (e) {
+/** One step, one line: whether it passed. What `body` throws is the FAIL, with a photo when there is a window. */
+async function step(name: string, body: () => Promise<string>, ms = 120_000): Promise<boolean> {
+  if (gaveUp()) return false
+  try { say(`PASS ${name}: ${await within(ms, name, body())}`); passed++; return true } catch (e) {
     failed++
     say(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`)
     await page?.screenshot({ path: join(run, `${name.split('.')[0]}-falhou.png`), timeout: 20_000 }).catch(() => {})
     // The next step starts with no box and no menu open.
     await page?.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) (d as HTMLDialogElement).close() }).catch(() => {})
     await page?.keyboard.press('Escape').catch(() => {})
+    return false
   }
 }
 
@@ -195,6 +196,16 @@ async function inPane(slotId: string, ...argv: string[]): Promise<void> {
 
 // ---------- the tetherd: the version before, then this one, on the same home ----------
 
+/**
+ * The environment of the two tetherds and of the app. It is handed to each one and never written to `process.env`: the guard of the
+ * app (../e2e/app-env.ts) takes a value this process has too for one of the pane it runs in, and refuses or drops it.
+ */
+const childEnv: Record<string, string> = {}
+for (const [k, v] of Object.entries(process.env)) if (v !== undefined) childEnv[k] = v
+Object.assign(childEnv, {
+  TETHER_HOME: home, TETHER_USER_DIR: user, TETHER_PIPE: pipe, TETHER_NODE: process.execPath, TETHER_NO_SHORTCUT_HEAL: '1', TETHER_SOUL_CMD: parkedAgent(),
+})
+
 let daemon: { child: ChildProcess; owned: Owned } | undefined
 let client: DaemonClient | undefined
 const tetherds: Owned[] = []
@@ -202,7 +213,7 @@ const tetherds: Owned[] = []
 async function startTetherd(entry: string, what: string): Promise<void> {
   const file = join(run, `${what}.out`)
   const out = openSync(file, 'a')
-  const child = spawn(process.execPath, [entry], { cwd: run, env: process.env, stdio: ['ignore', out, out], windowsHide: true })
+  const child = spawn(process.execPath, [entry], { cwd: run, env: childEnv, stdio: ['ignore', out, out], windowsHide: true })
   const owned = await claim(child.pid!, { cmdIncludes: entry, what })
   daemon = { child, owned }
   tetherds.push(owned)
@@ -348,12 +359,11 @@ async function newDesk(name: string, slot?: string): Promise<string> {
   return id
 }
 
-async function arm(): Promise<void> {
-  await step('B0. the app over the same home', async () => {
+/** Whether there is a window to look at; without one nothing after it runs. */
+async function openApp(): Promise<boolean> {
+  return step('B0. the app over the same home', async () => {
     need(client && channel, 'part A left no house to open')
-    const env: Record<string, string> = {}
-    for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
-    app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron') as string, args: [mainPath], cwd: run, env: { ...env, TETHER_E2E_HIDDEN: '1' } })
+    app = await _electron.launch({ executablePath: createRequire(import.meta.url)('electron') as string, args: [mainPath], cwd: run, env: { ...childEnv, TETHER_E2E_HIDDEN: '1' } })
     page = await app.firstWindow()
     // Longer than a stop of the machine; the steps have their own deadlines.
     page.setDefaultTimeout(45_000)
@@ -370,7 +380,9 @@ async function arm(): Promise<void> {
     }
     return 'hidden window, light theme, two live agents'
   }, 240_000)
+}
 
+async function arm(): Promise<void> {
   await step('B1. two desks with a pane each, one of Lia and one of the agent', async () => {
     need(page, 'there is no window')
     desks.being = await newDesk('Mesa da Lia', helper)
@@ -632,9 +644,6 @@ async function land(): Promise<void> {
 }
 
 try {
-  Object.assign(process.env, {
-    TETHER_HOME: home, TETHER_USER_DIR: user, TETHER_PIPE: pipe, TETHER_NODE: process.execPath, TETHER_NO_SHORTCUT_HEAL: '1', TETHER_SOUL_CMD: parkedAgent(),
-  })
   // `computer` registers a real shortcut of Windows while it is on.
   writeFileSync(join(user, 'settings.json'), `${JSON.stringify({
     trayNoticeShown: true,
@@ -645,8 +654,10 @@ try {
   }, null, 2)}\n`)
   say(`flight: ${run}`)
   await partA()
-  await arm()
-  await places()
+  if (await openApp()) {
+    await arm()
+    await places()
+  } else say(`did not run, with no app to look at (B0): B1, B2, ${PLACES.filter(p => !only || only.includes(p)).join(', ')}`)
 } catch (e) {
   failed++
   say(`FAIL the flight: ${e instanceof Error ? e.stack : String(e)}`)
