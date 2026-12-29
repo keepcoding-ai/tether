@@ -126,6 +126,8 @@ export const TALK_ERROR_CODES = [
   'unknown-agent', 'name-taken', 'bad-name', 'exists', 'desk', 'not-closed', 'not-member',
   // The owner of the channel muted or removed the person.
   'muted', 'removed',
+  // What only the owner of the channel does.
+  'not-owner',
 ] as const
 /**
  * The refusals of a management act (RR5 5.2), by tetherd's own error codes (src/daemon/protocol.ts ErrorCode): an id that

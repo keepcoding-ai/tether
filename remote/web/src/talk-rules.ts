@@ -152,6 +152,7 @@ export function whyText(why: string | undefined): string {
     case 'closed': return 'O canal está encerrado.'
     case 'muted': return 'Silenciaram você neste canal.'
     case 'removed': return 'Tiraram você deste canal. Você ainda pode ler.'
+    case 'not-owner': return 'Só o dono do canal faz isto.'
     case 'unknown-channel': return 'Este canal não existe mais.'
     case 'too-long': return `A fala passa de ${SAY_TEXT_MAX} caracteres.`
     case 'no-credential': return 'Este aparelho só vê. Para escrever, escolha no computador, em Aparelhos, como ele libera a edição.'

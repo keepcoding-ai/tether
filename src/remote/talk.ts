@@ -214,6 +214,8 @@ export const TALK_REFUSALS = {
   // The owner of the channel muted or removed the person.
   muted: RES_STATUS.failed,
   removed: RES_STATUS.failed,
+  // What only the owner of the channel does.
+  'not-owner': RES_STATUS.failed,
 } as const satisfies Partial<Record<ErrorCode, ResStatus>>
 export type TalkRefusalCode = keyof typeof TALK_REFUSALS
 
