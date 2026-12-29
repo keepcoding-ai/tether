@@ -175,7 +175,7 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'boards.issues', 'boards.list', 'boards.more', 'boards.read', 'channels.file', 'channels.marks', 'channels.page', 'chats.list', 'create.options',
       'direct.card', 'direct.close', 'direct.open', 'direct.read', 'efforts.activity', 'efforts.list', 'efforts.read', 'house.asks', 'issues.activity', 'issues.list', 'issues.read',
       'notes.list', 'notes.read', 'peek.agent.last-answer', 'peek.browser.shot', 'regency.tree',
-      'talk.asks', 'talk.controls', 'talk.list', 'talk.marks', 'talk.members', 'talk.page', 'talk.pins', 'talk.round', ...Object.keys(ITEMS_READS),
+      'talk.asks', 'talk.controls', 'talk.list', 'talk.marks', 'talk.members', 'talk.page', 'talk.pins', 'talk.round', 'talk.soul', 'talk.soul-read', ...Object.keys(ITEMS_READS),
     ].sort())
     assert.deepEqual(Object.keys(EXT_WRITES).filter(n => n.startsWith('channels.')).sort(), [
       'channels.close', 'channels.create', 'channels.give', 'channels.join', 'channels.mute', 'channels.poll', 'channels.poll-close', 'channels.react',
@@ -293,6 +293,8 @@ describe("the class 'ext-read': a read of an extension, listed by name", () => {
       'talk.marks': { ext: 'channels', name: 'marks' },
       'talk.round': { ext: 'channels', name: 'round' },
       'talk.controls': { ext: 'for-agents', name: 'direct.controls' },
+      'talk.soul': { ext: 'soul', name: 'chat.open' },
+      'talk.soul-read': { ext: 'soul', name: 'chat.read' },
       ...ITEMS_READS,
     })
     // The writes of the same extensions (the person's speech and gestures, the app's publish): none is a read pair.

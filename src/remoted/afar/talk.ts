@@ -2,13 +2,13 @@
 // Direto no line of today gives (src/remoted/direct.ts and ../house.ts answer the rest). The list of channels is read from
 // tetherd once and kept by its events; the lines go as they are said, whole for the channels some screen has open and only
 // their beginning for the others, which need it for the marks alone.
-import { DIRECT_EVENT } from '../../remote/direct.ts'
+import { DIRECT_EVENT, DIRECT_TEXT_MAX } from '../../remote/direct.ts'
 import type { AfarOp } from '../../remote/afar/index.ts'
 import { PAGE_CHARS } from '../../remote/afar/kinds.ts'
-import { controlAllowed, roundCounts, TALK_EVT, TALK_PAGE_MAX, talkAsks, talkChannel, talkLine, talkPoll, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../remote/afar/talk.ts'
-import { arr, int, iso, label, name64, rec } from '../../remote/clean.ts'
+import { controlAllowed, isCall, isCursor, roundCounts, soulLine, soulView, type SoulLineBody, type SoulNews, TALK_EVT, TALK_PAGE_MAX, TALK_WRITES, talkAsks, talkChannel, talkLine, talkPoll, type TalkChannel, type TalkMark, type TalkSaid, type TalkState } from '../../remote/afar/talk.ts'
+import { arr, int, iso, label, multiline, name64, rec } from '../../remote/clean.ts'
 import { RES_STATUS } from '../../remote/index.ts'
-import { isTalkRefusal, TALK_REFUSALS } from '../../remote/talk.ts'
+import { isTalkRefusal, SAY_TEXT_MAX, TALK_REFUSALS } from '../../remote/talk.ts'
 import { ReadError, SharedRead } from '../reads.ts'
 import { WriteError } from '../writes.ts'
 import { answer, badRequest, Changes, notImplemented, parts, refusal, refused, type AfarAnswer, type AfarDue, type AfarFamily, type AfarHouse, type AfarNews } from './kinds.ts'
@@ -20,6 +20,10 @@ const STATE = /^[a-z][a-z-]{0,31}$/
 const OPEN_MAX = 256
 /** What waits for the tick at most; over it the screens read their channels again. */
 const SAID_MAX = 500
+/** The Soul's tabs some device joined, and the lines of one that wait for the tick; over it the page is read again. */
+const SOULS_MAX = 64
+const SOUL_LINES_MAX = 200
+const CHOICE = /^[\w-]{1,32}$/
 const EXT = 'channels'
 const CHANNEL_EVENTS = [TALK_EVT.talkChannels.name, TALK_EVT.talkLines.name, TALK_EVT.talkState.name]
 
@@ -93,6 +97,36 @@ export function talkFamily(h: AfarHouse): AfarFamily {
   /** Somebody follows, or is about to: with nobody, what is said is not kept. */
   let heard = false
 
+  // ---- the Soul's tabs
+  const souls = new Map<string, { lines: Map<number, SoulLineBody>; epoch: string; reset?: SoulNews['reset']; view?: SoulNews['view'] }>()
+  const joined = (chat: string): void => {
+    const at = souls.get(chat)
+    souls.delete(chat)
+    souls.set(chat, at ?? { lines: new Map(), epoch: '' })
+    if (souls.size > SOULS_MAX) souls.delete(souls.keys().next().value!)
+  }
+  function hearSoul(name: string, p: Record<string, unknown>): void {
+    const at = typeof p.chat === 'string' ? souls.get(p.chat) : undefined
+    if (!at) return
+    const epoch = isCall(p.epoch) ? p.epoch : ''
+    if (name === 'chat.view') { at.view = soulView(p.view, h.home); return }
+    if (name === 'chat.reset') { at.lines.clear(); at.reset = { epoch, degraded: p.degraded === true }; return }
+    if (name !== 'chat.lines') return
+    if (epoch !== at.epoch) { at.lines.clear(); at.epoch = epoch }
+    for (const l0 of arr(p.events, SOUL_LINES_MAX)) { const l = soulLine(l0, h.home); if (l) at.lines.set(l.pos, l) }
+    if (at.lines.size >= SOUL_LINES_MAX) { at.lines.clear(); at.reset = { epoch, degraded: false } }
+  }
+  const soulNews = (): SoulNews[] => [...souls].flatMap(([chat, at]) => {
+    const out: SoulNews[] = []
+    if (at.reset) out.push({ chat, reset: at.reset })
+    for (const events of parts([...at.lines.values()], PAGE_CHARS)) out.push({ chat, lines: { epoch: at.epoch, events } })
+    if (at.view) out.push({ chat, view: at.view })
+    at.lines.clear()
+    delete at.reset
+    delete at.view
+    return out
+  })
+
   // ---- what waits for the person: only the channels the marks say have something are read
   const marks = new SharedRead(async (): Promise<TalkMark[]> => {
     const out: TalkMark[] = []
@@ -111,7 +145,7 @@ export function talkFamily(h: AfarHouse): AfarFamily {
   async function serve(op: AfarOp, body: Record<string, unknown>, barred: () => boolean): Promise<AfarAnswer> {
     const { reads: from, writes } = h
     if (!from) return notImplemented()
-    const { channel, after, slotId } = body
+    const { channel, after, slotId, chat } = body
     if (after !== undefined && !isId(after)) return badRequest()
     try {
       switch (op) {
@@ -145,14 +179,31 @@ export function talkFamily(h: AfarHouse): AfarFamily {
         }
         case 'talk.controls':
           return isId(slotId) ? answer(op, { answer: await from.read(op, { slot: slotId }), home: h.home }, { follow: [TALK_EVT.talkControl.name] }) : badRequest()
+        case 'talk.soul': {
+          // Only a tab the PC has open: tetherd starts none for a device, and says so.
+          if (!isId(chat)) return badRequest()
+          // Before the read, for what is said while it is on its way; and after it, for a tick with nobody following lets go of the tabs.
+          joined(chat)
+          const view = await from.read(op, { chat })
+          joined(chat)
+          return answer(op, { answer: view, home: h.home }, { follow: [TALK_EVT.talkSoul.name] })
+        }
+        case 'talk.soul-read': {
+          const { cursor, limit } = body
+          if (!isId(chat) || (cursor !== undefined && !isCursor(cursor)) || (limit !== undefined && int(limit, 1, TALK_PAGE_MAX) === undefined)) return badRequest()
+          return answer(op, { answer: await from.read(op, { chat, limit: limit ?? 20, ...(cursor !== undefined ? { cursor } : {}) }), home: h.home })
+        }
       }
     } catch (e) { return told(e) }
     if (!writes) return notImplemented()
-    if (!isId(slotId)) return badRequest()
-    const act = async <K extends 'talk.reply' | 'talk.interrupt' | 'talk.control'>(op: K, args: Record<string, unknown>): Promise<AfarAnswer> => {
-      if (barred()) return refused(RES_STATUS.failed, 'failed', slotId)
-      try { return answer(op, { answer: await writes.write(op, { slot: slotId, ...args }).answer, home: h.home } as never, { target: slotId }) } catch (e) { return told(e, slotId) }
+    const target = op.startsWith('talk.soul') ? chat : slotId ?? channel
+    if (!isId(target)) return badRequest()
+    const write = async (op: keyof typeof TALK_WRITES, args: Record<string, unknown>): Promise<AfarAnswer> => {
+      if (barred()) return refused(RES_STATUS.failed, 'failed', target)
+      try { return answer(op, { answer: await writes.write(op, args).answer, home: h.home } as never, { target }) } catch (e) { return told(e, target) }
     }
+    const act = (op: keyof typeof TALK_WRITES, args: Record<string, unknown>): Promise<AfarAnswer> => write(op, { slot: target, ...args })
+    const { seq, text } = body
     switch (op) {
       case 'talk.reply': {
         const answers = answersOf(body.answers)
@@ -160,6 +211,18 @@ export function talkFamily(h: AfarHouse): AfarFamily {
       }
       case 'talk.interrupt': return act(op, {})
       case 'talk.control': return controlAllowed(body.id, body.value) ? act(op, { id: body.id, value: body.value }) : badRequest()
+      case 'talk.edit': return isSeq(seq) && isText(text, SAY_TEXT_MAX) && multiline(text).trim() !== '' ? write(op, { channel: target, seq, text: multiline(text) }) : badRequest()
+      case 'talk.pin':
+      case 'talk.unpin': return isSeq(seq) ? write(op, { channel: target, seq }) : badRequest()
+      case 'talk.quiet': return typeof body.on === 'boolean' ? write(op, { channel: target, on: body.on }) : badRequest()
+      case 'talk.soul-send': return isText(text, DIRECT_TEXT_MAX) && multiline(text).trim() !== '' ? write(op, { chat: target, text: multiline(text) }) : badRequest()
+      case 'talk.soul-interrupt': return write(op, { chat: target })
+      case 'talk.soul-answer': {
+        const { id, choice } = body
+        const answers = body.answers === undefined ? undefined : answersOf(body.answers)
+        if (!isCall(id) || (choice === undefined) === (answers === undefined) || (choice !== undefined && !(typeof choice === 'string' && CHOICE.test(choice)))) return badRequest()
+        return write(op, { chat: target, id, ...(answers ? { answers } : { choice }) })
+      }
     }
     return notImplemented()
   }
@@ -217,11 +280,14 @@ export function talkFamily(h: AfarHouse): AfarFamily {
     news(n: AfarNews): void {
       if (n.t !== 'ext-event') return
       if (n.ext === EXT) hear(n.name, rec(n.payload))
+      else if (n.ext === 'soul') hearSoul(n.name, rec(n.payload))
       else if (n.ext === 'for-agents' && n.name === DIRECT_EVENT.control && controls.length < 64) controls.push(n.payload)
     },
     take(_nowMs, followed): AfarDue[] {
       const due: AfarDue[] = []
-      const { talkChannels, talkLines, talkState, talkControl } = TALK_EVT
+      const { talkChannels, talkLines, talkState, talkControl, talkSoul } = TALK_EVT
+      if (!followed(talkSoul.name)) souls.clear()
+      else for (const src of soulNews()) due.push({ line: talkSoul, src })
       if (followed(talkControl.name)) for (const payload of controls) due.push({ line: talkControl, src: { payload, home: h.home } })
       controls = []
       if (!followed(talkLines.name)) { rows.forget(); if (heard) { heard = false; forget() } return due }

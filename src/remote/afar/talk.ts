@@ -6,7 +6,7 @@
 // `channels.page`; an attachment goes by its name and size, never by its path; what the machine fills names no path.
 import { arr, ID_RE, int, iso, label, multiline, name64, oneOf, opt, pathsOut, rec } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
-import { all, op, pageOf, pending, type Asks } from './kinds.ts'
+import { all, never, op, pageOf, pending, type Asks } from './kinds.ts'
 
 /** The scopes a line of this family may ask. */
 export const TALK_SCOPES = ['channels', 'direct', 'direct:write', 'manage:destructive'] as const
@@ -20,15 +20,25 @@ export const TALK_CODES = {
   'talk.marks': 0x0a05,
   'talk.round': 0x0a06,
   'talk.controls': 0x0a07,
+  'talk.soul': 0x0a08,
+  'talk.soul-read': 0x0a09,
   'talk.reply': 0x0a10,
   'talk.interrupt': 0x0a11,
   'talk.control': 0x0a12,
+  'talk.edit': 0x0a13,
+  'talk.pin': 0x0a14,
+  'talk.unpin': 0x0a15,
+  'talk.quiet': 0x0a16,
+  'talk.soul-send': 0x0a17,
+  'talk.soul-answer': 0x0a18,
+  'talk.soul-interrupt': 0x0a19,
 } as const
 
 /**
  * Reading is `channels` / `direct`, as the lines of today. Answering all of an agent's questions is what `direct.answer` is for
  * one; stopping its turn takes nothing from it that a next word does not give back. A control never gives an agent more power
- * (`controlAllowed`): that is not an act of an unlocked device alone.
+ * (`controlAllowed`): that is not an act of an unlocked device alone. `talk.soul*` is the Soul's conversation in a tab (`soul/chat.*`),
+ * a Direto by another door: a device joins one the PC has open, and starts, reopens or closes none.
  */
 export const TALK_LINES = {
   'talk.list': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['after', 'channel'], pipe: ['ext-request'] },
@@ -39,9 +49,18 @@ export const TALK_LINES = {
   'talk.marks': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['after'], pipe: ['ext-request'] },
   'talk.round': { scope: 'channels', presence: 'unlocked', mutates: false, gesture: false, body: ['channel', 'seq', 'state', 'limit', 'cursor'], pipe: ['ext-request'] },
   'talk.controls': { scope: 'direct', presence: 'unlocked', mutates: false, gesture: false, body: ['slotId'], pipe: ['ext-request'] },
+  'talk.soul': { scope: 'direct', presence: 'unlocked', mutates: false, gesture: false, body: ['chat'], pipe: ['ext-request'] },
+  'talk.soul-read': { scope: 'direct', presence: 'unlocked', mutates: false, gesture: false, body: ['chat', 'cursor', 'limit'], pipe: ['ext-request'] },
   'talk.reply': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'ask', 'answers'], pipe: ['ext-request'] },
   'talk.interrupt': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId'], pipe: ['ext-request'] },
   'talk.control': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['slotId', 'id', 'value'], pipe: ['ext-request'] },
+  'talk.edit': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'seq', 'text'], pipe: ['ext-request'] },
+  'talk.pin': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'seq'], pipe: ['ext-request'] },
+  'talk.unpin': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'seq'], pipe: ['ext-request'] },
+  'talk.quiet': { scope: 'channels', presence: 'unlocked', mutates: true, gesture: true, body: ['channel', 'on'], pipe: ['ext-request'] },
+  'talk.soul-send': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['chat', 'text'], pipe: ['ext-request'] },
+  'talk.soul-answer': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['chat', 'id', 'choice', 'answers'], pipe: ['ext-request'] },
+  'talk.soul-interrupt': { scope: 'direct:write', presence: 'unlocked', mutates: true, gesture: true, body: ['chat'], pipe: ['ext-request'] },
 } as const satisfies { readonly [K in keyof typeof TALK_CODES]: OpRule }
 
 /**
@@ -53,6 +72,7 @@ export const TALK_EVT = {
   talkLines: { code: 0x0a01, name: 'talk.lines', scope: 'channels', presence: 'unlocked' },
   talkState: { code: 0x0a02, name: 'talk.state.changed', scope: 'channels', presence: 'unlocked' },
   talkControl: { code: 0x0a03, name: 'talk.control.changed', scope: 'direct', presence: 'unlocked' },
+  talkSoul: { code: 0x0a04, name: 'talk.soul.changed', scope: 'direct', presence: 'unlocked' },
 } as const satisfies Record<string, EvtLine>
 
 /** What the portal may send tetherd for these lines (src/remoted/reach.ts): the types of the pipe, their fields, the extension pairs. */
@@ -68,11 +88,20 @@ export const TALK_READS = {
   'talk.marks': { ext: 'channels', name: 'marks' },
   'talk.round': { ext: 'channels', name: 'round' },
   'talk.controls': { ext: 'for-agents', name: 'direct.controls' },
+  'talk.soul': { ext: 'soul', name: 'chat.open' },
+  'talk.soul-read': { ext: 'soul', name: 'chat.read' },
 } as const
 export const TALK_WRITES = {
   'talk.reply': { ext: 'for-agents', name: 'direct.reply' },
   'talk.interrupt': { ext: 'for-agents', name: 'direct.interrupt' },
   'talk.control': { ext: 'for-agents', name: 'direct.control' },
+  'talk.edit': { ext: 'channels', name: 'edit' },
+  'talk.pin': { ext: 'channels', name: 'pin' },
+  'talk.unpin': { ext: 'channels', name: 'unpin' },
+  'talk.quiet': { ext: 'channels', name: 'quiet' },
+  'talk.soul-send': { ext: 'soul', name: 'chat.send' },
+  'talk.soul-answer': { ext: 'soul', name: 'chat.answer' },
+  'talk.soul-interrupt': { ext: 'soul', name: 'chat.interrupt' },
 } as const
 
 // ---- projections: the shapes are the channels extension's own (extensions/channels/rules.ts, daemon/requests.ts), field by field
@@ -290,6 +319,82 @@ function controls(s: Answered): { controls: Obj[] } {
 const outcome = (s: Answered): Obj => { const a = rec(s.answer); return opt<Obj>({ state: word(a.state) ?? 'refused' }, { reason: typeof a.reason === 'string' ? label(a.reason, 300, s.home) : undefined }) }
 const replied = (s: Answered): Obj => { const a = rec(s.answer); return a.ok === true ? { ok: true } : { ok: false, reason: word(a.reason) ?? 'failed' } }
 
+// ---- the Soul's conversation in a tab (extensions/soul/chat-protocol.ts)
+
+const PLACE_RE = /^[\w.:-]{1,256}$/
+const CURSOR_RE = /^[^\s\\/]{1,512}$/
+const TOOL_RE = /^[\w.:-]{1,128}$/
+const DETAIL_MAX = 2000
+const DIFF_ROWS = 120
+/** A call that waits, by the name the answer gives back. */
+export const isCall = (v: unknown): v is string => typeof v === 'string' && PLACE_RE.test(v)
+export const isCursor = (v: unknown): v is string => typeof v === 'string' && CURSOR_RE.test(v)
+/** What the agent or its tools wrote: the machine's paths out, as in the Direto. */
+const spoken = (v: unknown, max: number, home: Home): string => (typeof v === 'string' ? prose(pathsOut(v, home), max) : '')
+const spokenOr = (v: unknown, max: number, home: Home): string | undefined => spoken(v, max, home) || undefined
+const baseOf = (v: unknown, home: Home): string => label(typeof v === 'string' ? v.split(/[\\/]/).filter(Boolean).pop() ?? '' : '', 128, home)
+
+export interface SoulLineBody { pos: number; [k: string]: unknown }
+export function soulLine(v: unknown, home: Home): SoulLineBody | undefined {
+  const l = rec(v), pos = int(l.pos), kind = oneOf(l.kind, ['me', 'agent', 'activity', 'ask'] as const)
+  if (pos === undefined || !kind || typeof l.id !== 'string' || !/^[\w.:#-]{1,160}$/.test(l.id)) return undefined
+  const t = rec(l.tool), d = rec(t.diff), state = oneOf(t.state, ['running', 'done', 'failed', 'refused', 'stopped'] as const)
+  const rows = arr(d.rows, DIFF_ROWS).map((r) => ({ op: oneOf(rec(r).op, [' ', '-', '+'] as const) ?? ' ', text: prose(rec(r).text, 300) }))
+  return opt<SoulLineBody>({ pos, id: l.id, kind, text: spoken(l.text, TALK_BODY_MAX, home) }, {
+    at: iso(l.at), detail: spokenOr(l.detail, DETAIL_MAX, home), turn: oneOf(l.turn, ['start', 'end'] as const),
+    tool: state && typeof t.name === 'string' && TOOL_RE.test(t.name) ? opt<Obj>({ name: t.name, state }, {
+      result: spokenOr(t.result, DETAIL_MAX, home),
+      diff: t.diff ? opt<Obj>({ path: baseOf(d.path, home), kind: d.kind === 'write' ? 'write' : 'edit', rows, added: int(d.added) ?? 0, removed: int(d.removed) ?? 0 }, { everywhere: yes(d.everywhere), cut: d.cut === true || arr(d.rows, DIFF_ROWS + 1).length > DIFF_ROWS ? true : undefined }) : undefined,
+    }) : undefined,
+  })
+}
+
+function soulCard(v: unknown, home: Home): Obj {
+  const c = rec(v), k = rec(c.card), a = rec(k.ask), state = oneOf(c.state, ['busy', 'permission', 'question'] as const)
+  if ((state !== 'permission' && state !== 'question') || !isCall(c.id)) return { state: state === 'busy' ? 'busy' : 'idle' }
+  // Whole or not at all: an answer goes by the indexes.
+  const ask = isCall(a.id) && Array.isArray(a.questions) && a.questions.length <= 16 ? opt<Obj>({
+    id: a.id,
+    questions: a.questions.map(rec).map((q) => ({
+      question: spoken(q.question, DETAIL_MAX, home), header: label(q.header, 64, home), multiSelect: q.multiSelect === true,
+      options: arr(q.options, 64).map(rec).map((o) => opt<Obj>({ label: label(o.label, 300, home) }, { description: spokenOr(o.description, DETAIL_MAX, home) })),
+    })),
+  }, { changes: word(a.changes) }) : undefined
+  return { state, id: c.id, card: opt<Obj>({
+    title: label(k.title, 300, home), text: spoken(k.text, TALK_BODY_MAX, home),
+    options: arr(k.options, 64).map(rec).flatMap((o) => (typeof o.id === 'string' && /^[\w-]{1,32}$/.test(o.id) ? [{ id: o.id, label: label(o.label, 300, home) }] : [])),
+  }, { ask }) }
+}
+
+/** The tab as a device sees it: its folder by name, and no setting to change nor conversation to reopen from here. */
+export function soulView(v: unknown, home: Home): Obj {
+  const s = rec(v), hands = rec(s.hands), turn = rec(s.turn), context = rec(s.context)
+  const left = typeof context.percentLeft === 'number' && Number.isFinite(context.percentLeft) ? Math.max(0, Math.min(100, context.percentLeft)) : undefined
+  return opt<Obj>({
+    chat: idOf(s.chat) ?? '', state: oneOf(s.state, ['starting', 'ready', 'recovering', 'failed'] as const) ?? 'failed', folder: baseOf(s.folder, home) || 'conversa',
+    card: soulCard(s.card, home), controls: [],
+    hands: { state: oneOf(hands.state, ['away', 'open', 'lent', 'missing'] as const) ?? 'away', name: label(hands.name, 128, home), path: '', writes: hands.writes === true },
+  }, {
+    code: word(s.code), reason: spokenOr(s.reason, 500, home),
+    turn: s.turn ? opt<Obj>({}, { startedAt: iso(turn.startedAt), tool: typeof turn.tool === 'string' && TOOL_RE.test(turn.tool) ? turn.tool : undefined }) : undefined,
+    context: left !== undefined ? { percentLeft: left } : undefined,
+    tasks: Array.isArray(s.tasks) ? arr(s.tasks, 64).map(rec).map((t) => ({ text: label(t.text, 300, home), state: oneOf(t.state, ['pending', 'in_progress', 'completed'] as const) ?? 'pending' })) : undefined,
+    commands: Array.isArray(s.commands) ? arr(s.commands, 256).flatMap((c) => (typeof c === 'string' && /^[\w:.-]{1,64}$/.test(c) ? [c] : [])) : undefined,
+  })
+}
+const epochOf = (v: unknown): string => (isCall(v) ? v : '')
+function soulPage(s: Answered): Obj {
+  const a = rec(s.answer)
+  return { events: arr(a.events, 200).flatMap((l) => soulLine(l, s.home) ?? []), cursor: isCursor(a.cursor) ? a.cursor : null, degraded: a.degraded === true, epoch: epochOf(a.epoch) }
+}
+function soulDone(s: Answered): Obj {
+  const a = rec(s.answer)
+  return a.ok === true ? opt<Obj>({ ok: true }, { accepted: isCall(a.accepted) ? a.accepted : undefined, warning: spokenOr(a.warning, 300, s.home) })
+    : { ok: false, reason: word(a.reason) ?? 'failed', message: spoken(a.message, 300, s.home) }
+}
+/** What changed in one tab since the last telling. `reset`: its page is read again. */
+export interface SoulNews { chat: string; reset?: { epoch: string; degraded: boolean }; lines?: { epoch: string; events: SoulLineBody[] }; view?: Obj }
+
 type Paged = { after?: string | undefined }
 const paged = <T>(name: string, rows: readonly T[], idOfRow: (r: T) => string, after: string | undefined): Obj => { const p = pageOf(rows, idOfRow, after); return { [name]: p.rows, ...(p.more ? { more: true } : {}) } }
 
@@ -302,9 +407,18 @@ export const TALK_RESULTS = {
   'talk.marks': (s: Paged & { marks: readonly TalkMark[] }) => paged('marks', s.marks, (m) => m.channel, s.after),
   'talk.round': round,
   'talk.controls': controls,
+  'talk.soul': (s: Answered) => soulView(s.answer, s.home),
+  'talk.soul-read': soulPage,
   'talk.reply': replied,
   'talk.interrupt': outcome,
   'talk.control': outcome,
+  'talk.edit': (s: Answered) => { const a = rec(s.answer); return opt<Obj>({ changed: a.changed === true }, { seq: int(a.seq, 1) }) },
+  'talk.pin': (s: Answered) => ({ seq: int(rec(s.answer).seq, 1) ?? 0, ...pinsOf(s) }),
+  'talk.unpin': (s: Answered) => ({ seq: int(rec(s.answer).seq, 1) ?? 0, ...pinsOf(s) }),
+  'talk.quiet': (s: Answered) => ({ already: rec(s.answer).already === true }),
+  'talk.soul-send': soulDone,
+  'talk.soul-answer': soulDone,
+  'talk.soul-interrupt': (s: Answered) => { const a = rec(s.answer); return opt<Obj>({ state: word(a.state) ?? 'refused' }, { reason: word(a.reason), message: spokenOr(a.message, 300, s.home) }) },
 } as const satisfies { readonly [K in keyof typeof TALK_CODES]: (src: never) => unknown }
 
 /** A line that was said, in the order tetherd said it: of the conversation, a reaction or of a poll (with the poll as it is then). */
@@ -323,6 +437,7 @@ export const TALK_EVENTS = {
   'talk.lines': (s: { said: readonly TalkSaid[] }) => ({ said: s.said }),
   'talk.state.changed': (s: TalkState) => Object.fromEntries(Object.entries(s).filter(([, v]) => v.length > 0)),
   'talk.control.changed': (s: { payload: unknown; home: Home }) => { const p = rec(s.payload); return { slot: idOf(p.slot) ?? '', id: oneOf(p.id, CONTROLS) ?? '', ...outcome({ answer: p, home: s.home }) } },
+  'talk.soul.changed': (s: SoulNews) => ({ ...s }),
 } as const satisfies { readonly [K in (typeof TALK_EVT)[keyof typeof TALK_EVT]['name']]: (src: never) => unknown }
 
 export const TALK_ASKS: Asks = {
@@ -349,12 +464,20 @@ export const TALK_ASKS: Asks = {
   'ext channels/round': op('talk.round'),
   ...all('ext-event', 'channels/channel channels/line channels/reaction channels/poll channels/read channels/seen channels/round channels/doing channels/stale', op('talk.list')),
   'ext-event channels/reset': pending,
-  'ext channels/marks': pending,
-  ...Object.fromEntries('say seen react vote poll poll-close star create join remove mute unmute rename reopen give'.split(' ').map((n) => [`ext channels/${n}`, op(`channels.${n}`)])),
-  // An act that destroys asks for its own proof, which this screen does not make yet.
-  'ext channels/close': pending,
-  ...all('ext', 'channels/quiet channels/deafen channels/undeafen channels/reserve channels/unreserve channels/share channels/edit channels/pin channels/unpin channels/interrupt channels/delete', pending),
+  'ext channels/marks': never('the screen asks channel by channel; what waits in all of them comes in one read (talk.marks)'),
+  ...Object.fromEntries('say seen react vote poll poll-close star create join remove mute unmute rename reopen give close'.split(' ').map((n) => [`ext channels/${n}`, op(`channels.${n}`)])),
+  ...all('ext', 'channels/deafen channels/undeafen channels/reserve channels/unreserve channels/share channels/interrupt channels/delete', pending),
+  'ext channels/edit': op('talk.edit'),
+  'ext channels/pin': op('talk.pin'),
+  'ext channels/unpin': op('talk.unpin'),
+  'ext channels/quiet': op('talk.quiet'),
   // The soul's own conversation, a Direto by another door.
-  ...all('ext', 'soul/chat.open soul/chat.read soul/chat.resume soul/chat.close', pending),
-  ...all('ext-event', 'soul/chat.lines soul/chat.view soul/chat.reset', pending),
+  'ext soul/chat.open': op('talk.soul'),
+  'ext soul/chat.read': op('talk.soul-read'),
+  'ext soul/chat.send': op('talk.soul-send'),
+  'ext soul/chat.answer': op('talk.soul-answer'),
+  'ext soul/chat.interrupt': op('talk.soul-interrupt'),
+  ...all('ext-event', 'soul/chat.lines soul/chat.view soul/chat.reset', op('talk.soul')),
+  'ext soul/chat.close': never('the conversation is the tab of the PC, and goes with it'),
+  ...all('ext', 'soul/chat.resume soul/chat.conversations soul/chat.control', pending),
 }

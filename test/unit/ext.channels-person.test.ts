@@ -6,6 +6,8 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { registerChannelRequests } from '../../extensions/channels/daemon/requests.ts'
 import { USER } from '../../extensions/channels/rules.ts'
+import { HOUSE_WRITES } from '../../src/remote/afar/house.ts'
+import { ITEMS_WRITES } from '../../src/remote/afar/items.ts'
 import { EXT_WRITES, REMOTE_EXT_PAIRS } from '../../src/remoted/reach.ts'
 
 type Handler = (args: unknown, ctx: unknown) => Promise<unknown>
@@ -144,7 +146,7 @@ describe('channels requests: the person talks from afar', () => {
     b.done()
   })
 
-  test('edit and delete are the own gesture of the app: the person (as the moderator) on her own speech, nobody else, not even the device (no pair of EXT_WRITES)', async () => {
+  test('edit and delete: the person (as the moderator) on her own speech, nobody else; to edit goes from afar too, to delete does not (no pair of EXT_WRITES)', async () => {
     const b = bench()
     await b.handlers.get('edit')!({ channel: 'c1', seq: 7, text: 'novo' }, { client: 'app' })
     await b.handlers.get('delete')!({ channel: 'c1', seq: 7 }, { client: 'app' })
@@ -153,9 +155,9 @@ describe('channels requests: the person talks from afar', () => {
       { verb: 'amend', who: USER, args: ['c1', { seq: 7, remove: true }] },
     ])
     for (const name of ['edit', 'delete'])
-      for (const client of ['remote', 'cli', 'test']) await assert.rejects(b.handlers.get(name)!({ channel: 'c1', seq: 7, text: 'x' }, { client }), code('not-moderator'), `${name} ${client}`)
+      for (const client of [...(name === 'delete' ? ['remote'] : []), 'cli', 'test']) await assert.rejects(b.handlers.get(name)!({ channel: 'c1', seq: 7, text: 'x' }, { client }), code('not-moderator'), `${name} ${client}`)
     assert.equal(b.calls.length, 2)
-    assert.equal(Object.values(EXT_WRITES).some((p) => p.ext === 'channels' && ((p.name as string) === 'edit' || (p.name as string) === 'delete')), false)
+    assert.equal(Object.values(EXT_WRITES).some((p) => p.ext === 'channels' && (p.name as string) === 'delete'), false)
     b.done()
   })
 
@@ -170,21 +172,24 @@ describe('channels requests: the person talks from afar', () => {
   test("the talking and managing requests are exactly the channels' pairs of EXT_WRITES (what the portal may send and tetherd lets through)", () => {
     const pairs = Object.values(EXT_WRITES).filter((p) => p.ext === 'channels').map((p) => p.name).sort()
     // `star`, her own preference, has the gate `person` and its own test (ext.channels-star.test.ts).
-    assert.deepEqual(pairs, [...PERSON, ...MANAGE, 'star'].sort())
+    assert.deepEqual(pairs, [...PERSON, ...MANAGE, 'star', 'edit', 'pin', 'unpin', 'quiet'].sort())
     // Besides the channels' pairs, only the Regency's writes (the bridge of acts, RR5 5.1; the creation, RR5 5.3) and the
     // Direto's (the person's text, her answers, the interruption and a control of the agent's) are write pairs.
     // Issues, boards and efforts from afar (tether de bolso, item 5): the person's acts, by name. A note's text (item 6): the note's `write`.
+    // The lines of the screen afar of the other families are fixed in their own tests.
+    const writes = Object.entries(EXT_WRITES).filter(([op]) => !Object.hasOwn(ITEMS_WRITES, op) && !Object.hasOwn(HOUSE_WRITES, op)).map(([, p]) => p as { ext: string; name: string })
     const direct = ['direct.send', 'direct.answer', 'direct.reply', 'direct.interrupt', 'direct.control']
+    const soul = ['chat.send', 'chat.answer', 'chat.interrupt']
     const issues = ['set', 'resolve', 'approve', 'return', 'close', 'reopen']
     const efforts = ['answer']
     const boards = ['act']
     const notes = ['write']
-    assert.equal((Object.values(EXT_WRITES) as { ext: string; name: string }[]).every((p) => p.ext === 'channels' || (p.ext === 'regency' && (p.name === 'act' || p.name === 'create')) || (p.ext === 'for-agents' && direct.includes(p.name)) || (p.ext === 'issues' && issues.includes(p.name)) || (p.ext === 'boards' && boards.includes(p.name)) || (p.ext === 'efforts' && efforts.includes(p.name)) || (p.ext === 'note' && notes.includes(p.name))), true)
-    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'issues').map((p) => p.name), issues)
-    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'efforts').map((p) => p.name), efforts)
-    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'boards').map((p) => p.name), boards)
-    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'note').map((p) => p.name), notes)
-    assert.deepEqual((Object.values(EXT_WRITES) as { ext: string; name: string }[]).filter((p) => p.ext === 'for-agents').map((p) => p.name), direct)
+    assert.equal(writes.every((p) => p.ext === 'channels' || (p.ext === 'regency' && (p.name === 'act' || p.name === 'create')) || (p.ext === 'for-agents' && direct.includes(p.name)) || (p.ext === 'soul' && soul.includes(p.name)) || (p.ext === 'issues' && issues.includes(p.name)) || (p.ext === 'boards' && boards.includes(p.name)) || (p.ext === 'efforts' && efforts.includes(p.name)) || (p.ext === 'note' && notes.includes(p.name))), true)
+    assert.deepEqual(writes.filter((p) => p.ext === 'issues').map((p) => p.name), issues)
+    assert.deepEqual(writes.filter((p) => p.ext === 'efforts').map((p) => p.name), efforts)
+    assert.deepEqual(writes.filter((p) => p.ext === 'boards').map((p) => p.name), boards)
+    assert.deepEqual(writes.filter((p) => p.ext === 'note').map((p) => p.name), notes)
+    assert.deepEqual(writes.filter((p) => p.ext === 'for-agents').map((p) => p.name), direct)
     for (const name of MANAGE) assert.equal(REMOTE_EXT_PAIRS.some((p) => p.ext === 'channels' && p.name === name), true, `${name}: in the reach`)
   })
 

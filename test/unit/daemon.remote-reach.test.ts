@@ -32,12 +32,14 @@ const denied = (e: unknown): boolean => e instanceof DaemonError && e.code === '
 /** The handlers of two bench extensions: the reads of the reach and writes beside them, each recording who called. */
 const HANDLERS: Record<string, readonly string[]> = {
   // The reads, the person's speech and her managing a channel (RR5) of the reach, and beside them what stays outside it.
-  channels: ['list', 'pins', 'round', 'reserve', 'marks', 'history', 'say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'poll-close', 'star', 'leave', 'members', 'asks'],
+  channels: ['list', 'pins', 'round', 'reserve', 'edit', 'pin', 'unpin', 'quiet', 'marks', 'history', 'say', 'react', 'vote', 'poll', 'seen', 'create', 'join', 'remove', 'mute', 'unmute', 'close', 'reopen', 'rename', 'give', 'poll-close', 'star', 'leave', 'members', 'asks'],
   // RR5 5.1: `act` is the bridge of the app's gestures; RR5 5.3: the choices and the creation of "+ Novo".
   regency: ['tree.read', 'tree.publish', 'act', 'act.take', 'create.options', 'create', 'shot'],
   // RR6 6.4: an agent's last answer, one read beside the verbs of the same extension, which stay outside the reach.
   // The agent's last answer, and the Direto from afar (the reads, then the person's text and her answer).
   'for-agents': ['last-answer', 'direct.open', 'direct.close', 'direct.read', 'direct.card', 'direct.send', 'direct.answer', 'direct.reply', 'direct.interrupt', 'direct.controls', 'direct.control'],
+  // The Soul's conversation in a tab: joined, read and answered from afar; started, reopened and closed on the PC.
+  soul: ['chat.open', 'chat.read', 'chat.send', 'chat.answer', 'chat.interrupt', 'chat.resume', 'chat.close'],
   // Issues, boards and efforts from afar (tether de bolso, item 5): the reads and the person's acts of the reach, and beside
   // them the requests that create, remove, take or give a path, or hold the screen, which stay outside it.
   issues: ['list', 'read', 'activity', 'set', 'resolve', 'approve', 'return', 'close', 'reopen', 'create', 'attach', 'detach', 'path', 'workflow', 'desk', 'suspend', 'hibernate',
