@@ -16,7 +16,8 @@ import { BATCH_ICON, PICK_TIP, batchActions, idleBatchActions, clickGesture, don
 import { rowBarEntries, rowById } from '../../../app/renderer/row-bar-rules.ts'
 import { personIsHere } from '../../../app/renderer/afar.ts'
 import { MemberBars, type MemberBarRow } from './member-bars.ts'
-import { closeUserCard } from './user-card.ts'
+import { closeUserCard, openUserCard } from './user-card.ts'
+import type { UserRef } from './user-rules.ts'
 import { MEMBER_ACT_OF_ROW, MEMBER_SURFACE_ID, MEMBER_SURFACE_LABEL, memberSurface } from './member-menu.ts'
 import { PANE_BAR_SURFACE, PANE_BAR_SURFACE_ID, PANE_BAR_SURFACE_LABEL } from './pane-bar-surface.ts'
 import { composeSurface } from './compose-menu.ts'
@@ -84,7 +85,7 @@ import { membersOnPaint, membersOnWidth } from './members-rules.ts'
 import { filterPins, groupByDay, moveRow, timeLabel } from './pin-box-rules.ts'
 import { firstUnreadSeq, isFarUp, isMine, jumpBehavior, jumpPill, speechAsMarkdown, unreadBadge } from './reading-rules.ts'
 import { cleanQuote, COPIED_MS, mayExist, REF_FLASH_MS, REF_TEXT, replyDraft, snippetOf, speechRef, speechRefSpans, textWithDraft, type OutsideQuote, type Quote } from './speech-refs.ts'
-import { CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, GIVE_SELF, memberMenu, takeDialog, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
+import { CARD_TEXT, CHANNEL_MENU_ROW_ID, CHANNEL_MENU_SAME_AS, MEMBER_MENU_ROW_ID, MENTION_TEXT, PANE_TEXT, agentNameMenu, channelMenu, failedDialog, GIVE_SELF, memberMenu, takeDialog, type ChannelMenuEntry, type ChannelMenuId, type MemberMenuEntry, type MemberMenuInput } from './texts.ts'
 import type { ChannelStrip, EmbeddedChannel, EmbedOptions } from './embed.ts'
 import { STRIP_TEXT, stripKey, stripMore } from './strip-rules.ts'
 import { FLIP_TEXT, flipKey, flipRequest, flipStrip, isDeaf } from './flip-rules.ts'
@@ -164,6 +165,9 @@ const hueStyle = (e: HTMLElement, hue: number | undefined): void => { if (hue !=
 /** One chat: the person speaks from the right, every agent from the left; in a broadcast the person's row is a full-width panel instead. The row
  *  only wears the class; channels.css places it. */
 const sideOf = (mine: boolean, broadcast: boolean): string => (mine ? (broadcast ? ' bc-own' : ' ch-me') : '')
+
+/** What the click on an identity opens (opensOf). */
+type Opens = { tab: string } | { card: UserRef; mine: boolean }
 
 /** A target of a round as the person's `round` request pages it. */
 type RoundItem = { id: string } & RoundMember
@@ -354,6 +358,12 @@ export function createChannelViews(host: ChannelHost) {
   const noDesk = (id: string): boolean => host.agent(id)?.placed === false
   /** Who an agent is as the lists draw it: its engine and, in the emblem's place, the emblem its tab wears or its letter (agent-identity.ts). */
   const identityOfAgent = (id: string, name: string): Identity => identityOf({ kind: host.agent(id)?.kind ?? '', name, seed: id, emblem: host.personEmblem(id) })
+  /** The tip of an agent's identity: who it is and, where it goes to a tab, the gestures. */
+  const tabTip = (id: string, label: string): string => {
+    // A view that only reads (or only converses) has no tab to go to: its one gesture is the host's quick look at the agent.
+    if (!tabs) return label
+    return `${label}\n${noDesk(id) ? PANE_TEXT.nameTipNoDesk : linkGestureTip(IS_MAC, { plainOpens: true })}`
+  }
   const moderatorName = (): string => host.moderatorName() ?? DEFAULT_MODERATOR_NAME
   // Attaching files (A1): the host looks at the files and stages a pasted print; the daemon copies them on `say`.
   // A conversation without members (ChatShape.members off) warns that the other one reads them.
@@ -1201,10 +1211,27 @@ export function createChannelViews(host: ChannelHost) {
       return { dispose: () => { this.memberListeners.delete(listener) } }
     }
 
-    /** What the house says who is in a seat is: the member now, else its last line held. */
-    private typeOf(seat: string): DeclaredType {
-      return this.answer?.members.find(m => m.id === seat)?.type
-        ?? this.timeline.lines.findLast(l => l.from.seat === seat && l.from.type !== undefined)?.from.type
+    /** Who is in a seat, as the house says it: the member now, else as its last line held says. */
+    private userOf(seat: string): UserRef | undefined {
+      const m = this.answer?.members.find(x => x.id === seat)
+      if (m?.type && m.userId !== undefined) return { type: m.type, id: m.userId, name: m.name }
+      const from = this.timeline.lines.findLast(l => l.from.seat === seat && l.from.type !== undefined)?.from
+      return from?.type ? { type: from.type, id: from.id, name: from.name } : undefined
+    }
+
+    private typeOf(seat: string): DeclaredType { return this.userOf(seat)?.type }
+
+    /**
+     * What an identity opens, the one place that says it: a soul's and a person's, the card; an agent's, its tab (agentLinkOf). Nothing
+     * for an agent with no tab (a being), in a conversation of two and where the host has no cards.
+     */
+    private opensOf(id: string): Opens | undefined {
+      if (host.pair?.apart?.(id)) return undefined
+      if (host.users && id === USER) return { card: this.userOf(id) ?? { type: 'human', id: '', name: 'Você' }, mine: true }
+      const user = this.userOf(id)
+      if (host.users && user && user.type !== 'agent') return { card: user, mine: false }
+      const tab = agentLinkOf(id)
+      return tab === undefined ? undefined : { tab }
     }
 
     /** What leads this one's name in every place of the channel (identity-cells.ts). */
@@ -1219,18 +1246,17 @@ export function createChannelViews(host: ChannelHost) {
       return cells
     }
 
-    /** The cells in each identity of `id` (every agent when undefined) in the conversation and the header, drawn anew. */
+    /** Each identity of `id` (every one but the person's when undefined) in the conversation and the header, drawn anew. */
     private repaintMarks(id: string | undefined): void {
       const sel = id === undefined ? '.ch-who .ch-ident[data-agent]' : `.ch-who .ch-ident[data-agent="${CSS.escape(id)}"]`
       for (const box of this.msgs.querySelectorAll<HTMLElement>(sel)) {
         const agent = box.dataset.agent
         const name = box.querySelector<HTMLElement>('.ch-author')
         if (!name || agent === undefined) continue
-        const ident = identityOfAgent(agent, name.textContent ?? '')
-        const cells = identityCells(agent, this.typeOf(agent), ident, { crown: box.querySelector('.crown') !== null })
-        for (const x of cells) x.removeAttribute('title')
-        box.replaceChildren(...cells, name)
-        this.sayIdentity(box, agent, ident)
+        const next = this.identityEl(agent, 'ch-author', name.textContent ?? '', { crown: box.querySelector('.crown') !== null })
+        const focused = document.activeElement === box
+        box.replaceWith(next)
+        if (focused) next.focus({ preventScroll: true })
       }
       if (id === undefined || this.answer?.channel.owner.kind === 'agent' && this.answer.channel.owner.id === id) this.paintHead()
     }
@@ -3057,7 +3083,7 @@ export function createChannelViews(host: ChannelHost) {
       this.paintBand()
       // The header is drawn anew: a stop of it that had the focus (the count, the owner) gets it back, or the keyboard falls to the body.
       const active = document.activeElement
-      const focused = active instanceof HTMLElement && this.titleBox.contains(active) ? (active.classList.contains('ch-count') ? '.ch-count' : '.ch-agent') : undefined
+      const focused = active instanceof HTMLElement && this.titleBox.contains(active) ? (active.classList.contains('ch-count') ? '.ch-count' : '.ch-ident-link') : undefined
       this.paintTitle()
       if (focused) this.titleBox.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
     }
@@ -5145,40 +5171,49 @@ export function createChannelViews(host: ChannelHost) {
 
     /**
      * Who someone is, as one target, wherever the channel shows it: what leads the name (identity-cells.ts) and the name (`cls`), with
-     * one hover, one tip and one Tab stop. An agent's is a button with the gestures of a link (link-gesture-rules.ts) and the menu of
-     * its name; who has nothing to open (agentLinkOf: the person, a soul) is plain, a soul keeping its menu. `rowMenu`: a right-click on it reaches the
-     * member row's own menu by bubbling, so it does not open one itself.
+     * one hover, one tip and one Tab stop. Who opens something (opensOf) is a button: an agent's, with the gestures of a link
+     * (link-gesture-rules.ts); a soul's and the person's, to the card. The rest is plain. All but the person's keep the menu of the name.
+     * `rowMenu`: a right-click on it reaches the member row's own menu by bubbling, so it does not open one itself.
      */
     private identityEl(id: string, cls: string, name: string, { crown = false, rowMenu = false }: { crown?: boolean; rowMenu?: boolean } = {}): HTMLElement {
       const apart = host.pair?.apart?.(id) === true
-      const url = apart ? undefined : agentLinkOf(id)
-      const box: HTMLElement = el(url === undefined ? 'span' : 'button', url === undefined ? 'ch-ident' : 'ch-ident ch-ident-link ch-agent')
+      const opens = this.opensOf(id)
+      const box: HTMLElement = el(opens ? 'button' : 'span', !opens ? 'ch-ident' : 'tab' in opens ? 'ch-ident ch-ident-link ch-agent' : 'ch-ident ch-ident-link')
+      const type = this.typeOf(id)
       const ident = identityOfAgent(id, name)
-      const cells = identityCells(id, this.typeOf(id), ident, apart ? { only: 'engine' } : { crown })
+      const cells = identityCells(id, type, ident, apart ? { only: 'engine' } : { crown })
       // The cells' own tips would each cut the one of the whole: it says the engine and the emblem itself.
       for (const c of cells) c.removeAttribute('title')
       box.append(...cells, el('span', cls, name))
-      if (url === undefined && !isBeingId(id)) return box
-      box.dataset.agent = id
-      this.sayIdentity(box, id, ident)
-      if (url !== undefined) {
+      if (!opens && !isBeingId(id)) return box
+      if (id !== USER) box.dataset.agent = id
+      const label = ident.kind === '' || whoIs(id, type) !== 'agent' ? name : identityLabel(ident)
+      box.title = !opens ? label : 'tab' in opens ? tabTip(id, label) : CARD_TEXT.open(name, opens.mine)
+      if (opens) {
         box.setAttribute('type', 'button')
-        box.addEventListener('click', ev => this.openIdentity(id, url, box, ev))
-        // An agent has no "outside": the middle button does nothing, the system's autoscroll included.
+        box.setAttribute('aria-label', label)
+        box.addEventListener('click', ev => { if ('tab' in opens) this.openIdentity(id, opens.tab, box, ev); else this.openCard(id, opens, box, ev) })
+        // An identity has no "outside": the middle button does nothing, the system's autoscroll included.
         box.addEventListener('mousedown', ev => { if (ev.button === 1) ev.preventDefault() })
       }
-      if (!rowMenu && !apart && manages()) box.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); this.openNameMenu(id, name, ev.clientX, ev.clientY) })
+      if (id !== USER && !rowMenu && !apart && manages()) box.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); this.openNameMenu(id, name, ev.clientX, ev.clientY) })
       return box
     }
 
-    /** The tip of an identity (who it is; the gestures, where it opens) and, on a button, its name read aloud once. */
-    private sayIdentity(box: HTMLElement, id: string, ident: Identity): void {
-      const label = ident.kind === '' || whoIs(id, this.typeOf(id)) === 'soul' ? ident.name : identityLabel(ident)
-      const opens = box.classList.contains('ch-agent')
-      // A view that only reads (or only converses) has no tab to go to: its one gesture is the host's quick look at the agent.
-      const tip = !opens || !tabs ? undefined : noDesk(id) ? PANE_TEXT.nameTipNoDesk : linkGestureTip(IS_MAC, { plainOpens: true })
-      box.title = tip === undefined ? label : `${label}\n${tip}`
-      if (opens) box.setAttribute('aria-label', label)
+    /** A click on a soul's or the person's identity: the card, by the plain click (or Enter) alone. */
+    private openCard(id: string, { card, mine }: Extract<Opens, { card: UserRef }>, from: HTMLElement, ev: MouseEvent): void {
+      ev.stopPropagation()
+      if (!host.users || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return
+      const inRow = from.closest('.ch-mrow') !== null, inHead = this.titleBox.contains(from)
+      openUserCard(host.users, card, {
+        mine, hue: hueOf(id),
+        // The identity was drawn again under the card: the keyboard goes to the new one.
+        lost: () => {
+          if (this.disposed || (inRow && this.focusMember(id, 'name'))) return
+          const owner = inHead ? this.titleBox.querySelector<HTMLElement>('.ch-ident-link') : null
+          if (owner) owner.focus({ preventScroll: true }); else this.focusView()
+        },
+      })
     }
 
     /** A click on an agent's identity: what the table of link gestures says, a plain click opening; Alt+click peeks too. */
@@ -5232,10 +5267,10 @@ export function createChannelViews(host: ChannelHost) {
 
     // ---------- the focus around a member's gestures (G9) ----------
 
-    /** The stop of a button of a member's row: its `data-act`, or "name" for the identity, which opens the agent. */
+    /** The stop of a button of a member's row: its `data-act`, or "name" for the identity. */
     private actOf(node: Element | null): string {
       if (!(node instanceof HTMLElement)) return 'more'
-      return node.dataset.act ?? (node.classList.contains('ch-agent') ? 'name' : 'more')
+      return node.dataset.act ?? (node.classList.contains('ch-ident-link') ? 'name' : 'more')
     }
 
     /** Remembers where the focus returns to for a gesture on this member: its `act` button, and the neighbours for when the row goes away. */
@@ -5246,13 +5281,13 @@ export function createChannelViews(host: ChannelHost) {
       this.memberReturn = { id, act, next, until: Date.now() + JOIN_FOCUS_MS }
     }
 
-    /** Puts the focus on a member's button (or, when that one cannot take it, on the row's "⋯" or name); false when the row is not there. */
+    /** Puts the focus on a button of a member's row, or of hers (USER): that one (or, when that one cannot take it, on the row's "⋯" or name); false when the row is not there. */
     private focusMember(id: string, act: string): boolean {
-      const row = this.side.querySelector<HTMLElement>(`.ch-mrow[data-member="${CSS.escape(id)}"]`)
+      const row = this.side.querySelector<HTMLElement>(id === USER ? '.ch-mrow.ch-me' : `.ch-mrow[data-member="${CSS.escape(id)}"]`)
       if (!row) return false
       if (act === 'select') { row.focus(); return document.activeElement === row }
-      const own = act === 'mute' || act === 'unmute' ? '[data-act="mute"], [data-act="unmute"]' : act === 'name' ? '.ch-agent' : `[data-act="${act}"]`
-      for (const sel of [own, '.ch-mmore', '.ch-agent']) {
+      const own = act === 'mute' || act === 'unmute' ? '[data-act="mute"], [data-act="unmute"]' : act === 'name' ? '.ch-ident-link' : `[data-act="${act}"]`
+      for (const sel of [own, '.ch-mmore', '.ch-ident-link']) {
         const b = row.querySelector<HTMLElement>(sel)
         if (!b) continue
         b.focus()
@@ -5636,7 +5671,8 @@ export function createChannelViews(host: ChannelHost) {
       const side = this.side
       // The list is redrawn whole: a focus on one of its buttons is put back on the same one (or the next row if the member went away).
       const held = document.activeElement instanceof HTMLElement && side.contains(document.activeElement) ? document.activeElement : undefined
-      const heldId = held?.closest<HTMLElement>('.ch-mrow[data-member]')?.dataset.member
+      const heldRow = held?.closest<HTMLElement>('.ch-mrow')
+      const heldId = heldRow?.classList.contains('ch-me') ? USER : heldRow?.dataset.member
       if (held && heldId) this.markReturn(heldId, this.actOf(held))
       side.replaceChildren()
       if (!this.answer) return
@@ -5665,7 +5701,7 @@ export function createChannelViews(host: ChannelHost) {
       me.setAttribute('aria-label', barred ? BARRED_ROW[barred].aria : hers ? `${MODERATOR_ARIA}, dono` : MODERATOR_ARIA)
       const meL1 = el('div', 'ch-l1')
       const meIdn = this.identityEl(USER, 'ch-author', 'Você')
-      meIdn.title = barred ? `lê tudo, ${BARRED_ROW[barred].chip}` : 'lê tudo, fala em qualquer canal'
+      if (meIdn.title === '') meIdn.title = barred ? `lê tudo, ${BARRED_ROW[barred].chip}` : 'lê tudo, fala em qualquer canal'
       // She is not ticked: the column is there, empty, so her identity stands in line with the others.
       if (selectable) { const gap = el('span', 'ch-cli-gap'); gap.setAttribute('aria-hidden', 'true'); meL1.append(gap) }
       meL1.append(meIdn)
@@ -5724,7 +5760,7 @@ export function createChannelViews(host: ChannelHost) {
             if (g === 'none') return
             ev.preventDefault()
             if (g === 'toggle') this.toggleBatch(m.id)
-            else row.querySelector<HTMLElement>('.ch-ident.ch-agent')?.click()
+            else row.querySelector<HTMLElement>('.ch-ident-link')?.click()
           })
         }
         if (selectable) {

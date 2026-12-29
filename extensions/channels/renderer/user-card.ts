@@ -1,6 +1,6 @@
 // The card of a user over the conversation: who it is (type, whole id, owner) and what it wrote about itself. The person's own has
 // "Editar" (on the machine only), which turns the same box into a form. What a card says is data of somebody else: it is only ever put in as text, and
-// its image is drawn at a fixed size, from https or embedded, giving way to the letter of the name when it does not load.
+// its image is drawn at a fixed size, from https or embedded, giving way to who the user is (a soul's letter, a person) when it does not load.
 // One box at a time, in the core dialog's frame (dialog.ask); the keyboard goes back to where it was.
 import { glyph } from './glyphs.ts'
 import { CARD_TEXT } from './texts.ts'
@@ -32,13 +32,19 @@ const button = (className: string, text: string, run: () => void): HTMLButtonEle
 }
 const wordsOf = (e: unknown): string => (e instanceof Error && e.message ? e.message : String(e))
 
-function avatarEl(avatar: unknown, name: string, picture: (avatar: string) => string | undefined = a => a): HTMLElement {
+/** The avatar, in a circle. With none written, who the user is: the letter of the name in its hue, or a person. */
+function avatarEl(avatar: unknown, who: UserRef, hue: number, picture: (avatar: string) => string | undefined = a => a): HTMLElement {
   const box = el('span', 'uc-avatar')
   box.setAttribute('aria-hidden', 'true')
-  const letter = (): void => { box.className = 'uc-avatar'; box.textContent = [...name][0]?.toUpperCase() ?? '?' }
+  const face = (): void => {
+    if (who.type === 'human') { box.replaceChildren(glyph('user')); return }
+    box.textContent = [...who.name][0]?.toUpperCase() ?? '?'
+    box.classList.add('letter')
+    box.style.setProperty('--oh', String(hue))
+  }
   const look = avatarLook(avatar)
   const image = look && 'image' in look ? picture(look.image) : undefined
-  if (!look || ('image' in look && image === undefined)) letter()
+  if (!look || ('image' in look && image === undefined)) face()
   else if ('text' in look) {
     box.textContent = look.text
     box.classList.add([...look.text].length > 3 ? 'long' : 'text')
@@ -47,7 +53,7 @@ function avatarEl(avatar: unknown, name: string, picture: (avatar: string) => st
     img.alt = ''
     img.draggable = false
     img.referrerPolicy = 'no-referrer'
-    img.addEventListener('error', letter)
+    img.addEventListener('error', face)
     img.src = image
     box.append(img)
   }
@@ -80,8 +86,17 @@ let serial = 0
 /** Takes away the box that is open (the extension is leaving). */
 export function closeUserCard(): void { current?.() }
 
-/** Opens the card of `who`, or the person's own (`mine`, the only one she edits). `who` is what is shown until the card comes, and all there is of one who is gone. */
-export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): void {
+export interface CardOpening {
+  /** The person's own, the only one she edits. */
+  mine: boolean
+  /** The hue of the identity, for the letter of who has no avatar. */
+  hue: number
+  /** The keyboard has nowhere to go back to: what opened the card is no longer on the page. */
+  lost?(): void
+}
+
+/** Opens the card of `who`, which is what is shown until the card comes, and all there is of one who is gone. */
+export function openUserCard(cards: UserCards, who: UserRef, { mine, hue, lost }: CardOpening): void {
   if (current) return
   const at = document.activeElement
   const opener = at instanceof HTMLElement && at !== document.body ? at : undefined
@@ -104,15 +119,15 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
     frozen?.dispose()
     if (dlg.open) dlg.close()
     dlg.remove()
-    if (opener?.isConnected) opener.focus({ preventScroll: true })
+    if (opener?.isConnected) opener.focus({ preventScroll: true }); else lost?.()
   }
 
   const header = (avatar: HTMLElement): HTMLElement => {
     const head = el('header')
     const names = el('div', 'uc-names')
-    const name = el('h2', '', user.name)
+    const name = el('h2', '', mine ? 'Você' : user.name)
     name.id = `${id}-name`
-    names.append(name, el('p', 'uc-id', `${USER_TYPE_TEXT[user.type]} · ${user.id}`))
+    names.append(name, el('p', 'uc-id', user.id === '' ? USER_TYPE_TEXT[user.type] : `${USER_TYPE_TEXT[user.type]} · ${user.id}`))
     head.append(avatar, names)
     return head
   }
@@ -144,7 +159,7 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
     if (mine && card && cards.save) foot.append(button('uc-edit', CARD_TEXT.edit, edit))
     const leave = button('cancel uc-close', CARD_TEXT.close, close)
     foot.append(leave)
-    dlg.replaceChildren(header(avatarEl(card?.avatar, user.name, cards.picture)), body, foot)
+    dlg.replaceChildren(header(avatarEl(card?.avatar, user, hue, cards.picture)), body, foot)
     ;(foot.querySelector<HTMLElement>('.uc-edit') ?? leave).focus()
   }
 
@@ -164,7 +179,7 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
     }
 
     // ---- the avatar
-    let shown = avatarEl(avatar, user.name)
+    let shown = avatarEl(avatar, user, hue)
     const avatarError = errorEl('avatar')
     const address = el('input', 'uc-in')
     address.type = 'text'
@@ -176,7 +191,7 @@ export function openUserCard(cards: UserCards, who: UserRef, mine: boolean): voi
     file.accept = 'image/*'
     file.hidden = true
     const paintAvatar = (): void => {
-      const next = avatarEl(avatar, user.name)
+      const next = avatarEl(avatar, user, hue)
       shown.replaceWith(next)
       shown = next
       address.placeholder = isEmbedded(avatar) ? CARD_TEXT.imageChosen : CARD_TEXT.avatarHint

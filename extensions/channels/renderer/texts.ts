@@ -626,7 +626,7 @@ export const PANE_TEXT = {
 
 /** The card of a user (user-card.ts): how it is reached, read and, the person's own, written. */
 export const CARD_TEXT = {
-  open: (name: string): string => (name === 'Você' ? 'Ver o seu cartão' : `Ver o cartão de ${name}`),
+  open: (name: string, mine: boolean): string => (mine ? 'Ver o seu cartão' : `Ver o cartão de ${name}`),
   reading: 'Lendo o cartão…',
   none: 'Ainda não escreveu o cartão',
   gone: 'Não está mais no tether. Isto é o que a fala guardou.',

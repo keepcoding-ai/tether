@@ -477,8 +477,8 @@ export const membersCount = (agents: number, c: HerPlace): string => { const n =
 
 /**
  * The tether://tab link of an agent's pane (a member's id is its pane's id). The person ("user") and the tether's own lines have no
- * pane: no link, so no clickable identity. A soul has no pane either: until it is decided what a soul's identity opens, this is
- * the one place that says it opens nothing (its look, its click and its menu's ways all follow from here).
+ * pane: no link, so no clickable identity. A being has no pane either, so its menu has
+ * no way to one. What a click on an identity opens, this tab or a card, is said by the pane (channel-pane.ts opensOf).
  */
 export function agentLinkOf(id: string | undefined): string | undefined {
   return id === undefined || id === '' || id === 'user' || id === 'tether' || isBeingId(id) ? undefined : tabUrl(id)
