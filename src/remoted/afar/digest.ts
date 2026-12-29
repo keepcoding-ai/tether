@@ -186,11 +186,23 @@ function roomTotals(rows: Iterable<DigestRoom>): DigestTotals {
 
 export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFamily {
   const waitMs = o.waitMs ?? DIGEST_READ_WAIT_MS
-  const epoch = randomBytes(4).toString('hex')
-  const agents = new Ledger<DigestAgent>(epoch, agentPlace, agentTotals)
-  const desks = new Ledger<DigestDesk>(epoch, deskPlace, (rows) => ({ desks: [...rows].length }))
-  const rooms = new Ledger<DigestRoom>(epoch, roomPlace, roomTotals)
-  const parts = { agents, desks, rooms } as const
+  /** The agents and the desks as one kind of device sees them. Each has an epoch of its own: a mark of one says nothing of the other. */
+  const seenBy = (withAsks: boolean) => {
+    const epoch = randomBytes(4).toString('hex')
+    return {
+      withAsks,
+      agents: new Ledger<DigestAgent>(epoch, agentPlace, agentTotals),
+      desks: new Ledger<DigestDesk>(epoch, deskPlace, (rows) => ({ desks: [...rows].length })),
+      /** Each desk with a row: its name and the agents that make it, by id. */
+      byDesk: new Map<string, { name: string; agents: Set<string> }>(),
+      deskOf: new Map<string, string>(),
+    }
+  }
+  /** Who may read the questions to the person (`house.asks`), and who may not: to that one an agent with only a question has nothing to say. */
+  const views = [seenBy(true), seenBy(false)] as const
+  const mayAsks = (scopes: readonly string[]): boolean => scopes.includes('attention')
+  const rooms = new Ledger<DigestRoom>(randomBytes(4).toString('hex'), roomPlace, roomTotals)
+  const ledgers = [...views.flatMap((v) => [v.agents, v.desks]), rooms]
 
   // ---- the agents and the desks, from the slots and the questions they ask the person
   /** The slots not looked at since they changed; undefined: none was yet. */
@@ -198,9 +210,6 @@ export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFam
   let asks: Map<string, number> | undefined
   let asksFlight: Promise<void> | undefined
   let asksAt = -Infinity
-  /** Each desk with a row: its name and the agents that make it, by id. */
-  const byDesk = new Map<string, { name: string; agents: Set<string> }>()
-  const deskOf = new Map<string, string>()
 
   const setAsks = (payload: unknown): void => {
     const now = new Map<string, number>()
@@ -222,10 +231,14 @@ export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFam
     if (changed?.size === 0) return
     const at = new Map<string, SlotState>()
     for (const s of h.slots()) at.set(s.slotId, s)
+    for (const v of views) lookFor(v, changed ?? at.keys(), at)
+    changed = new Set()
+  }
+  const lookFor = ({ withAsks, agents, desks, byDesk, deskOf }: (typeof views)[number], ids: Iterable<string>, at: ReadonlyMap<string, SlotState>): void => {
     const touched = new Set<string>()
-    for (const id of changed ?? at.keys()) {
+    for (const id of ids) {
       const s = at.get(id), was = agents.get(id)
-      const row = s && digestAgent(s, asks?.get(id) ?? 0, new Date(h.now()).toISOString(), h.home)
+      const row = s && digestAgent(s, withAsks ? asks?.get(id) ?? 0 : 0, new Date(h.now()).toISOString(), h.home)
       // A slot that gives no time keeps the one it was first seen with, while it stays so.
       const kept = row && was?.state === row.state && !(row.state === 'error' ? s.endedAt : s.idleSince) ? { ...row, since: was.since } : row
       agents.set(id, kept)
@@ -239,7 +252,6 @@ export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFam
       deskOf.set(id, desk)
       touched.add(desk)
     }
-    changed = new Set()
     for (const id of touched) {
       const d = byDesk.get(id)
       if (!d || d.agents.size === 0) { byDesk.delete(id); desks.set(id, undefined); continue }
@@ -299,9 +311,10 @@ export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFam
       else await inTime(readAsks(), channels ? readRooms() : undefined)
       lookAtSlots()
       const src: Partial<Record<DigestPartName | 'queues', unknown>> = h.queues ? { queues: true } : {}
-      for (const p of ['agents', 'desks'] as const) if (wants(p)) src[p] = parts[p].read(body[p])
+      const view = views[mayAsks(scopes) ? 0 : 1]
+      for (const p of ['agents', 'desks'] as const) if (wants(p)) src[p] = view[p].read(body[p])
       if (channels && !roomsOff) src.rooms = roomsKnown ? rooms.read(body.rooms) : { late: true }
-      for (const p of DIGEST_PARTS) parts[p].follow()
+      for (const l of ledgers) l.follow()
       return answer(op, src as never, { follow: [DIGEST_EVT.digest.name, DIGEST_EVT.digestRooms.name] })
     },
 
@@ -313,13 +326,16 @@ export function digestFamily(h: AfarHouse, o: { waitMs?: number } = {}): AfarFam
     },
 
     take(nowMs, followed): AfarDue[] {
-      if (!followed(DIGEST_EVT.digest.name)) { for (const p of DIGEST_PARTS) parts[p].unfollow(); return [] }
+      if (!followed(DIGEST_EVT.digest.name)) { for (const l of ledgers) l.unfollow(); return [] }
       if (nowMs - asksAt >= CHANNELS_NOTICE_GAP_MS) void readAsks()
       if (nowMs - roomsAt >= CHANNELS_NOTICE_GAP_MS) void readRooms()
       lookAtSlots()
       const due: AfarDue[] = []
-      const a = agents.take(), d = desks.take(), r = rooms.take()
-      if (a || d) due.push({ line: DIGEST_EVT.digest, src: { ...(a ? { agents: a } : {}), ...(d ? { desks: d } : {}) } })
+      for (const v of views) {
+        const a = v.agents.take(), d = v.desks.take()
+        if (a || d) due.push({ line: DIGEST_EVT.digest, src: { ...(a ? { agents: a } : {}), ...(d ? { desks: d } : {}) }, only: (scopes) => mayAsks(scopes) === v.withAsks })
+      }
+      const r = rooms.take()
       if (r) due.push({ line: DIGEST_EVT.digestRooms, src: { rooms: r } })
       return due
     },

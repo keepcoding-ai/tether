@@ -2536,7 +2536,7 @@ export class House {
     if (regency) jobs.push(this.#pushEvent(EVT.regencyChanged, regency, (r) => r.follows.regency))
     // The chats' key is one pass over the slots: only while some session follows the list.
     for (const n of this.#items.take(nowMs)) jobs.push(this.#pushEvent(EVT.itemsChanged, n, () => true))
-    for (const e of this.#afar.take(nowMs, (name) => this.#anyFollows((r) => r.afar.has(name)))) jobs.push(this.#pushEvent(e.line, e.src as never, (r) => r.afar.has(e.line.name)))
+    for (const e of this.#afar.take(nowMs, (name) => this.#anyFollows((r) => r.afar.has(name)))) jobs.push(this.#pushEvent(e.line, e.src as never, (r) => r.afar.has(e.line.name) && (!e.only || e.only(this.#devices.get(r.deviceId)?.scopes ?? []))))
     if (this.#anyFollows((r) => r.follows.chats)) {
       const chats = this.#feeds.takeChats(nowMs, () => this.#directsKey())
       if (chats) jobs.push(this.#pushEvent(EVT.chatsChanged, chats, (r) => r.follows.chats))

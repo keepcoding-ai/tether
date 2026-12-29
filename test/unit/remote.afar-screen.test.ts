@@ -59,7 +59,7 @@ beforeEach(() => {
   api.tether.onEvent((e) => { events.push(e as never) })
   api.tether.onConnection((s) => { states.push(s) })
 })
-const tick = (): void => { for (const e of house.take(Date.now(), (n) => follows.has(n))) api.event(e.line.code, json(eventBody(e.line.name, e.src as never))) }
+const tick = (): void => { for (const e of house.take(Date.now(), (n) => follows.has(n))) if (!e.only || e.only(['regency:read'])) api.event(e.line.code, json(eventBody(e.line.name, e.src as never))) }
 const ok = async (body: Record<string, unknown>): Promise<Record<string, any>> => { const r = await api.tether.request(body as never) as Reply; assert.equal(r.t, 'ok', JSON.stringify(r)); return r }
 
 describe('window.tether of a screen afar', () => {

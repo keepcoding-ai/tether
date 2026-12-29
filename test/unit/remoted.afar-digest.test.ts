@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { SlotState } from '../../src/daemon/protocol.ts'
 import { DIGEST_CODES, DIGEST_EVT, DIGEST_PAGE_CHARS, DigestView, type DigestAnswer, type DigestEvent, type DigestNews, type DigestPage } from '../../src/remote/afar/digest.ts'
-import { RES_STATUS } from '../../src/remote/index.ts'
+import { RES_STATUS, toHex } from '../../src/remote/index.ts'
 import { digestFamily, Ledger } from '../../src/remoted/afar/digest.ts'
 import type { AfarHouse } from '../../src/remoted/afar/kinds.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
@@ -141,6 +141,37 @@ describe('the digest of the house, on a device', () => {
     whole.answer(await ask({}))
     for (const p of ['agents', 'desks', 'rooms'] as const) assert.deepEqual(new Map([...view[p].rows].sort()), new Map([...whole[p].rows].sort()), p)
   })
+
+  test('without `attention`: no question to the person nor a wait for one, in the answer, by a mark of before, nor in an event; the rest goes on', async () => {
+    const dv = bench.registry.get(toHex(bench.device.result!.deviceId))!, all = [...dv.scopes]
+    const wear = (scopes: string[]): void => { dv.scopes = scopes; bench.house.upsertDevice(structuredClone(dv)) }
+    const question = (slotId: string): void => { d.asks.push({ id: `q-${slotId}`, kind: 'question', slotId, title: 'segredo-fala' }); bench.house.extEvent('core', 'ask:items', { items: d.asks }) }
+    say(slot('a7', { desk: { id: 'd3', name: 'Só pergunta' } }))
+    const full = await ask({}) as Record<string, DigestPage<{ id: string; asks?: number }>>
+    assert.equal(full.agents!.rows.find((r) => r.id === 'a7')?.asks, 1)
+    assert.ok(full.desks!.rows.some((r) => r.id === 'd3'))
+    wear(all.filter((x) => x !== 'attention'))
+    const a = await ask({ agents: full.agents!.mark, desks: full.desks!.mark, rooms: full.rooms!.mark }) as Record<string, DigestPage<{ id: string; asks?: number }>>
+    assert.deepEqual([a.agents!.whole, a.desks!.whole], [true, true], 'what it held of the questions is replaced')
+    assert.deepEqual([a.agents!.rows.map((r) => r.id).sort(), a.agents!.totals], [['a2', 'a3', 'a5'], { waiting: 1, error: 2, stopped: 0 }])
+    assert.equal(a.desks!.rows.some((r) => r.id === 'd3'), false)
+    assert.ok(a.agents!.rows.every((r) => r.asks === undefined))
+    // What changed before this read is told first.
+    await new Promise((r) => setTimeout(r, 600))
+    let from = s.events.length
+    question('a6'); question('a3')
+    await new Promise((r) => setTimeout(r, 600))
+    assert.deepEqual(events(from).filter((e) => e.agents || e.desks), [], 'a new question says nothing')
+    say(slot('a4', { attention: 'done' }))
+    await until(() => events(from).some((e) => e.agents) || undefined, 6_000, 'the event')
+    assert.deepEqual(events(from).flatMap((e) => e.agents?.rows ?? []).map((r) => [r.id, r.state, r.asks]), [['a4', 'stopped', undefined]])
+    wear(all)
+    await ask({})
+    from = s.events.length
+    question('a5')
+    await until(() => events(from).some((e) => e.agents) || undefined, 6_000, 'the event with the question')
+    assert.deepEqual(events(from).flatMap((e) => e.agents?.rows ?? []).map((r) => [r.id, r.state, r.asks]), [['a5', 'waiting', 1]])
+  })
 })
 
 describe('a big house: the bytes and the requests', () => {
@@ -152,7 +183,7 @@ describe('a big house: the bytes and the requests', () => {
     const h: AfarHouse = { reads: d.reads, slots: () => slots.values(), extensions: [], home: HOME, now: () => clock.now, log: () => {} }
     return { f: digestFamily(h), slots, d, clock }
   }
-  const read = async (f: ReturnType<typeof digestFamily>, body: Record<string, unknown>, scopes = ['regency:read', 'channels']): Promise<DigestAnswer> => {
+  const read = async (f: ReturnType<typeof digestFamily>, body: Record<string, unknown>, scopes = ['regency:read', 'attention', 'channels']): Promise<DigestAnswer> => {
     const a = await f.serve('digest.read', body, () => false, scopes)
     assert.equal(a.ok, true)
     return (a as { src: DigestAnswer }).src
@@ -202,7 +233,7 @@ describe('a big house: the bytes and the requests', () => {
     const last = (late.agents as DigestPage<{ id: string }>).rows[0]!.id
     slots.delete(last)
     f.news({ t: 'slot', slotId: last })
-    for (const e of f.take(0, () => true)) assert.equal(view.event(e.src as DigestEvent), false)
+    for (const e of f.take(0, () => true)) if (!e.only || e.only(['regency:read', 'attention'])) assert.equal(view.event(e.src as DigestEvent), false)
     view.answer(late)
     assert.equal(view.agents.rows.has(last), false, 'the page made before it left does not bring it back')
     for (let m = view.more('agents'); m; m = view.more('agents')) view.answer(await read(f, m))

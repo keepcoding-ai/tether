@@ -37,7 +37,12 @@ export type AfarAnswer =
   | { ok: false; status: ResStatus; code: ErrorCode; target?: string }
 
 /** One event that is due, for every session that follows it. */
-export interface AfarDue { line: AfarEvtLine; src: unknown }
+export interface AfarDue {
+  line: AfarEvtLine
+  src: unknown
+  /** Of an event told in more than one way: whether a device of these scopes gets this one. The scope of the line is asked besides. */
+  only?(scopes: readonly string[]): boolean
+}
 
 /** Something tetherd said, as the portal's client gives it. */
 export type AfarNews =

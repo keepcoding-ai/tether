@@ -19,6 +19,7 @@ import { afarApi, type AfarApi, type AfarSession } from '../../remote/web/src/af
 globalThis.matchMedia ??= (() => ({ matches: true, addEventListener: () => {} })) as never
 const AT = '2026-12-29T10:00:00.000Z'
 const N = 1000
+const SCOPES = ['regency:read', 'attention', 'channels']
 const json = (b: Uint8Array): Record<string, unknown> => JSON.parse(new TextDecoder().decode(b)) as Record<string, unknown>
 type Row = Record<string, unknown> & { channel: string }
 
@@ -45,7 +46,7 @@ beforeEach(() => {
       if (name === 'channels.marks') return { status: RES_STATUS.ok, body: { channels: [], more: 0 } }
       if (name === 'talk.asks') return { status: RES_STATUS.ok, body: { asks: [{ seq: 9 }], polls: [] } }
       if (old && name === 'digest.read') return { status: RES_STATUS.unknownOp, body: { error: 'unknown-op' } }
-      const a = await house.serve(name as AfarOp, body as Record<string, unknown>, () => false, ['regency:read', 'channels'])
+      const a = await house.serve(name as AfarOp, body as Record<string, unknown>, () => false, SCOPES)
       if (!a.ok) return { status: a.status, body: { error: a.code } }
       for (const f of a.follow ?? []) follows.add(f)
       return { status: RES_STATUS.ok, body: json(resultBody(name, a.src as never)) }
@@ -57,7 +58,7 @@ beforeEach(() => {
 const tick = async (): Promise<void> => {
   now += 3_000
   // Once for the marks to be read again, once for what they changed.
-  for (let i = 0; i < 2; i++) { for (const e of house.take(now, (n) => follows.has(n))) api.event(e.line.code, json(eventBody(e.line.name, e.src as never))); await new Promise((r) => setTimeout(r, 5)) }
+  for (let i = 0; i < 2; i++) { for (const e of house.take(now, (n) => follows.has(n))) if (!e.only || e.only(SCOPES)) api.event(e.line.code, json(eventBody(e.line.name, e.src as never))); await new Promise((r) => setTimeout(r, 5)) }
 }
 const ext = async (name: string, args = {}): Promise<Record<string, any>> => { const r = await api.tether.request({ t: 'ext-request', ext: 'channels', name, args } as never) as Reply & { result?: unknown }; assert.equal(r.t, 'ok', JSON.stringify(r)); return r.result as Record<string, any> }
 const said = (channelId: string, what: string): void => { api.event(EVT.talkLines.code, { said: [{ what, channelId, room: 'r', line: { seq: 9, kind: 'reaction' } }] }) }

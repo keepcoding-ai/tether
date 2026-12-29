@@ -19,6 +19,7 @@ import { afarApi, type AfarSession } from '../../remote/web/src/afar/api.ts'
 globalThis.matchMedia ??= (() => ({ matches: true, addEventListener: () => {} })) as never
 const AT = '2026-12-29T10:00:00.000Z', LATER = '2026-12-29T11:00:00.000Z'
 const json = (b: Uint8Array): any => JSON.parse(new TextDecoder().decode(b))
+const SCOPES = ['regency:read', 'channels', 'attention']
 const LISTS = ['house.slots', 'house.desks', 'house.objects', 'talk.list']
 const five = (i: number): string => String(i).padStart(5, '0')
 type Obj = Record<string, any>
@@ -55,7 +56,7 @@ function bench(n: number) {
       const said = (status: number, answer: Obj): { status: number; body: Obj } => { wire.push({ op, body, bytes: JSON.stringify(body).length + JSON.stringify(answer).length, answer }); return { status, body: answer } }
       // A house of before: no digest, no field it does not know, no mark.
       if (o.old && (op === 'digest.read' || body.since !== undefined)) return said(RES_STATUS.badRequest, { error: 'bad-request' })
-      const a = await family.serve(op as AfarOp, body, () => false, ['regency:read', 'channels', 'attention'])
+      const a = await family.serve(op as AfarOp, body, () => false, SCOPES)
       if (!a.ok) return said(a.status, { error: a.code })
       for (const f of a.follow ?? []) follows.add(f)
       const answer = json(resultBody(op, a.src as never))
@@ -72,7 +73,7 @@ function bench(n: number) {
     const by = (k: string) => (a: Obj, b: Obj): number => (a[k] < b[k] ? -1 : 1)
     return { slots: [...list.slots].sort(by('slotId')), desks: desks.desks, objects: objects.objects, channels: [...chans.result.channels].sort(by('id')) }
   }
-  const tick = (drop?: (name: string) => boolean): void => { for (const e of family.take(Date.now(), (name) => follows.has(name))) if (!drop?.(e.line.name)) { const body = json(eventBody(e.line.name, e.src as never)); if (o.old) { delete body.mark; delete body.from; delete body.moved } api.event(e.line.code, body) } }
+  const tick = (drop?: (name: string) => boolean): void => { for (const e of family.take(Date.now(), (name) => follows.has(name))) if (!drop?.(e.line.name) && (!e.only || e.only(SCOPES))) { const body = json(eventBody(e.line.name, e.src as never)); if (o.old) { delete body.mark; delete body.from; delete body.moved } api.event(e.line.code, body) } }
   const t = {
     wire, o, api, screen, tick, session, start,
     up: () => api.up(session), down: () => api.down('caiu'),

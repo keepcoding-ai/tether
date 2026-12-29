@@ -12,7 +12,7 @@ import type { EvtLine, OpRule } from '../scopes.ts'
 
 export const DIGEST_SCOPES = ['regency:read', 'channels'] as const
 export const DIGEST_CODES = { 'digest.read': 0x0d00 } as const
-/** What it shows of the agents and the desks is what `regency:read` shows already; the channels go only to a device that holds `channels`, as in `chats.list`. */
+/** What it shows of the agents and the desks is what `regency:read` shows already; the questions an agent has for the person, and its waiting for them, go only to a device that holds `attention`, as in `house.asks`; the channels go only to a device that holds `channels`, as in `chats.list`. */
 export const DIGEST_LINES = {
   'digest.read': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: ['agents', 'desks', 'rooms'], pipe: ['ext-request'] },
 } as const satisfies { readonly [K in keyof typeof DIGEST_CODES]: OpRule }
