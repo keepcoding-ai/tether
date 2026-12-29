@@ -301,6 +301,15 @@ describe('the panel', () => {
     const d = draw({ offer: { lock: true, code: true }, busy: 'code' })
     assert.deepEqual([d.q('code')!.disabled, d.q('go')!.disabled, d.q('lock')!.disabled], [true, true, true])
   })
+  test('waiting for the device: the lock is busy, and asking again is right there, with the keyboard', () => {
+    const d = draw({ offer: { lock: true, code: true }, busy: 'lock' })
+    assert.deepEqual([d.q('lock')!.disabled, d.q('lock')!.textContent, d.q('retry')!.textContent], [true, 'Esperando o aparelho…', 'Tentar de novo'])
+    assert.equal(view.unlockFocus(d.root as never, { offer: { lock: true, code: true }, busy: 'lock', device: 'desktop' }), d.q('retry'))
+    d.q('retry')!.click()
+    assert.deepEqual(d.did, ['lock'])
+    d.paint({ busy: 'code' })
+    assert.equal(d.q('retry'), null)
+  })
   test('blocked, the key gone, no answer: what to do, and "Tentar de novo"', () => {
     const b = draw({ offer: { lock: false, code: false, blockedUntil: at(14, 5) * 1000 }, fail: 'code-blocked' })
     assert.match(b.q('said')!.textContent, /^Tentativas erradas demais\. Nenhuma é aceita até 14:05/)

@@ -44,6 +44,9 @@ export class Live {
   #reqId = 1
   #chain: Promise<void> = Promise.resolve()
   #ended: Ended | undefined
+  #sayOver: () => void = () => {}
+  /** Settles when the session ends, however it does: what waits on the person for this session stops then. */
+  readonly over: Promise<void> = new Promise((go) => { this.#sayOver = go })
   /** The pace its requests keep; absent: each leaves at once. */
   pace: Pace | undefined
   onEvent: (evt: number, body: Record<string, unknown>) => void = () => {}
@@ -102,6 +105,7 @@ export class Live {
     for (const w of this.#waiting.values()) w({ status: -1, body: {} })
     this.#waiting.clear()
     this.pace?.wake()
+    this.#sayOver()
     this.onEnded(e)
   }
 
@@ -150,6 +154,8 @@ export class Live {
   }
 
   #ask(op: number, body: Record<string, unknown> | Bytes, o: { mutates?: boolean; actId?: Bytes; born?: Bytes; uvProof?: UvProof }): Promise<Reply> {
+    // Nobody is left to answer it: it does not hold its place in the pace until its time is over.
+    if (this.#ended) return Promise.resolve({ status: -1, body: {} })
     const reqId = this.#reqId++
     const actId = o.actId ?? (o.mutates ? randomBytes(16) : undefined)
     const bytes = body instanceof Uint8Array ? body : new TextEncoder().encode(JSON.stringify(body))

@@ -119,12 +119,19 @@ export async function load(url, context, next) {
       agents = []
       // Who is stopped alone and who ignores Esc, as the run asks: <home>/promess-roles.json.
       try { roles = JSON.parse(readFileSync(join(home, 'promess-roles.json'), 'utf8')) } catch { /* not asked yet */ }
+      // The one the run gave a conversation: no agent here reports a session, so it is bound as its hook would bind it.
+      let talks
+      try { talks = JSON.parse(readFileSync(join(home, 'promess-direct'), 'utf8')) } catch { /* not asked yet */ }
       for (const slot of d.slotMap.values()) {
         if (slot.meta.agent !== 'claude' || !slot.pty || slot.pty.exit) continue
         const id = slot.meta.slotId, ignores = roles.ignore.includes(id)
         if (ignores) (globalThis.__promessIgnore ??= new Set()).add(slot.pty.pid)
         let moved = false
         if (slot.status === 'starting') { slot.status = 'running'; moved = true }
+        if (talks?.slotId === id && slot.binding?.sessionId !== talks.sessionId) {
+          slot.binding = { slotId: talks.slotId, agent: 'claude', sessionId: talks.sessionId, cwd: slot.meta.cwd, since: new Date().toISOString(), confirmed: true, ended: false }
+          moved = true
+        }
         if (waiting.has(id)) moved = slot.attention.hook('waiting', 'permission_prompt') || moved
         // The one to be stopped alone and those that ignore are kept in a turn until a stop takes them.
         else if (ignores || id === roles.target) {

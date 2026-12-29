@@ -82,6 +82,8 @@ export function unlockParts(p: UnlockParts): HTMLElement[] {
     if (p.busy) b.disabled = true
     if (p.busy === 'lock') b.setAttribute('aria-busy', 'true')
     out.push(b)
+    // The device may say nothing (its prompt was closed by the system, or never came up): she asks again without waiting for it.
+    if (p.busy === 'lock') out.push(button('Tentar de novo', 'quiet', 'retry', p.onLock))
   }
   if (o.lock && o.code) out.push(h('p', { class: 'uv-or', 'aria-hidden': 'true' }, 'ou'))
   if (o.code) {
@@ -93,9 +95,9 @@ export function unlockParts(p: UnlockParts): HTMLElement[] {
 }
 
 /** Where the keyboard goes: the field when the code is the only way (or just failed), else the first button. */
-export function unlockFocus(root: ParentNode, p: Pick<UnlockParts, 'offer' | 'fail' | 'device'>): HTMLElement | undefined {
+export function unlockFocus(root: ParentNode, p: Pick<UnlockParts, 'offer' | 'fail' | 'busy' | 'device'>): HTMLElement | undefined {
   const code = root.querySelector<HTMLElement>('[data-uv="code"]')
   // With both ways on a touch screen the keyboard would cover the other one before the person chose.
-  if (code && (!p.offer?.lock || p.device === 'desktop' || p.fail?.startsWith('code-'))) return code
-  return root.querySelector<HTMLElement>('[data-uv="lock"], [data-uv="again"]') ?? undefined
+  if (code && p.busy !== 'lock' && (!p.offer?.lock || p.device === 'desktop' || p.fail?.startsWith('code-'))) return code
+  return root.querySelector<HTMLElement>(p.busy === 'lock' ? '[data-uv="retry"]' : '[data-uv="lock"], [data-uv="again"]') ?? undefined
 }
