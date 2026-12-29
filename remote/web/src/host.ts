@@ -95,6 +95,8 @@ export interface PageAnswer {
   membersMore?: number
   /** The person's name in the channels, as in `channels.marks`. */
   moderator: { name: string }
+  /** Who says it is at something now, and what (the newest page's); absent, an old house. */
+  doing?: { member: string; name: string; text: string }[]
 }
 
 /** Who is in a channel. */
@@ -212,7 +214,7 @@ export class RemoteHouse {
       if (n.what === 'regency') { void this.readTree(); return }
       void this.readMarks()
       const ids = n.all ? [...this.openViews] : n.channels
-      for (const id of ids) for (const l of [...this.stale]) l(id)
+      for (const id of ids) this.tellStale(id)
     })
     void this.readTree()
     void this.readMarks()
@@ -223,6 +225,20 @@ export class RemoteHouse {
     this.sub = undefined
     this.changed.clear()
     this.stale.clear()
+  }
+
+  /** The channels that changed while their newest page was being read. */
+  private readonly staleAgain = new Set<string>()
+
+  /** The views of a channel read it again; one being read now may predate the change, so they do it once more when it ends. */
+  private tellStale(id: string): void {
+    const tell = (): void => { for (const l of [...this.stale]) l(id) }
+    const reading = this.newest.get(id)
+    if (!reading) { tell(); return }
+    if (this.staleAgain.has(id)) return
+    this.staleAgain.add(id)
+    const ended = (): void => { this.staleAgain.delete(id); tell() }
+    reading.then(ended, ended)
   }
 
   /** The channels with a view open (a notice with `all` reads each again). */
@@ -588,6 +604,7 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
    */
   const history = async (channelId: string, before: number | undefined): Promise<HistoryPage> => {
     let answer = await house.page(channelId, before)
+    const doing = answer.doing
     const lines = [...answer.lines]
     const reactions = [...answer.reactions]
     const polls = [...answer.polls]
@@ -600,7 +617,7 @@ export function remoteChannelHost(house: RemoteHouse, acts: RemoteActs, talk?: R
     }
     // The newest page holds what landed up to its last line: the speeches on their way that are there now leave the outbox.
     if (before === undefined) talk?.confirmed(channelId, answer.last)
-    return { channel: summaryOf(channelId, answer.channel), lines: lines.map(l => lineOf(l, channelId, files)), reactions, polls, more: answer.before !== undefined, last: answer.last }
+    return { channel: summaryOf(channelId, answer.channel), lines: lines.map(l => lineOf(l, channelId, files)), reactions, polls, more: answer.before !== undefined, last: answer.last, ...(doing ? { doing } : {}) }
   }
 
   const members = async (channelId: string): Promise<MembersAnswer> => {

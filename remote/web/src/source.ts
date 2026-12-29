@@ -102,7 +102,7 @@ function pollOf(p: PagePollState): PollState {
 export function pageOf(b: Record<string, unknown>, channel: string, before: number | undefined): PageAnswer {
   const ch = b.channel
   if (!isRec(ch) || ch.id !== channel || !Array.isArray(b.lines) || !Array.isArray(b.reactions) || !Array.isArray(b.polls)
-    || !isInt(b.last) || (b.before !== undefined && !isInt(b.before, 1)) || !listOk(b.members) || !moderatorOk(b.moderator)
+    || !isInt(b.last) || (b.before !== undefined && !isInt(b.before, 1)) || !listOk(b.members) || !listOk(b.doing) || !moderatorOk(b.moderator)
     || (b.membersMore !== undefined && !isInt(b.membersMore, 1))) throw malformed()
   // The projector reads an open poll's votes as tetherd keeps them (by who voted); the wire carries them as a list. The
   // projector is not idempotent: run on its own output it reads the list's indexes as voters. So the list goes back to
@@ -123,7 +123,7 @@ export function pageOf(b: Record<string, unknown>, channel: string, before: numb
   return {
     channel: p.channel, lines: p.lines, reactions: p.reactions, polls: p.polls.map(pollOf), last: p.last,
     members: p.members, moderator: p.moderator, ...(p.membersMore !== undefined ? { membersMore: p.membersMore } : {}),
-    ...(cursor !== undefined && cursor < ceiling ? { before: cursor } : {}),
+    ...(cursor !== undefined && cursor < ceiling ? { before: cursor } : {}), ...(p.doing ? { doing: p.doing } : {}),
   }
 }
 
