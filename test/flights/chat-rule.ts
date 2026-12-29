@@ -11,19 +11,21 @@
 // `--soul` is the sould's tests/agents/made-up-soul.mjs, of a checkout that has its dependencies.
 // `--no-build` uses the app/dist that is there, and refuses one older than the last commit that touched app/, extensions/ or src/.
 //
-//   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--max-calls <n>] [--out <folder>]
+//   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--sould <worktree>] [--max-calls <n>] [--out <folder>]
 // For the person to try by herself, with a REAL soul: the same house, in a window that only shows once all is ready, with a room where a
 // being of the proof says what to try (it owns the room and muted her: she only reads there), a room of hers,
 // a room of the soul and a desk given to it. It stays up until she closes the window, or this program is interrupted or left with no parent. What it says on the terminal is for who runs it; the rest goes to
 // <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window; it asks the soul what she has on Wednesday, prints
-// the answer and how long it took, holds the one of show-soul.mjs against its memory (the dentist), takes photos and ends (it leaves
-// with 1 when something failed).
+// the answer and how long it took, holds the one of show-soul.mjs against its memory (the dentist), sees that the answer was born where
+// the soul was thinking and that nothing waits in the 10 s after it, takes photos and ends (it leaves with 1 when something failed).
 // `--off-screen`: the real window and its way out, away from every monitor and with no focus: it checks how the window was kept from
 // sight and how it was shown, closes it after 2 s and ends.
 // `--soul-up` is the program that brings the soul up. It prints one JSON object per line: {soul:{id,name},files}, then, after "go" on
 // its stdin, {ready}, {left}, {stall} and {why}; it ends the soul and leaves when its stdin closes.
 // `--from` is the prepared folder the soul comes from, handed to that program. With neither option it is the one of
 // chat-talk-158/scenario/prepared; with `--soul-up` alone, none is handed over.
+// `--sould` is the worktree of the sould that runs, handed to that program too; without it, the program's own. A prepared folder only
+// serves the version of the sould it was prepared with.
 // `--max-calls` is how many calls to the model the soul may make: a whole number above zero. Without it, 200 in the window of the
 // person, and 80 with `--hidden` or `--off-screen` and a `--soul-up`; with one of those two and the real soul it has to be given.
 //
@@ -60,6 +62,7 @@ const { values: args } = parseArgs({
     'made-up': { type: 'boolean', default: false },
     'soul-up': { type: 'string' },
     from: { type: 'string' },
+    sould: { type: 'string' },
     'max-calls': { type: 'string' },
   },
 })
@@ -68,8 +71,8 @@ const real = args.show && !args['made-up']
 const soulArg = real ? args['soul-up'] ?? 'C:/atrium/.tmp/chat-talk-158/show-soul.mjs' : args.soul ?? (args.show ? 'C:/atrium/.tmp/wt/sould-chat-rule/tests/agents/made-up-soul.mjs' : undefined)
 /** The prepared folder the soul comes from. A program given by `--soul-up` may not know the option: it only gets one that was asked for. */
 const soulFrom = args.from ?? (real && args['soul-up'] === undefined ? 'C:/atrium/.tmp/chat-talk-158/scenario/prepared' : undefined)
-if (!soulArg || ((args.from ?? args['max-calls']) !== undefined && !real) || !/^0*[1-9]\d*$/.test(args['max-calls'] ?? '80') || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
-  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--max-calls <n>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
+if (!soulArg || ((args.from ?? args.sould ?? args['max-calls']) !== undefined && !real) || !/^0*[1-9]\d*$/.test(args['max-calls'] ?? '80') || (args['off-screen'] && (!real || args.hidden)) || ((args.hidden || args['made-up']) && !args.show) || (real ? args.soul : args['soul-up']) !== undefined) {
+  console.error('usage: node test/flights/chat-rule.ts --soul <made-up-soul.mjs> [--out <folder>] [--no-build]\n       node test/flights/chat-rule.ts --show [--hidden | --off-screen] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--sould <worktree>] [--max-calls <n>] [--out <folder>]\n       node test/flights/chat-rule.ts --show --made-up [--hidden] [--soul <made-up-soul.mjs>] [--out <folder>]')
   process.exit(2)
 }
 if (real && (args.hidden || args['off-screen']) && args['soul-up'] === undefined && args['max-calls'] === undefined) {
@@ -82,6 +85,10 @@ if (args.show && !existsSync(soulArg)) {
 }
 if (soulFrom !== undefined && !statSync(soulFrom, { throwIfNoEntry: false })?.isDirectory()) {
   console.error(`Falta a pasta preparada do soul: ${resolve(soulFrom)}. Prepare-a antes, ou diga onde ela está com --from <pasta>. Nada foi iniciado.`)
+  process.exit(2)
+}
+if (args.sould !== undefined && !statSync(args.sould, { throwIfNoEntry: false })?.isDirectory()) {
+  console.error(`Não achei a pasta do sould em ${resolve(args.sould)}. Diga onde ela está com --sould <pasta>. Nada foi iniciado.`)
   process.exit(2)
 }
 // Nothing of the tether or of the agent this may be run from reaches what is started here.
@@ -204,7 +211,7 @@ let up: Up | undefined
 
 /** Starts it and answers who the soul is: its memory is there, and it is not connected yet. */
 async function startUp(home: string, keyPath: string, beingId: string): Promise<{ id: string; name: string; files: string }> {
-  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--tether-id', beingId, '--out', upOut, '--max-calls', String(MAX_CALLS), '--minutes', '180', ...(soulFrom !== undefined ? ['--from', resolve(soulFrom)] : [])],
+  const child = spawn(process.execPath, [soulPath, '--endpoint', join(home, 'beings', 'endpoint.json'), '--key', keyPath, '--tether-id', beingId, '--out', upOut, '--max-calls', String(MAX_CALLS), '--minutes', '180', ...(soulFrom !== undefined ? ['--from', resolve(soulFrom)] : []), ...(args.sould !== undefined ? ['--sould', resolve(args.sould)] : [])],
     { cwd: dirname(soulPath), env: { ...process.env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   const run: Up = up = { child, said: {} }
   child.stdin!.on('error', () => {}) // it left: its exit says so
@@ -659,6 +666,70 @@ async function askSoul(ask: Ask, channel: string, cites?: RegExp): Promise<boole
 }
 
 /**
+ * Watches a room of the person while a real soul answers in it, from before the question. What it gives back is called once the soul
+ * answered: it waits until 10 s after the answer (`cites`: what the answer has, as in askSoul) and checks that the soul was seen
+ * thinking, that the speech was born where it was, and that no wait was born after the answer. It asks the soul for nothing.
+ */
+async function watchAnswer(page: Page, channel: string): Promise<(cites?: RegExp) => Promise<void>> {
+  type At = { x: number; y: number }
+  /** `waits`: when each wait was born; `spoke`: the new speeches; `from` and `to`: the bar of the last wait and of the speech that came for it, with the rows of the conversation. */
+  type Seen = { waits: number[]; spoke: { at: number; text: string }[]; from?: At & { rows: number }; to?: At & { rows: number }; stop(): void }
+  type Held = { __answer: Seen }
+  await page.evaluate(sel => {
+    const m = document.querySelector<HTMLElement>(sel)!
+    const speeches = (): HTMLElement[] => [...m.querySelectorAll<HTMLElement>(':scope > .ch-msg[data-seq]:not(.ch-me)')]
+    const known = new Set(speeches().map(e => e.dataset.seq))
+    let waiting = false, on = true
+    const seen: Seen = { waits: [], spoke: [], stop: () => { on = false; changes.disconnect() } }
+    // At every change: a wait that is there with a new speech is one born after it.
+    const look = (): void => {
+      const fresh = speeches().filter(e => !known.has(e.dataset.seq))
+      for (const e of fresh) { known.add(e.dataset.seq); seen.spoke.push({ at: Date.now(), text: e.textContent ?? '' }) }
+      const waits = m.querySelector(':scope > .ch-wait') !== null
+      if (waits && (!waiting || fresh.length > 0)) seen.waits.push(Date.now())
+      waiting = waits
+    }
+    const changes = new MutationObserver(look)
+    changes.observe(m, { childList: true, subtree: true, characterData: true })
+    // At every frame, once it is painted: where the bar is in the conversation, however far it scrolled.
+    const old = new Set(known)
+    const place = (e: HTMLElement): At & { rows: number } => {
+      const b = e.getBoundingClientRect(), edge = m.getBoundingClientRect()
+      return { x: b.left - edge.left, y: b.top - edge.top + m.scrollTop, rows: m.childElementCount }
+    }
+    const measure = (): void => {
+      if (!on || seen.to || m.clientWidth === 0) return
+      const born = speeches().find(e => !old.has(e.dataset.seq))
+      const wait = m.querySelector<HTMLElement>(':scope > .ch-wait')
+      if (born && seen.from) seen.to = place(born)
+      else if (!born && wait) seen.from = place(wait)
+    }
+    const frame = (): void => { if (on) { setTimeout(measure, 0); requestAnimationFrame(frame) } }
+    look()
+    frame()
+    ;(globalThis as unknown as Held).__answer = seen
+  }, `.ch-pane[data-channel="${channel}"] .ch-msgs`)
+
+  return async cites => {
+    const read = (): Promise<Omit<Seen, 'stop'>> => page.evaluate(() => { const { waits, spoke, from, to } = (globalThis as unknown as Held).__answer; return { waits, spoke, from, to } })
+    const answerIn = ({ spoke }: Omit<Seen, 'stop'>): number | undefined => (spoke.find(s => cites?.test(s.text) ?? true) ?? spoke.at(-1))?.at
+    // The history has the answer before the screen does.
+    const at = await until('the answer on the screen', 10_000, async () => answerIn(await read())).catch(() => undefined)
+    if (!check(at !== undefined, 'a resposta do soul não apareceu na #sala-sua')) return
+    await sleep(Math.max(0, at! + 10_000 - Date.now()))
+    const { waits, spoke, from, to } = await read()
+    await page.evaluate(() => (globalThis as unknown as Held).__answer.stop())
+    note(`the answer on the screen: ${JSON.stringify({ waits, spoke: spoke.map(s => s.at), at, from, to })}`)
+    check(waits.some(t => t < spoke[0]!.at), 'o soul respondeu sem que a espera aparecesse na #sala-sua')
+    const late = waits.filter(t => t >= at!)
+    check(late.length === 0, `depois da resposta do soul nasceram ${late.length} espera(s) na #sala-sua, a primeira ${((late[0]! - at!) / 1000).toFixed(1).replace('.', ',')} s depois`)
+    // Anything else that came in moves the place: there is nothing to compare then.
+    if (!from || !to || from.rows !== to.rows) console.log('Não comparei o lugar da resposta com o da espera: outra coisa entrou na conversa, ou uma das duas não chegou a ser medida.')
+    else check(Math.abs(from.x - to.x) <= 1 && Math.abs(from.y - to.y) <= 1, `a resposta do soul não nasceu no lugar da espera: ${JSON.stringify(from)} | ${JSON.stringify(to)}`)
+  }
+}
+
+/**
  * Loaded by Electron before the app: until `__shown`, a window is there and paints, but with no opacity, no click, no focus and no
  * button on the taskbar, and no system notice comes out. So the person does not see the proof being made.
  */
@@ -927,7 +998,9 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
 
   console.log('Pronto, sem janela.')
   await photo('1-comece-aqui')
-  await askSoul(ask, herRoom, basename(soulPath) === 'show-soul.mjs' ? /dentista/i : undefined)
+  const cites = basename(soulPath) === 'show-soul.mjs' ? /dentista/i : undefined
+  const answered = await watchAnswer(page, herRoom)
+  if (await askSoul(ask, herRoom, cites)) await answered(cites)
   await photo('2-sala-sua')
   await open(soulRoom, 'sala-do-soul')
   const pane = page.locator(`.ch-pane[data-channel="${soulRoom}"]`)
