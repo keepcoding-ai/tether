@@ -11,6 +11,9 @@ export const MAX_READERS = 8
 /** The history a terminal keeps, in rows (the daemon's ring is about 1M characters). */
 export const SCROLLBACK_ROWS = 5000
 
+/** The most characters one write hands the terminal: a few milliseconds of parsing. */
+const FEED_CHARS = 64 * 1024
+
 /** Reads a slot's raw screen from `since` (the whole ring when undefined): `slots.readScreen(slotId, since)` of the door. */
 export type FetchScreen = (since?: number) => ScreenRead | Promise<ScreenRead>
 
@@ -72,7 +75,12 @@ export function createScreenReaders(options: ScreenReadersOptions = {}): ScreenR
       if (!queues.has(id)) discard(id)
     }
   }
-  const feed = (term: XtermTerminal, data: string): Promise<void> => new Promise(res => { term.write(data, res) })
+  // The terminal parses one write whole, and gives the loop back only between writes: a ring goes in as slices.
+  const feed = (term: XtermTerminal, data: string): Promise<void> => new Promise(res => {
+    let at = 0
+    for (; data.length - at > FEED_CHARS; at += FEED_CHARS) term.write(data.slice(at, at + FEED_CHARS))
+    term.write(data.slice(at), res)
+  })
 
   async function run(slotId: string, fetch: FetchScreen): Promise<ScreenText> {
     const { Terminal } = await load()

@@ -32,7 +32,7 @@ import { RONDA_MCP_SERVER as RONDA_SERVER_NAME, RondaChannel, rondaChannelOf, sh
 import type { ChannelConfirm } from '../agents/registry.ts'
 import { applyChange, buildChannelText, criterionStimulus, ENV_RONDA_TEST_SECONDS, flatText, parseRonda, RondaError, type Ronda, type RondaChange } from './ronda.ts'
 import { RONDA_TOOL_FORCE, type RondaOffReply, type RondaOps, type RondaSetReply } from './ronda-tools.ts'
-import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, hasten, isLive, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, type PauseBatch, type PauseEntry } from './pause.ts'
+import { answerMore, applyReportLine, buildRequestText, buildResumeText, canTransition, dueEntries, hasten, isLive, isPauseSeen, markInterrupted, markWithUser, newEntry, normalizeDeadlineMs, parsePauseFile, PAUSE_EXT, PAUSE_LOOK_REQUEST, PAUSE_NOTICE_REQUEST, requestDeadlineOf, transition, withSeen, type PauseBatch, type PauseEntry, type PauseSeen } from './pause.ts'
 import { isProfileAgent, isUnsafe, ProfileError, ProfileStore, slotProfile, snapshotProfile, type Profile, type ProfileInput, type SlotProfile } from '../core/profile.ts'
 import { readEventsFrom, scanSlotsAsync } from '../core/store-async.ts'
 import { assertSlotId, currentBinding, parseEventLine, parseEvents, parseRunInfo, parseSlotMeta, randomSlotId, serializeMeta, serializeRun, SLOT_ID_RE, type EventsRead, type SlotsScan } from '../core/store-model.ts'
@@ -160,6 +160,21 @@ const PAUSE_RESUME_PARALLEL = 3
 const PAUSE_RETRY_MS = 5_000
 /** Pause deadline: the last-answer read of an interrupted agent gives up after this long (the entry closes without a note). */
 const PAUSE_LAST_ANSWER_MS = 5_000
+/** Last answers read at once after an order: file reads, off the loop. */
+const PAUSE_NOTE_PARALLEL = 16
+/** After an order: when the screen is first looked at, and how long after a look that did not see the stop the last one comes. */
+const PAUSE_LOOK_AFTER_MS = 2_000
+const PAUSE_LOOK_AGAIN_MS = 3_000
+/** The looks one order gets. */
+const PAUSE_LOOKS = 2
+/** Screens read at once: under the readers' own limit, so none is thrown out while another is read. */
+const PAUSE_LOOK_PARALLEL = 4
+/** A ring longer than this is not read whole by a look (ConPTY only: it paints the whole screen when asked). */
+const PAUSE_WHOLE_RING_CHARS = 64 * 1024
+/** A look that takes longer than this counts as `unread`. */
+const PAUSE_LOOK_MS = 5_000
+/** While notes and looks come in, the batch is written and broadcast at most this often. */
+const PAUSE_SAVE_GAP_MS = 500
 /**
  * Pause resume of a released (hibernated) slot: how long the woken agent has to be ready for text. Covers the start queue,
  * the terminal host coming up (PANEL_HOST_ENSURE_MS) and the ready fallback (READY_FALLBACK_MS), with room for a loaded machine.
@@ -421,6 +436,8 @@ interface Slot {
   pauseGen?: number
   /** The agent itself was working (turn busy, not just delegating) at the last state broadcast: the pause guard's edge. */
   pauseWorking?: boolean
+  /** The id of the pause batch whose entry the daemon ordered to stop: only then the end of a turn says something of the order. */
+  pauseOrdered?: string
   /** A subagent-marker refresh in flight; names that change meanwhile wait in `bgCarry` for the next pass. */
   bgRunning?: true
   bgCarry?: Set<string>
@@ -981,6 +998,7 @@ class DaemonImpl implements Daemon {
       this.memoryTimer.unref()
     }
     this.log(`listening on ${this.pipe} (${this.slotMap.size} slots)`)
+    void this.booting.then(() => this.lookAfterBoot())
     if (this.panelHostOn) this.log('new panes launch in the terminal-pane host (tether-ptyd)')
   }
 
@@ -2539,6 +2557,7 @@ class DaemonImpl implements Daemon {
     if (!mark?.answer) this.noteSubmission(slot, data)
     if (slot.attention.input(data)) this.broadcastState(slot)
     this.door.input(slot.meta.slotId, data, origin, mark)
+    if (data === '\x1b' && !mark?.answer) this.pauseEscByHand(slot)
   }
 
   /** Keys came through the pipe: whose they are, for the slot's last person input and for who used the shell. */
@@ -2762,9 +2781,9 @@ class DaemonImpl implements Daemon {
     if (slot.rondaDue && this.rondaBlocker(slot) === undefined) setImmediate(() => this.rondaTick(slot))
     // The pause guard sees the agent start working: checked once the caller's synchronous step is over.
     const working = slot.attention.turn === 'busy' && !slot.attention.delegating
-    const rose = working && !slot.pauseWorking
+    const was = slot.pauseWorking === true
     slot.pauseWorking = working
-    if (rose && this.batch) queueMicrotask(() => this.pauseGuard(slot))
+    if (working !== was && this.batch) queueMicrotask(() => { if (working) this.pauseGuard(slot); else this.pauseTurnEnded(slot) })
   }
 
   private async onLine(client: Client, value: Record<string, unknown> | undefined, raw: string): Promise<void> {
@@ -2812,6 +2831,7 @@ class DaemonImpl implements Daemon {
         this.noteSubmission(slot, msg.data)
         if (slot.attention.input(msg.data)) this.broadcastState(slot)
         this.door.input(slot.meta.slotId, msg.data, byAgent ? 'agent' : 'user')
+        if (msg.data === '\x1b') this.pauseEscByHand(slot)
       }
       return
     }
@@ -4133,11 +4153,12 @@ class DaemonImpl implements Daemon {
       }
       this.batch = batch
     }
+    for (const e of entries) this.forgetPauseOrder(e.slotId)
     for (const e of entries) if (isLive(e)) { this.writePauseRequest(batch, e); this.noticePause(batch, e) }
     this.settlePause(batch)
     this.savePause()
     this.log(`pause ${batch.id}: ${active ? 'added' : 'started with'} ${entries.length} slot(s)`)
-    for (const e of entries) if (!isLive(e)) this.releaseIfDue(batch, e.slotId)
+    this.releaseIfDue(batch, ...entries.filter((e) => !isLive(e)).map((e) => e.slotId))
     return batch
   }
 
@@ -4160,7 +4181,7 @@ class DaemonImpl implements Daemon {
       if ((state !== 'stopped' && state !== 'stopped-silent') || releasedAt !== undefined || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) continue
       const slot = this.slotMap.get(slotId)
       if (!slot || !isAlive(slot) || slot.attention.turn !== 'busy' || this.door.userFree?.(slotId) === false) continue
-      this.interruptForPause(slot)
+      this.orderStop(batch, slot)
       interrupted++
     }
     if (sooner + interrupted === 0) return false
@@ -4176,6 +4197,7 @@ class DaemonImpl implements Daemon {
     const entry = batch.entries[idx]!
     if (!canTransition(entry.state, 'removed')) throw new RequestError('bad-request', `o slot ${entry.slotId} já está em "${entry.state}" e não sai mais do lote`)
     batch.entries[idx] = transition(entry, 'removed', new Date().toISOString())
+    this.forgetPauseOrder(entry.slotId)
     this.clearPauseRequest(entry.slotId)
     this.settlePause(batch)
     const closed = this.closeIfSpent(batch)
@@ -4188,7 +4210,7 @@ class DaemonImpl implements Daemon {
   /** Drops the batch. Agents that already got the request carry on as they see fit; there is just no resume. */
   private pauseCancel(): PauseBatch {
     const batch = this.activeBatch()
-    for (const e of batch.entries) this.clearPauseRequest(e.slotId)
+    for (const e of batch.entries) { this.forgetPauseOrder(e.slotId); this.clearPauseRequest(e.slotId) }
     batch.state = 'closed'
     this.savePause()
     this.batch = undefined
@@ -4220,7 +4242,7 @@ class DaemonImpl implements Daemon {
       .filter((e) => (e.state === 'stopped' || e.state === 'stopped-silent') && (!only || only.has(e.slotId)) && !this.resuming.has(e.slotId))
       .map((e) => e.slotId)
     if (targets.length === 0) throw new RequestError('bad-request', 'nenhum agente parado para retomar')
-    for (const id of targets) this.resuming.add(id)
+    for (const id of targets) { this.resuming.add(id); this.forgetPauseOrder(id) }
     if (batch.state === 'paused') batch.state = 'resuming'
     this.savePause()
     void this.runResume(batch, targets)
@@ -4249,6 +4271,7 @@ class DaemonImpl implements Daemon {
    * The pause guard: an agent whose entry is stopped, still awake, starts working again without the daemon's resume (a
    * background agent's result wakes it). When the person is typing there she put it to work: the entry turns resumed and
    * the slot's queue is let go. Otherwise it gets the deadline's interrupt again, up to PAUSE_REWAKE_MAX times per entry.
+   * An agent already seen ignoring the order (`seen: 'working'`) is left alone: the person decides.
    * Called from broadcastState on the rising edge of "working", after the caller's step; a lookup in the batch, no scan.
    */
   private pauseGuard(slot: Slot): void {
@@ -4258,8 +4281,9 @@ class DaemonImpl implements Daemon {
     const entry = batch.entries.find((e) => e.slotId === slotId)
     if (!entry || (entry.state !== 'stopped' && entry.state !== 'stopped-silent')) return
     if (entry.releasedAt !== undefined || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) return
-    if (this.slotMap.get(slotId) !== slot || !isAlive(slot) || !slot.pauseWorking) return
+    if (this.slotMap.get(slotId) !== slot || !isAlive(slot) || !slot.pauseWorking || entry.seen === 'working') return
     if (this.door.userFree?.(slotId) === false) {
+      this.forgetPauseOrder(slotId)
       this.setPauseEntry(batch, slotId, (e) => transition(e, 'resumed', new Date().toISOString()))
       const closed = this.closeIfSpent(batch)
       this.savePause()
@@ -4274,9 +4298,11 @@ class DaemonImpl implements Daemon {
         this.pauseRewakeCapped.set(slotId, batch.id)
         this.log(`pause ${batch.id}: slot ${slotId} went back to work again; ${DaemonImpl.PAUSE_REWAKE_MAX} interrupts already, left running`)
       }
+      // Its own report says it works. A look still owed settles it instead.
+      if (!this.pauseOrders.has(slotId) && this.setPauseEntry(batch, slotId, (e) => withSeen(e, 'working'))) this.savePause()
       return
     }
-    this.interruptForPause(slot)
+    this.orderStop(batch, slot)
     this.setPauseEntry(batch, slotId, (e) => ({ ...e, rewoken: count + 1 }))
     this.savePause()
     this.log(`pause ${batch.id}: slot ${slotId} went back to work while stopped; interrupted again (${count + 1}/${DaemonImpl.PAUSE_REWAKE_MAX})`)
@@ -4395,30 +4421,42 @@ class DaemonImpl implements Daemon {
   private readonly pauseReleasing = new Map<string, Promise<void>>()
 
   /**
-   * Hibernates the slot of an entry that asked for `release`, once it is stopped (with its note on the entry and the batch on
-   * disk): the same stop as `why: 'hibernate'`, so only a start wakes it. Waits for the slot's background agents unless the
+   * Hibernates the slots whose entries asked for `release`, once stopped (with the note and the look on the entry and the batch
+   * on disk; one save for all of them): the same stop as `why: 'hibernate'`, so only a start wakes it. Waits for the slot's background agents unless the
    * entry was interrupted at the deadline (stopping the process ends them too); `pauseBackgroundEnded` calls again when they
    * end. A slot the person is typing in stays stopped and awake. Called at every way an entry stops; a no-op otherwise.
    */
-  private releaseIfDue(batch: PauseBatch, slotId: string): void {
+  private releaseIfDue(batch: PauseBatch, ...slotIds: string[]): void {
+    const going = slotIds.filter((id) => this.mayRelease(batch, id))
+    if (going.length === 0) return
+    const releasedAt = new Date().toISOString()
+    for (const id of going) this.setPauseEntry(batch, id, (e) => ({ ...e, releasedAt }))
+    this.savePause()
+    const saved = this.store.flush(pausePath(this.home))
+    for (const slotId of going) {
+      const p = saved
+        .then(async () => { await this.stopById(slotId, 'hibernate') })
+        .then(() => this.log(`pause ${batch.id}: slot ${slotId} released (hibernated)`))
+        .catch((e: Error) => this.log(`pause ${batch.id}: release of ${slotId} failed: ${e.message}`))
+        .finally(() => this.pauseReleasing.delete(slotId))
+      this.pauseReleasing.set(slotId, p)
+    }
+  }
+
+  private mayRelease(batch: PauseBatch, slotId: string): boolean {
     const entry = batch.entries.find((e) => e.slotId === slotId)
-    if (!entry?.release || entry.releasedAt !== undefined || (entry.state !== 'stopped' && entry.state !== 'stopped-silent')) return
-    if (this.batch !== batch || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) return
+    if (!entry?.release || entry.releasedAt !== undefined || (entry.state !== 'stopped' && entry.state !== 'stopped-silent')) return false
+    if (this.batch !== batch || this.resuming.has(slotId) || this.pauseReleasing.has(slotId)) return false
+    // An order still owes its note or its look; an agent seen working has not stopped.
+    if (this.pauseOrders.has(slotId) || entry.seen === 'working') return false
     const slot = this.slotMap.get(slotId)
-    if (!slot || !isAlive(slot) || slot.meta.want === 'asleep') return
-    if (entry.interruptedAt === undefined && slot.attention.background > 0) return
+    if (!slot || !isAlive(slot) || slot.meta.want === 'asleep') return false
+    if (entry.interruptedAt === undefined && slot.attention.background > 0) return false
     if (this.door.userFree?.(slotId) === false) {
       this.log(`pause ${batch.id}: slot ${slotId} not released, the person is typing there; it stays stopped and awake`)
-      return
+      return false
     }
-    this.setPauseEntry(batch, slotId, (e) => ({ ...e, releasedAt: new Date().toISOString() }))
-    this.savePause()
-    const p = this.store.flush(pausePath(this.home))
-      .then(async () => { await this.stopById(slotId, 'hibernate') })
-      .then(() => this.log(`pause ${batch.id}: slot ${slotId} released (hibernated)`))
-      .catch((e: Error) => this.log(`pause ${batch.id}: release of ${slotId} failed: ${e.message}`))
-      .finally(() => this.pauseReleasing.delete(slotId))
-    this.pauseReleasing.set(slotId, p)
+    return true
   }
 
   /** Atomic (temp + rename): the hook may read the file at any moment. */
@@ -4438,7 +4476,7 @@ class DaemonImpl implements Daemon {
     const args = { slotId: entry.slotId, batchId: batch.id }
     // A microtask later: pauseStart has saved the batch by then, so the flush covers this entry.
     void Promise.resolve()
-      .then(() => this.flushPause())
+      .then(() => Promise.all([pausePath(this.home), slotPauseRequestPath(this.home, entry.slotId)].map((p) => this.store.flush(p))))
       .then(() => handler({ t: 'ext-request', id: 0, ext: PAUSE_EXT, name: PAUSE_NOTICE_REQUEST, args }, { client: 'tetherd' }))
       .then((body) => this.log(`pause ${batch.id}: notice to ${entry.slotId}: ${String((body?.result as { state?: unknown } | undefined)?.state ?? 'no receipt')}`))
       .catch((e: Error) => this.log(`pause ${batch.id}: notice to ${entry.slotId} not delivered: ${e.message}`))
@@ -4464,7 +4502,6 @@ class DaemonImpl implements Daemon {
   private readonly pauseDeferred = new Set<string>()
   private pauseRetryAt: number | undefined
   private pauseTicking = false
-  private pauseTickAgain = false
 
   /**
    * (Re)arms the batch's one timer for the nearest deadline among its live entries. Called on every save, after the boot
@@ -4476,26 +4513,21 @@ class DaemonImpl implements Daemon {
     if (!batch || batch.state === 'closed' || this.closing || this.pauseTicking) return
     let next: number | undefined
     for (const e of batch.entries) {
-      if (!isLive(e) || e.deadlineAt === undefined) continue
+      if (!isLive(e) || e.deadlineAt === undefined || this.pauseOrders.has(e.slotId)) continue
       const due = Date.parse(e.deadlineAt)
       const at = this.pauseDeferred.has(e.slotId) ? Math.max(due, this.pauseRetryAt ?? 0) : due
       if (next === undefined || at < next) next = at
     }
     if (next === undefined) return
     const wait = Math.min(Math.max(0, next - Date.now()), 2 ** 31 - 1)
-    this.pauseTimer = setTimeout(perf.wrap('timer:pause-deadline', () => { this.pauseTimer = undefined; void this.pauseTick() }), wait)
+    this.pauseTimer = setTimeout(perf.wrap('timer:pause-deadline', () => { this.pauseTimer = undefined; this.pauseTick() }), wait)
     this.pauseTimer.unref()
   }
 
-  /** One tick at a time: a timer that fires during one only asks for another pass. */
-  private async pauseTick(): Promise<void> {
-    if (this.pauseTicking) { this.pauseTickAgain = true; return }
+  private pauseTick(): void {
     this.pauseTicking = true
     try {
-      do {
-        this.pauseTickAgain = false
-        await this.pauseDue()
-      } while (this.pauseTickAgain)
+      this.pauseDue()
     } catch (e) {
       this.log(`pause: deadline tick failed: ${(e as Error).message}`)
     } finally {
@@ -4506,43 +4538,254 @@ class DaemonImpl implements Daemon {
 
   /**
    * The due entries: one the person is typing in is marked withUser and tried again later; one whose process is still coming
-   * up waits too; otherwise the agent gets the engine's interrupt (Esc), its last answer becomes the note, and the entry is
-   * stopped-silent. A slot with no live process is closed the same way, without a note.
+   * up waits too; otherwise the agent gets the engine's interrupt (Esc). Nothing is awaited between one order and the next: the
+   * last answer that becomes the note, the end of the entry (stopped-silent) and the look at the screen come from the run that
+   * follows (runPauseOrders). A slot with no live process is closed here, without a note and never ordered.
    */
-  private async pauseDue(): Promise<void> {
+  private pauseDue(): void {
     const batch = this.batch
     this.pauseDeferred.clear()
     if (!batch || batch.state === 'closed' || this.closing) return
     this.pauseRetryAt = Date.now() + PAUSE_RETRY_MS
-    // The batch may be cancelled or closed while an agent's last answer is read.
-    const gone = (): boolean => this.batch !== batch || (batch.state as string) === 'closed' || this.closing
+    let changed = false
     for (const due of dueEntries(batch, Date.now())) {
-      if (gone()) return
       const slotId = due.slotId
+      if (this.pauseOrders.has(slotId)) continue
       const slot = this.slotMap.get(slotId)
       if (slot && this.awaitsPty(slot)) { this.pauseDeferred.add(slotId); continue }
       const alive = slot !== undefined && isAlive(slot)
       if (alive && this.door.userFree?.(slotId) === false) {
         this.pauseDeferred.add(slotId)
         if (!due.withUser && this.setPauseEntry(batch, slotId, (e) => markWithUser(e, true))) {
-          this.savePause()
+          changed = true
           this.log(`pause ${batch.id}: slot ${slotId} due, the person is typing there; trying again`)
         }
-        continue
+      } else if (alive) this.orderStop(batch, slot, true)
+      else if (this.closeInterrupted(batch, slotId)) {
+        changed = true
+        this.log(`pause ${batch.id}: slot ${slotId} interrupted at the deadline (no live process)`)
       }
-      let note: string | undefined
-      if (alive) {
-        this.interruptForPause(slot)
-        note = await this.lastAnswerForPause(slotId)
-        if (gone()) return
+    }
+    if (!changed) return
+    this.settlePause(batch)
+    this.savePause()
+  }
+
+  /** A live entry ends here as stopped-silent, with the note when there is one. True when it did. The caller saves. */
+  private closeInterrupted(batch: PauseBatch, slotId: string, note?: string): boolean {
+    const after = this.setPauseEntry(batch, slotId, (e) => markInterrupted(e, new Date().toISOString(), note))
+    if (after) this.clearPauseRequest(slotId)
+    return after !== undefined
+  }
+
+  // ---- after an order: the note and the look ---------------------------------------------------
+
+  /** The orders whose note or look is still owed, by slot. A newer order replaces the older; a result for a replaced one is dropped. */
+  private readonly pauseOrders = new Map<string, PauseOrder>()
+  private pauseNoting = false
+  private pauseLooking = false
+  /** Notes or looks are on the entries and not saved yet; `pauseSavedAt` is when this run last saved. */
+  private pauseUnsaved = false
+  private pauseSavedAt = 0
+  /** Slots whose order owes nothing more, released (if they asked) after the next save. */
+  private pauseSettled: string[] = []
+
+  /** Orders the agent to stop: the interrupt goes now, what was seen before is forgotten and the look is queued. The caller saves. */
+  private orderStop(batch: PauseBatch, slot: Slot, owesNote = false): void {
+    this.interruptForPause(slot)
+    this.setPauseEntry(batch, slot.meta.slotId, (e) => withSeen(e, undefined))
+    this.queuePauseLook(batch, slot, owesNote)
+  }
+
+  private queuePauseLook(batch: PauseBatch, slot: Slot, owesNote: boolean): void {
+    const slotId = slot.meta.slotId
+    slot.pauseOrdered = batch.id
+    owesNote ||= this.pauseOrders.get(slotId)?.owesNote === true
+    // A long ring is slow to read, and one whose front is gone may lack the last full paint: a paint asked now is there when the
+    // screen is looked at, which is then read from it on.
+    let paintFrom: number | undefined
+    if (process.platform === 'win32' && slot.scrollback.length > PAUSE_WHOLE_RING_CHARS) {
+      const { end } = slot.scrollback
+      this.repaint(slot)
+      if (slot.repaintAskedAt === end) paintFrom = end
+    }
+    this.pauseOrders.set(slotId, { batch, slotId, owesNote, lookAt: Date.now() + PAUSE_LOOK_AFTER_MS, looks: 0, paintFrom })
+    this.runPauseOrders()
+  }
+
+  private forgetPauseOrder(slotId: string): void {
+    this.pauseOrders.delete(slotId)
+    const slot = this.slotMap.get(slotId)
+    if (slot) slot.pauseOrdered = undefined
+  }
+
+  /**
+   * The one run that settles the orders: a reader of notes and a looker at screens, each at most once at a time, started by an
+   * order and over when nothing is owed; orders that come meanwhile join them. The two are apart so that an agent slow to give
+   * its last answer never holds the looks back.
+   */
+  private runPauseOrders(): void {
+    const failed = (e: Error): void => {
+      this.log(`pause: settling the orders failed: ${e.message}`)
+      this.pauseOrders.clear()
+      this.armPause()
+    }
+    if (!this.pauseNoting) void this.readPauseNotes().catch(failed)
+    if (!this.pauseLooking) void this.lookAtOrdered().catch(failed)
+  }
+
+  private async readPauseNotes(): Promise<void> {
+    this.pauseNoting = true
+    try {
+      for (;;) {
+        await nextTurn() // every order of this step is in, and the loop serves its clients between groups
+        const group = [...this.pauseOrders.values()].filter((o) => o.owesNote).slice(0, PAUSE_NOTE_PARALLEL)
+        if (group.length === 0 || this.closing) break
+        const notes = await Promise.all(group.map((o) => this.lastAnswerForPause(o.slotId)))
+        if (this.closing) break
+        group.forEach((o, i) => {
+          o.owesNote = false
+          if (this.pauseOrders.get(o.slotId) !== o) return
+          this.noteOrdered(o, notes[i])
+          this.settleOrder(o)
+        })
+        this.savePauseRun()
       }
-      const after = this.setPauseEntry(batch, slotId, (e) => markInterrupted(e, new Date().toISOString(), note))
-      if (!after || isLive(after)) continue
-      this.clearPauseRequest(slotId)
+      this.savePauseRun(true)
+    } finally {
+      this.pauseNoting = false
+    }
+  }
+
+  private async lookAtOrdered(): Promise<void> {
+    this.pauseLooking = true
+    try {
+      for (;;) {
+        await nextTurn()
+        const owed = [...this.pauseOrders.values()].filter((o) => o.lookAt !== undefined)
+        if (owed.length === 0 || this.closing) break
+        const now = Date.now()
+        const group = owed.filter((o) => o.lookAt! <= now).slice(0, PAUSE_LOOK_PARALLEL)
+        if (group.length === 0) {
+          this.savePauseRun(true)
+          const wait = owed.reduce((least, o) => Math.min(least, o.lookAt!), Infinity) - now
+          await new Promise<void>((resolve) => { setTimeout(resolve, wait).unref() })
+          continue
+        }
+        const seen = await Promise.all(group.map((o) => this.lookForPause(o)))
+        if (this.closing) break
+        group.forEach((o, i) => {
+          if (this.pauseOrders.get(o.slotId) === o) this.lookedAt(o, seen[i]!)
+        })
+        this.savePauseRun()
+      }
+      this.savePauseRun(true)
+    } finally {
+      this.pauseLooking = false
+    }
+  }
+
+  /** The note of an ordered entry: it ends the entry, or lands on one its look ended first. One that says it itself keeps its own. */
+  private noteOrdered(o: PauseOrder, note: string | undefined): void {
+    if (this.endOrdered(o, note) || note === undefined) return
+    const late = (e: PauseEntry): boolean => e.state === 'stopped-silent' && e.interruptedAt !== undefined && e.note === undefined
+    if (this.setPauseEntry(o.batch, o.slotId, (e) => (late(e) ? { ...e, note } : e))) this.pauseUnsaved = true
+  }
+
+  private endOrdered(o: PauseOrder, note?: string): boolean {
+    if (!this.closeInterrupted(o.batch, o.slotId, note)) return false
+    this.pauseUnsaved = true
+    this.log(`pause ${o.batch.id}: slot ${o.slotId} interrupted at the deadline`)
+    return true
+  }
+
+  /** One look came in. Only the last one goes on the entry: an engine takes a moment to redraw after the key. */
+  private lookedAt(o: PauseOrder, seen: PauseSeen): void {
+    o.looks++
+    if (seen !== 'stopped' && o.looks < PAUSE_LOOKS) { o.lookAt = Date.now() + PAUSE_LOOK_AGAIN_MS; return }
+    o.lookAt = undefined
+    this.endOrdered(o)
+    const after = this.setPauseEntry(o.batch, o.slotId, (e) => (e.state === 'stopped' || e.state === 'stopped-silent' ? withSeen(e, seen) : e))
+    if (after) this.pauseUnsaved = true
+    this.settleOrder(o)
+    if (after && seen === 'working') this.reopenTurn(o)
+  }
+
+  /** The agent goes on in spite of the order: the turn the order closed is open again, as the engine's start hook opens it. */
+  private reopenTurn(o: PauseOrder): void {
+    this.log(`pause ${o.batch.id}: slot ${o.slotId} did not stop; it goes on working`)
+    const slot = this.slotMap.get(o.slotId)
+    if (!slot || !isAlive(slot) || (slot.attention.turn === 'busy' && !slot.attention.delegating)) return
+    if (slot.attention.hook('start')) this.broadcastState(slot)
+  }
+
+  /** Lets go of an order that owes nothing more; its slot may then be released, after the next save. */
+  private settleOrder(o: PauseOrder): void {
+    if (o.owesNote || o.lookAt !== undefined) return
+    this.pauseOrders.delete(o.slotId)
+    this.pauseSettled.push(o.slotId)
+  }
+
+  /** One save and broadcast for all that came in since the last one, at most every PAUSE_SAVE_GAP_MS unless `now`. */
+  private savePauseRun(now = false): void {
+    if (!now && Date.now() - this.pauseSavedAt < PAUSE_SAVE_GAP_MS) return
+    const batch = this.batch
+    const settled = this.pauseSettled.splice(0)
+    if (this.pauseUnsaved && batch) {
       this.settlePause(batch)
       this.savePause()
-      this.log(`pause ${batch.id}: slot ${slotId} interrupted at the deadline${alive ? '' : ' (no live process)'}`)
-      this.releaseIfDue(batch, slotId)
+      this.pauseSavedAt = Date.now()
+    }
+    this.pauseUnsaved = false
+    if (batch && settled.length > 0) this.releaseIfDue(batch, ...settled)
+  }
+
+  /**
+   * What the screen of an ordered agent shows, from its own conductor (the for-agents look, answered to tetherd alone). No live
+   * process: nothing runs there. That extension off, a failure or a look that takes too long: `unread`.
+   */
+  private async lookForPause({ slotId, paintFrom }: PauseOrder): Promise<PauseSeen> {
+    const slot = this.slotMap.get(slotId)
+    if (!slot || (!isAlive(slot) && !this.awaitsPty(slot))) return 'stopped'
+    const seen = (await this.askForAgents(PAUSE_LOOK_REQUEST, { slotId, ...(paintFrom === undefined ? {} : { from: paintFrom }) }, PAUSE_LOOK_MS) as { seen?: unknown } | undefined)?.seen
+    return isPauseSeen(seen) ? seen : 'unread'
+  }
+
+  /**
+   * An ordered agent's turn ended by itself: it has stopped, whatever was seen before. The end that the order itself makes does
+   * not count (its look is still owed).
+   */
+  private pauseTurnEnded(slot: Slot): void {
+    const batch = this.batch
+    const slotId = slot.meta.slotId
+    if (!batch || batch.state === 'closed' || slot.pauseOrdered !== batch.id || slot.pauseWorking) return
+    if (this.pauseOrders.has(slotId) || this.resuming.has(slotId)) return
+    if (!this.setPauseEntry(batch, slotId, (e) => (e.state === 'stopped' || e.state === 'stopped-silent' ? withSeen(e, 'stopped') : e))) return
+    this.savePause()
+    this.releaseIfDue(batch, slotId)
+  }
+
+  /** Esc by another hand (the person, an owner) is an order of its own: what was seen before it says nothing any more. An agent seen stopped had nothing to interrupt. */
+  private pauseEscByHand(slot: Slot): void {
+    const batch = this.batch
+    if (!batch || batch.state === 'closed' || slot.pauseOrdered !== batch.id) return
+    if (this.setPauseEntry(batch, slot.meta.slotId, (e) => (e.seen === 'stopped' ? e : withSeen(e, undefined)))) this.savePause()
+  }
+
+  /**
+   * After a boot, once the panes are back: a last look the previous tetherd did not get to, and another at an agent it saw
+   * working (whose turn this one does not know). Nothing is sent to them.
+   */
+  private lookAfterBoot(): void {
+    const batch = this.batch
+    if (!batch || batch.state === 'closed' || this.closing) return
+    for (const e of batch.entries) {
+      const ordered = e.interruptedAt !== undefined || e.rewoken !== undefined || e.seen !== undefined
+      if ((e.state !== 'stopped' && e.state !== 'stopped-silent') || !ordered || e.releasedAt !== undefined) continue
+      const slot = this.slotMap.get(e.slotId)
+      if (!slot || this.pauseOrders.has(e.slotId) || this.resuming.has(e.slotId)) continue
+      if (e.seen === undefined || e.seen === 'working') this.queuePauseLook(batch, slot, e.seen === undefined && e.note === undefined && e.interruptedAt !== undefined)
+      else slot.pauseOrdered = batch.id
     }
   }
 
@@ -4574,15 +4817,19 @@ class DaemonImpl implements Daemon {
    * request); undefined when that extension is off, there is no answer, or the read fails or takes too long.
    */
   private async lastAnswerForPause(slotId: string): Promise<string | undefined> {
+    const text = (await this.askForAgents(LAST_ANSWER_REQUEST, { slotId }, PAUSE_LAST_ANSWER_MS) as { text?: unknown } | undefined)?.text
+    return typeof text === 'string' && text.trim() ? text : undefined
+  }
+
+  /** A request of the for-agents extension about one slot, asked by tetherd itself; undefined when it is off, fails or passes `ms`. */
+  private async askForAgents(name: string, args: { slotId: string; from?: number }, ms: number): Promise<unknown> {
     const handler = this.door.requestHandler('ext-request')
     if (!handler) return undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const read = Promise.resolve(handler({ t: 'ext-request', id: 0, ext: 'for-agents', name: LAST_ANSWER_REQUEST, args: { slotId } }, { client: 'tetherd' }))
-      const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), PAUSE_LAST_ANSWER_MS); timer.unref() })
-      const body = await Promise.race([read, late])
-      const text = (body?.result as { text?: unknown } | undefined)?.text
-      return typeof text === 'string' && text.trim() ? text : undefined
+      const read = Promise.resolve(handler({ t: 'ext-request', id: 0, ext: 'for-agents', name, args }, { client: 'tetherd' }))
+      const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); timer.unref() })
+      return (await Promise.race([read, late]))?.result
     } catch {
       return undefined
     } finally {
@@ -4716,6 +4963,21 @@ function withBackground(line: string, background: number): unknown {
   const o = x as Record<string, unknown>
   return o.kind === 'stop' && o.background === undefined ? { ...o, background } : line
 }
+
+/** What an order to stop still owes its entry: the agent's last answer, and a look at its screen. */
+interface PauseOrder {
+  readonly batch: PauseBatch
+  readonly slotId: string
+  owesNote: boolean
+  /** When the next look is due (ms epoch); undefined once the last one is in. */
+  lookAt: number | undefined
+  looks: number
+  /** The ring's offset where a full paint was asked for the look (a long ring); undefined: the whole ring is read. */
+  readonly paintFrom: number | undefined
+}
+
+/** Lets the loop serve what waits before going on. */
+const nextTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 /** The slot's process is up (spawned and not exited). */
 function isAlive(slot: Slot): boolean {
