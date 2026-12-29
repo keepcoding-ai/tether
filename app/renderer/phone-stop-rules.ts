@@ -1,11 +1,12 @@
 // Stopping agents from the phone (phone-stop.ts), pure: who is listed, what each answer of the house is told as, how "Parar
-// todos" is asked for and how far it got. No text here says that somebody stopped unless the house said so AND the turn is over.
+// todos" is asked for and how far it got. Stopped is who has the turn over: the house may take longer to close the entry, and an
+// entry it closed with the turn still going is not a stop.
 import type { PauseBatch, PauseEntry } from '../../src/daemon/pause.ts'
 import type { Reply } from '../../src/daemon/protocol.ts'
 import type { PersonInterrupted } from '../../extensions/for-agents/daemon/interrupt-act.ts'
 import type { RequestBody } from '../shared/api.ts'
 import type { DialogSpec } from '../shared/dialog.ts'
-import { canResume, entryLabel, hasBatch } from './pause-rules.ts'
+import { canResume, entryLabel, hasBatch, stateTone } from './pause-rules.ts'
 import { type AgentFacts, chatItems, type ChatItem, type FunnelFacet, type FunnelLabel } from './phone-funnel-rules.ts'
 
 export type Ask = (body: RequestBody) => Promise<Reply>
@@ -118,24 +119,41 @@ export async function startStop(ask: Ask, now: boolean): Promise<Started> {
   } catch { return { state: 'failed', text: `${LOST} Não sei se o pedido chegou.` } }
 }
 
+/** Hurries the pause that is on: one request for all of who did not stop, `n` of them. `ok`: the house took it. */
+export async function hastenStop(ask: Ask, n: number): Promise<{ ok: boolean; text: string }> {
+  try {
+    const r = await ask({ t: 'pause-start', deadlineMs: NOW_DEADLINE_MS })
+    if (r.t !== 'error') return { ok: true, text: n === 1 ? 'Pedi que ele pare agora.' : `Pedi que os ${n} parem agora.` }
+    const code = r.code as string // 'not-implemented' is the portal's
+    return { ok: false, text: code === 'pause-active' || code === 'not-implemented' ? CANNOT_HASTEN : r.message }
+  } catch { return { ok: false, text: `${LOST} Não sei se o pedido chegou.` } }
+}
+
+const CANNOT_HASTEN = 'O computador ainda não apressa uma parada em andamento. Toque em Parar já em cada um.'
+export const hastenLabel = (n: number): string => (n === 1 ? 'Parar já o que falta' : `Parar já os ${n} que faltam`)
+
 // ---------- how far it got ----------
 
 /** How many of who did not stop are shown, and how many "Mostrar mais" adds. */
-export const LATE_STEP = 10
+export const LATE_STEP = 5
 const STOPPED_SHOWN = 5
 
 export const REQUEST_SENT = 'Pedido enviado, esperando o computador…'
 export const SOFTENED = 'O computador só aceitou o pedido com prazo: quem não parar em 5 minutos é interrompido.'
+export const NOT_CLOSED = 'Retomar todos aparece quando o computador fechar a parada.'
 
 export interface LateRow { id: string; name: string; why: string }
 export interface StopProgress {
   /** "X de N pararam", or what there is to say in its place. */
   title: string
   note?: string
+  /** The most important first. */
   late: LateRow[]
   /** How many more did not stop. */
   more: number
   lateCount: number
+  /** Who did not stop can be hurried, all at once. */
+  hasten: boolean
   stoppedCount: number
   /** The last ones that stopped, the newest first. */
   stopped: string[]
@@ -159,36 +177,56 @@ export interface ProgressFacts {
 const OUT = new Set<PauseEntry['state']>(['removed', 'resumed', 'resume-skipped'])
 const saysStopped = (e: PauseEntry): boolean => e.state === 'stopped' || e.state === 'stopped-silent'
 
-/** Said stopped, and mid-turn. Who says it is done says so inside its last turn, which still has to end: that is not going back to work. */
-function busyAgain(e: PauseEntry, since: number | undefined): string {
-  return e.state === 'stopped' && since !== undefined && since <= Date.parse(e.since) ? 'Terminando a resposta' : 'Voltou a trabalhar'
+/** The order of who did not stop: the lower, the more it asks of the person. */
+const RANK = { again: 0, unasked: 1, needs: 2, awaited: 3, ending: 4 } as const
+interface Late extends LateRow { rank: number; since: number }
+
+/** Why this entry's agent did not stop. */
+function lateWhy(e: PauseEntry, since: number | undefined, now: number): { rank: number; why: string } {
+  if (!saysStopped(e)) return { rank: e.withUser || e.more ? RANK.needs : RANK.awaited, why: entryLabel(e, now) }
+  // Who says it is done says so inside its last turn, which still has to end: that is not going back to work.
+  return e.state === 'stopped' && since !== undefined && since <= Date.parse(e.since)
+    ? { rank: RANK.ending, why: 'Terminando a resposta' }
+    : { rank: RANK.again, why: 'Voltou a trabalhar' }
 }
 
+/** By importance, then the longest turn (unknown last), then the name. An interrupt on its way does not count: the row stays put. */
+const byImportance = (a: Late, b: Late): number =>
+  a.rank - b.rank || (a.since === b.since ? 0 : a.since - b.since) || a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1)
+
 export function stopProgress(f: ProgressFacts): StopProgress {
-  const none: StopProgress = { title: '', late: [], more: 0, lateCount: 0, stoppedCount: 0, stopped: [], resume: false }
+  const none: StopProgress = { title: '', late: [], more: 0, lateCount: 0, hasten: false, stoppedCount: 0, stopped: [], resume: false }
   if (f.waiting) return { ...none, title: REQUEST_SENT }
   const { batch } = f
   if (!hasBatch(batch)) return { ...none, title: 'Nenhuma parada em andamento.' }
-  const late: LateRow[] = []
+  const late: Late[] = []
   const stopped: PauseEntry[] = []
   const known = new Set<string>()
-  const add = (id: string, name: string, why: string): void => { late.push({ id, name, why: f.going.has(id) ? 'Parando…' : why }) }
+  const add = (id: string, name: string, since: number | undefined, x: { rank: number; why: string }): void => {
+    late.push({ id, name, why: f.going.has(id) ? 'Parando…' : x.why, rank: x.rank, since: since ?? Infinity })
+  }
   for (const e of batch.entries) {
     known.add(e.slotId)
     if (OUT.has(e.state)) continue
     const busy = f.busy.get(e.slotId)
-    if (saysStopped(e) && !busy) stopped.push(e)
-    else add(e.slotId, f.nameOf(e.slotId), saysStopped(e) ? busyAgain(e, busy!.since) : entryLabel(e, f.now))
+    // An entry goes live only over an agent mid-turn, so a live one with no turn had it end. One still in line was not asked yet.
+    if (!busy && e.state !== 'queued') stopped.push(e)
+    else add(e.slotId, f.nameOf(e.slotId), busy?.since, lateWhy(e, busy?.since, f.now))
   }
   // A pause of everybody holds who has no entry too, and it has not stopped them.
-  if (batch.scope === 'all') for (const [id, b] of f.busy) if (!known.has(id)) add(id, b.name, 'Ainda trabalhando')
+  if (batch.scope === 'all') for (const [id, b] of f.busy) if (!known.has(id)) add(id, b.name, b.since, { rank: RANK.unasked, why: 'Ainda trabalhando' })
   const total = stopped.length + late.length
+  const resume = canResume(batch)
+  const resuming = batch.state === 'resuming'
+  const note = late.length > 0 ? (f.softened ? SOFTENED : undefined)
+    : !resume && !resuming && stopped.some(e => stateTone(e.state) === 'progress') ? NOT_CLOSED : undefined
   return {
-    title: batch.state === 'resuming' ? 'Retomando os agentes…' : total === 0 ? 'Ninguém na parada.' : total === 1 ? `${stopped.length} de 1 parou` : `${stopped.length} de ${total} pararam`,
-    ...(f.softened && late.length > 0 ? { note: SOFTENED } : {}),
-    late: late.slice(0, f.limit), more: Math.max(0, late.length - f.limit), lateCount: late.length,
+    title: resuming ? 'Retomando os agentes…' : total === 0 ? 'Ninguém na parada.' : total === 1 ? `${stopped.length} de 1 parou` : `${stopped.length} de ${total} pararam`,
+    ...(note !== undefined ? { note } : {}),
+    late: late.sort(byImportance).slice(0, f.limit).map(({ id, name, why }) => ({ id, name, why })), more: Math.max(0, late.length - f.limit), lateCount: late.length,
+    hasten: late.length > 0 && !resuming,
     stoppedCount: stopped.length,
     stopped: stopped.sort((a, b) => Date.parse(b.since) - Date.parse(a.since)).slice(0, STOPPED_SHOWN).map(e => f.nameOf(e.slotId)),
-    resume: canResume(batch),
+    resume,
   }
 }

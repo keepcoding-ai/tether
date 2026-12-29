@@ -8,7 +8,7 @@ import { isNarrow } from './narrow.ts'
 import { phoneDrawer } from './phone-drawer.ts'
 import { button, el, type FunnelHost, liveView, openStopFunnel, redraw } from './phone-funnel.ts'
 import {
-  type Ask, busyAgents, endAgent, interruptAgent, LATE_STEP, NOBODY_BUSY, type Said, SOFTENED, startStop, stopAllDialog, stopAllLabel, stopFacets, stopItems,
+  type Ask, busyAgents, endAgent, hastenLabel, hastenStop, interruptAgent, LATE_STEP, NOBODY_BUSY, type Said, SOFTENED, startStop, stopAllDialog, stopAllLabel, stopFacets, stopItems,
   stopProgress, type StopProgress,
 } from './phone-stop-rules.ts'
 import { hasBatch } from './pause-rules.ts'
@@ -35,6 +35,8 @@ const going = new Set<string>()
 let asking = false
 let sending = false
 let resuming = false
+/** "Parar já os N que faltam" is on its way. */
+let hastening = false
 /** The pause as it was when the request went: until another is told, how far it got is not known. */
 let waiting: { before: PauseBatch | null } | undefined
 /** The batch that was asked to stop now and took the house's deadline: its id, once it is told. */
@@ -144,6 +146,18 @@ async function resumeAll(host: StopHost): Promise<void> {
   if (text !== undefined) say(host, { text })
 }
 
+/** Hurries the pause that is on; asked with no question, the person already said to stop them all. */
+async function hasten(host: StopHost, n: number): Promise<void> {
+  if (hastening) return
+  hastening = true
+  changed()
+  const r = await hastenStop(host.request, n)
+  hastening = false
+  if (r.ok) softened = undefined // the house's own deadline no longer holds
+  changed()
+  say(host, { text: r.text })
+}
+
 /** How far the stop got, over the list. */
 function openProgress(host: StopHost): void {
   if (!isNarrow() || progressOpen) return
@@ -155,16 +169,19 @@ function openProgress(host: StopHost): void {
   const heading = (text: string): HTMLElement => el('p', 'fun-head', text)
   const draw = (): void => {
     const p = progressNow(host, limit)
-    const now = JSON.stringify([p, resuming])
+    const now = JSON.stringify([p, resuming, hastening])
     if (now === drawn) return
     drawn = now
     const title = el('p', 'fun-far', p.title)
     title.setAttribute('role', 'status')
     const resume = button('fun-resume', 'resume', () => { void resumeAll(host) }, resuming ? 'Enviando o pedido…' : 'Retomar todos')
     resume.disabled = resuming
+    const all = button('fun-stop', 'late-all', () => { void hasten(host, p.lateCount) }, icon('stop-circle'), hastening ? 'Enviando o pedido…' : hastenLabel(p.lateCount))
+    all.disabled = hastening
     redraw(body, [
       title,
       ...(p.note !== undefined ? [heading(p.note)] : []),
+      ...(p.hasten ? [all] : []),
       ...(p.resume ? [resume] : []),
       ...(p.lateCount > 0 ? [heading(`Ainda não pararam · ${p.lateCount}`)] : []),
       ...p.late.map(x => {

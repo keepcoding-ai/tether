@@ -166,7 +166,7 @@ body.nw .ip-top { flex-wrap: wrap; gap: 8px; padding: 8px 16px 6px; }
 body.nw .ip-flip { flex: 1 1 100%; }
 body.nw .ip-flip button { flex: 1; justify-content: center; min-width: 44px; height: 44px; font-size: 14px; }
 body.nw .ip-srch { flex: 1 1 100%; box-sizing: border-box; height: 44px; padding: 0 12px; border-radius: 12px; }
-body.nw .ip-srch > .ip-q[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .ip-srch > .ip-q[type] { height: 44px; margin-block: -1px; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
 body.nw .ip-srch kbd { display: none; }
 /* Filters of the pad: chips and links wrap, the clear button takes the field's whole height (its 1px border included). */
 body.nw .ip-by button { flex: 1; min-width: 44px; height: 44px; }
@@ -185,7 +185,7 @@ body.nw .ef-ep .ef-ep-doc-fold { flex: 1 1 140px; }
 body.nw .pause-dlg :is(.pd-open, .pd-stop, .pd-out, .pd-label-add, .pd-x) { min-width: 44px; min-height: 44px; justify-content: center; align-items: center; }
 /* The board's filter, the same */
 body.nw .bd-q { height: 44px; padding: 0 12px; border-radius: 12px; }
-body.nw .bd-q input[type] { height: 100%; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
+body.nw .bd-q input[type] { height: 44px; margin-block: -1px; padding: 0; border: 0; outline: none; background: none; font: 16px var(--ui); }
 body.nw .bd-q kbd { display: none; }
 
 /* ---------- the finger ---------- */
