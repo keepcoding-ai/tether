@@ -90,7 +90,9 @@ export function registerEffortRequests(api: Pick<TetherDaemon, 'requests'>, read
     person(rctx)
     const c = await ready
     try {
-      return await fn(c, await authorOf(c, USER), asRecord(args))
+      const a = asRecord(args)
+      // From afar the cache answers: `fresh` runs git in every repository asked.
+      return await fn(c, await authorOf(c, USER), rctx.client === 'remote' && 'fresh' in a ? { ...a, fresh: undefined } : a)
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code
       if (e instanceof DoorError || typeof code !== 'string') throw e
