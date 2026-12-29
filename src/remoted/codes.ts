@@ -1,7 +1,9 @@
 // The code of the authenticator app as the portal checks it (src/remote/totp.ts has the arithmetic): one key for the whole
 // house, each code taken once by any device, and the wrong ones counted per device: after five in a row the codes of that
 // device wait (./uv.ts), and no other device nor its own lock does. The wrong ones of the last day are kept by device: at
-// `codeGuessWarn` of one (limits.ts) the person is warned on the machine, once, and may revoke it.
+// `codeGuessWarn` of one (limits.ts) the person is warned on the machine, again once a day while the wrong ones go on, and
+// may revoke it. A good proof, by the code or the
+// device's own lock, ends the wrong ones in a row and their wait, never the count of the day nor the last warning.
 //
 // Everything here goes to the disk before the answer goes to the device (the asks `code-spent` and `code-wrong`): a portal
 // that comes back takes no code again and forgives no guess. One check at a time in the house, so two devices with the same
@@ -14,13 +16,9 @@ import type { Limits } from './limits.ts'
 import { parseTotpFile, secretOf, triesWithout, type CodeTries, type DeviceTries, type HouseTries } from './totpfile.ts'
 import type { DevicePresence } from './uv.ts'
 
-/**
- * Whether the wrong codes of `deviceId` reach `warn` with the last one: true once per stretch, since the list of before
- * already holds that many for every further one.
- */
-export function guessingBegins(before: HouseTries['at'], now: HouseTries['at'], deviceId: string, warn: number): boolean {
-  const of = (at: HouseTries['at']): number => at.filter((a) => a.device === deviceId).length
-  return of(before) < warn && of(now) >= warn
+/** The warnings still within the window: an older one no longer holds back the next, so it is not written again. */
+function recent(warned: HouseTries['warned'], nowMs: number, windowMs: number): Record<string, number> {
+  return Object.fromEntries(Object.entries(warned ?? {}).filter(([, t]) => nowMs - t < windowMs))
 }
 
 /** The key in the portal's memory, non-extractable, with what the file says of its use. */
@@ -39,7 +37,7 @@ export interface HouseCodesDeps {
   ask(a: PortalAsk): Promise<void>
   now(): number
   log(msg: string): void
-  /** This device reached `codeGuessWarn` wrong codes within a day. The extension tells the person. */
+  /** A wrong code of a device with `codeGuessWarn` or more within a day, not warned of for a day. The extension tells the person. */
   blocked(deviceId: string): void
   limits: Pick<Limits, 'codeGuessWarn' | 'codeWrongWindowMs' | 'codeWrongKept'>
 }
@@ -72,7 +70,8 @@ export class HouseCodes {
     delete k.tries.devices[deviceId]
     if (t.wrong === 0 && t.until === 0) return
     const { house } = k.tries
-    this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries: { wrong: 0, until: 0 }, house: { at: [...house.at], until: 0, level: 0 } })
+    const warned = recent(house.warned, this.#d.now(), this.#d.limits.codeWrongWindowMs)
+    this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries: { wrong: 0, until: 0 }, house: { at: [...house.at], until: 0, level: 0, warned } })
       .catch((e: Error) => this.#d.log(`code: the end of a wait was not written (${e.message})`))
   }
 
@@ -110,15 +109,19 @@ export class HouseCodes {
   async #wrong(k: CodeKey, deviceId: string, presence: DevicePresence, nowMs: number, why: string): Promise<CodeVerdict> {
     const lockout = presence.invalid('code', nowMs) === 'locked-out'
     const { codeGuessWarn, codeWrongWindowMs, codeWrongKept } = this.#d.limits
-    const before = k.tries.house.at
-    const at = [...before.filter((a) => nowMs - a.t < codeWrongWindowMs), { t: nowMs, device: deviceId }].slice(-codeWrongKept)
+    const at = [...k.tries.house.at.filter((a) => nowMs - a.t < codeWrongWindowMs), { t: nowMs, device: deviceId }].slice(-codeWrongKept)
+    const warned = recent(k.tries.house.warned, nowMs, codeWrongWindowMs)
+    // Once a day (the window the wrong ones are counted in), and only at a wrong code: silence warns of nothing.
+    const warn = at.filter((a) => a.device === deviceId).length >= codeGuessWarn && warned[deviceId] === undefined
+    if (warn) warned[deviceId] = nowMs
     // `until` and `level` were a block of the whole house: written 0, and never read.
-    k.tries.house = { at, until: 0, level: 0 }
-    if (guessingBegins(before, at, deviceId, codeGuessWarn)) this.#d.blocked(deviceId)
+    const house: HouseTries = { at, until: 0, level: 0, warned }
+    k.tries.house = house
+    if (warn) this.#d.blocked(deviceId)
     const tries = presence.tries('code')
     k.tries.devices[deviceId] = tries
     // The refusal goes even if the disk failed: this portal's memory has counted it.
-    await this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries, house: { at: [...at], until: 0, level: 0 } })
+    await this.#d.ask({ ask: 'code-wrong', deviceId, keyId: k.keyId, tries, house: { ...house, at: [...at] } })
       .catch((e: Error) => this.#d.log(`code: a wrong try was not written (${e.message})`))
     return { ok: false, status: RES_STATUS.presenceRequired, audit: `refused:${why}`, error: 'code-wrong', ...(lockout ? { lockout: true } : {}) }
   }

@@ -38,7 +38,7 @@ function bench(o: Partial<QueueOptions> = {}): Bench {
           const run: Run = { op, tag, device: more.device ?? 'd1', end: () => { b.live.splice(b.live.indexOf(run), 1); resolve(tag) } }
           b.started.push(run); b.live.push(run)
         }),
-        done: (x) => { b.out.set(tag, [...(b.out.get(tag) ?? []), x]) },
+        done: more.done ?? ((x) => { b.out.set(tag, [...(b.out.get(tag) ?? []), x]) }),
       })
     },
     async end(run: Run = b.live[0]!): Promise<void> { run.end(); await settle() },
@@ -421,6 +421,87 @@ describe('the pace', () => {
     b.q.endSession(owner1)
     await b.drain()
     await settle()
+    b.empty()
+  })
+
+  /** A session whose answers have a real size and are confirmed only by `confirm`. */
+  const slow = (b: Bench, bytes: (tag: string) => number) => {
+    const s = { left: [] as string[], unconfirmed: 0, most: 0, mark: 0, confirm: async (): Promise<void> => { s.unconfirmed = 0; b.q.asked(owner1, ++s.mark); b.q.acked(owner1, s.mark); for (let i = 0; i < 10; i++) await settle() } }
+    const ask = (op: string, tag: string, more: Partial<QueueRequest<string>> = {}): Enqueued => b.ask(op, tag, {
+      size: bytes,
+      done: async (o) => {
+        b.out.set(tag, [o])
+        if (o.t === 'dropped') return
+        await settle()
+        s.left.push(tag)
+        s.unconfirmed += bytes(tag); s.most = Math.max(s.most, s.unconfirmed)
+        b.q.sent(owner1, bytes(tag))
+      },
+      ...more,
+    })
+    return Object.assign(s, { ask })
+  }
+  /** Ends every read running, those of `device` alone when given. */
+  const endAll = async (b: Bench, device?: string): Promise<void> => { for (const r of b.live.filter((x) => !device || x.device === device)) r.end(); for (let i = 0; i < 10; i++) await settle() }
+
+  test('16 answers of 224 KiB to a session that confirms nothing: within the window by their real size, and no slot of the lane held', async () => {
+    const b = bench()
+    await round(b, 20, 30)
+    await b.drain()
+    await b.drain()
+    assert.equal(b.q.stats().window, READ_WINDOW.max)
+    const big = 224 * 1024
+    const s = slow(b, () => big)
+    const ops = ['channels.page', 'issues.read']
+    for (let i = 0; i < 16; i++) s.ask(ops[i % 2]!, `big${i}`)
+    assert.equal(b.live.length, 16)
+    await endAll(b)
+    assert.deepEqual(s.left, ['big0', 'big1'])
+    assert.equal(b.q.stats().running.read, 0, 'what waits for the phone holds no slot')
+    assert.equal(s.ask('attention.list', 'more'), 'queued', 'and starts nothing more of its session')
+    for (let i = 0; i < 40; i++) assert.equal(b.ask('channels.page', `theirs${i}`, { device: 'd2', owner: owner2 }), i < 15 ? 'running' : 'queued')
+    while (b.live.length > 0) await endAll(b, 'd2')
+    assert.equal(b.why('theirs39')?.[0], 'served')
+    assert.equal(s.left.length, 2)
+    for (let i = 0; i < 20 && s.left.length < 16; i++) await s.confirm()
+    assert.deepEqual(s.left, Array.from({ length: 16 }, (_, i) => `big${i}`))
+    assert.ok(s.most <= NET_WINDOW_BYTES, `${s.most} bytes on the way`)
+    await s.confirm(); await endAll(b); await s.confirm()
+    assert.equal(s.left.at(-1), 'more')
+    b.empty()
+  })
+
+  test('the answers that wait leave by class, then by age; an act\'s and a refusal go at once; one alone always goes', async () => {
+    const b = bench()
+    const s = slow(b, (tag) => (tag === 'refused' ? 0 : tag === 'huge' ? 2 * NET_WINDOW_BYTES : 200 * 1024))
+    s.ask('channels.page', 'huge')
+    await endAll(b)
+    assert.deepEqual(s.left, ['huge'])
+    await s.confirm()
+    for (const [op, tag] of [['channels.page', 'one'], ['issues.read', 'two'], ['items.labels', 'rest'], ['channels.page', 'old'], ['issues.read', 'young'], ['attention.list', 'attention'], ['talk.page', 'refused']] as const) { b.now++; s.ask(op, tag) }
+    s.ask('channels.say', 'say')
+    const by = (tag: string): Run => b.live.find((r) => r.tag === tag)!
+    for (const tag of ['one', 'two', 'rest', 'young', 'old', 'attention', 'refused', 'say']) { by(tag).end(); for (let i = 0; i < 5; i++) await settle() }
+    assert.deepEqual(s.left, ['huge', 'one', 'two', 'refused', 'say'])
+    for (let i = 0; i < 6; i++) await s.confirm()
+    assert.deepEqual(s.left.slice(5), ['attention', 'old', 'young', 'rest'])
+    b.empty()
+  })
+
+  test('an answer that waits goes with its session, or once the page gave it up', async () => {
+    const b = bench()
+    const s = slow(b, () => 224 * 1024)
+    for (const tag of ['a', 'b', 'c']) s.ask('channels.page', tag)
+    b.now += 1_000
+    s.ask('issues.read', 'd')
+    await endAll(b)
+    assert.deepEqual(s.left, ['a', 'b'])
+    b.now += READ_EXPIRY_MS - 1_000
+    b.q.tick(b.now)
+    assert.deepEqual([b.why('c'), b.why('d')], [['expired'], undefined])
+    b.q.endSession(owner1)
+    assert.deepEqual(b.why('d'), ['ended'])
+    assert.deepEqual(s.left, ['a', 'b'])
     b.empty()
   })
 

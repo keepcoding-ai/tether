@@ -10,8 +10,7 @@
 import { ascii, randomBytes, toHex, b64url } from '../../../src/remote/bytes.ts'
 import { importTotpKey, matchTotp, otpauthUri, TOTP, typedTotp } from '../../../src/remote/totp.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
-import { guessingBegins, type CodeKeyState } from '../../../src/remoted/codes.ts'
-import { LIMITS } from '../../../src/remoted/limits.ts'
+import type { CodeKeyState } from '../../../src/remoted/codes.ts'
 import type { PortalAsk } from '../../../src/remoted/ipc.ts'
 import { isDeviceTries, isHouseTries, NO_TRIES, parseTotpFile, TOTP_NONE, triesWithout, type TotpKeyFile } from '../../../src/remoted/totpfile.ts'
 
@@ -144,13 +143,15 @@ export class CodeStore {
     await this.#save({ ...f, lastStep: a.step, tries: { ...f.tries, devices } })
   }
 
-  /** `code-wrong`: the tries as the portal counted them. True: this device began to guess (src/remoted/codes.ts guessingBegins). */
+  /** `code-wrong`: the tries as the portal counted them. True: the portal warns of this device anew (src/remoted/codes.ts). */
   async wrong(a: Extract<PortalAsk, { ask: 'code-wrong' }>): Promise<boolean> {
     const f = this.#inUse(a.keyId)
     if (!isDeviceTries(a.tries) || !isHouseTries(a.house)) throw new Error('tries malformed')
-    const guessing = guessingBegins(f.tries.house.at, a.house.at, a.deviceId, LIMITS.codeGuessWarn)
+    const mark = a.house.warned?.[a.deviceId]
+    const guessing = mark !== undefined && mark !== f.tries.house.warned?.[a.deviceId]
+    const warned = Object.fromEntries(Object.entries(a.house.warned ?? {}).filter(([id]) => this.#d.known(id)))
     const devices = Object.fromEntries(Object.entries({ ...f.tries.devices, [a.deviceId]: { wrong: a.tries.wrong, until: a.tries.until } }).filter(([id]) => this.#d.known(id)))
-    await this.#save({ ...f, tries: { devices, house: { at: a.house.at.map((x) => ({ t: x.t, device: x.device })), until: a.house.until, level: a.house.level, ...(a.house.by ? { by: a.house.by } : {}) } } })
+    await this.#save({ ...f, tries: { devices, house: { at: a.house.at.map((x) => ({ t: x.t, device: x.device })), until: a.house.until, level: a.house.level, ...(a.house.by ? { by: a.house.by } : {}), ...(Object.keys(warned).length ? { warned } : {}) } } })
     return guessing
   }
 

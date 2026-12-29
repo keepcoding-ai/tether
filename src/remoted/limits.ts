@@ -135,7 +135,8 @@ export interface Limits {
   uvWaitMs: number
   uvWaitMaxMs: number
   /**
-   * Wrong codes of one device within `codeWrongWindowMs` at which the person is warned on the machine. Nothing stops by it:
+   * Wrong codes of one device within `codeWrongWindowMs` at which the person is warned on the machine, and again each such
+   * window while they go on. Nothing stops by it:
    * at one guess per `uvWaitMaxMs`, with three codes in a million good at any time, a paired device has about one chance in
    * a thousand a day, so what ends a guesser is the revocation the warning asks for.
    */

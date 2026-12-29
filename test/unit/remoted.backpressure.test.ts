@@ -6,8 +6,11 @@
 //   among them) wait in line (src/remoted/queue.ts); the session's own answers, the acts' and the attention's still go;
 // - however far over it, nothing is refused and the link is never dropped;
 // - once the socket drains, the streams resume at once and the last state of the events goes, once.
+// - one device that takes its bytes slowly never has the relay's queue of a route (1 MiB) waiting for it, and gets everything.
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+import { HOUSE_CODES } from '../../src/remote/afar/house.ts'
 import { EVT, OP_CODES, RES_STATUS } from '../../src/remote/index.ts'
 import type { PeekClosedWhy } from '../../src/remote/peek.ts'
 import { SHOT_CHUNK_BYTES, SHOT_GAP_MS } from '../../src/remote/peek-browser.ts'
@@ -208,5 +211,46 @@ describe('the house under backpressure (a socket that says its bufferedAmount)',
     calls.length = 0
     await shot('web:t4')
     assert.deepEqual(calls, ['peek.browser.shot'], 'the photos again')
+  })
+})
+
+describe('a device that takes its bytes slowly', () => {
+  test('a house of 1000 agents and pages of 200 KB, asked at once: under the relay\'s 1 MiB all the way, and everything arrives', async () => {
+    const attention = new AttentionView()
+    attention.reset(Array.from({ length: 1000 }, (_, i) => ({ slotId: `a${String(i).padStart(4, '0')}`, kind: 'claude', cwd: 'C:\\p\\obra', status: 'running', title: `agente ${i} ${'t'.repeat(180)}`, name: `agente ${i} ${'n'.repeat(180)}` }) as unknown as SlotState))
+    const events = Array.from({ length: 30 }, (_, i) => ({ id: `e${i}`, kind: 'agent', text: 'x'.repeat(6800), pos: i }))
+    const bench = await startHouseBench({ origin: ORIGIN, attention, reads: { read: async () => { await sleep(80); return { events, cursor: null, degraded: false } } } })
+    try {
+      await registerAndUnlock(bench.fresh, bench.device.kD.pub)
+      const s = bench.fresh
+      // Its end of the relay: what was written to it and it has not taken yet.
+      let queued = 0, most = 0, taken = 0
+      const push = s.leg.push.bind(s.leg), next = s.leg.next.bind(s.leg)
+      s.leg.push = (bytes) => { queued += bytes.length; most = Math.max(most, queued); push(bytes) }
+      s.leg.next = async (ms) => {
+        const f = await next(ms)
+        const n = f.type === 'DATA' ? f.inner.length + 1 : 0
+        await sleep(n / 1000)
+        queued -= n; taken += n
+        return f
+      }
+      const slots = async (): Promise<number> => {
+        let n = 0
+        for (let after: string | undefined, more = true; more;) {
+          const { body } = await s.request(HOUSE_CODES['house.slots'], after === undefined ? {} : { after })
+          const page = body.slots as { slotId: string }[]
+          n += page.length; after = page.at(-1)!.slotId; more = body.more === true
+        }
+        return n
+      }
+      const pages = Array.from({ length: 8 }, (_, i) => s.request(OP_CODES['direct.read'], { slotId: `a000${i}` }))
+      const [agents, ...got] = await Promise.all([slots(), ...pages])
+      assert.equal(agents, 1000)
+      for (const r of got) assert.equal((r.body.events as unknown[]).length, 30)
+      assert.ok(taken > 1_700_000, `${taken} bytes in all`)
+      assert.ok(most < 1024 * 1024, `${most} bytes waited at the relay`)
+      assert.equal(s.closed, undefined)
+      console.log(`slow device: ${taken} bytes in all, at most ${most} waiting at the relay`)
+    } finally { await bench.stop() }
   })
 })

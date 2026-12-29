@@ -10,6 +10,9 @@
 // slot goes in turn to the classes below the first one waiting; what is not an act and still waits after READ_EXPIRY_MS
 // leaves in silence. So every wait ends, by a start or by its expiry.
 //
+// A slow device: the answers of its reads leave one after the other, by their real size, within the network window of the
+// session (#answer); an act's and a refusal never wait. One that waits holds no slot of the lane, only its session.
+//
 // Cost: a start looks at the (session, op) pairs that have something waiting, never at the items. Memory goes with what
 // waits, runs or is unconfirmed: a device or a session with none of it has no entry here. Pure: no node:*, no timer.
 import { isAppActOp } from '../remote/app-acts.ts'
@@ -79,13 +82,14 @@ export function laneOf(line: QueueLine): Lane {
 /** What is not an act waits this long at most: REQUEST_MS of remote/web/src/live.ts, when the app gave the answer up. */
 export const READ_EXPIRY_MS = 15_000
 export const READ_WINDOW = { min: 2, max: 16, start: 8 } as const
-/** Bytes sent on a session and not confirmed by it, over which its reads wait: half of what the relay queues for a device before cutting it. */
+/** Bytes sent on a session and not confirmed by it, over which its reads and their answers wait: half of what the relay queues for a device before cutting it. */
 export const NET_WINDOW_BYTES = 512 * 1024
 /** Unconfirmed bytes from which a confirmation is asked for: before the window closes, so a healthy link never stops. */
 const ACK_ASK_BYTES = NET_WINDOW_BYTES / 2
 /**
- * What a running read counts against the network window before its size is known. With a page of the screen (64 KiB) or a
- * chunk being twice or once its count, a full window of reads started together still fits the relay's 1 MiB.
+ * What a running read counts against the network window before its size is known; its answer then leaves by the real one. It
+ * bounds what a session keeps waiting here: a read starts only while what waits and this for each one running fit the window,
+ * so at most NET_WINDOW_BYTES / ANSWER_BYTES = 16 bodies of READ_BODY_MAX (3.5 MiB; joined reads share one), for READ_EXPIRY_MS.
  */
 const ANSWER_BYTES = 32 * 1024
 const CHUNK_ANSWER_BYTES = 224 * 1024
@@ -120,9 +124,11 @@ export interface QueueRequest<T> {
   share?: string
   /** The actId: the device's second request with it joins the first, waiting or running. */
   act?: string
+  /** The bytes its answer takes on the wire; 0: a refusal, which never waits. Absent: the estimate of its op. Asked of reads only. */
+  size?(value: T): number
   /** Runs it. An act's outcome must be in the caller's own memory of actIds by the time this settles: the key is let go then. */
   serve(): T | Promise<T>
-  /** Called once, unless `enqueue` said `full` or `clash`. The slot is held until what it returns settles (the answer leaving). */
+  /** Called once, unless `enqueue` said `full` or `clash`. An act's slot is held until what it returns settles (the answer leaving). */
   done(o: Outcome<T>): void | Promise<void>
 }
 
@@ -161,9 +167,13 @@ interface Item<T> {
 /** What waits of one op of one session, in one class. */
 interface Bucket<T> { own: Own<T>; pair: Pair; lane: PacedLane; cls: QueueClass; key: string; read: boolean; answer: number; items: Set<Item<T>> }
 interface Pair { op: string; queued: number; running: number; lastStart: number }
-interface Own<T> { owner: object; dev: Device<T>; buckets: Map<string, Bucket<T>>; shares: Map<string, Item<T>>; items: Set<Item<T>>; running: number; answers: number; echoes: Echo<T>[]; echoing: boolean }
-/** The answer of a read, for one that joined it: each is a whole copy on the wire. Its body is not kept. */
-interface Echo<T> { req: Pick<QueueRequest<T>, 'done'>; o: Outcome<T>; at: number; cls: QueueClass; answer: number }
+interface Own<T> { owner: object; dev: Device<T>; buckets: Map<string, Bucket<T>>; shares: Map<string, Item<T>>; items: Set<Item<T>>; running: number
+  /** Against its network window: the estimates of its running reads, the bytes of `replies`, and those of the answer leaving now. */
+  answers: number; waiting: number; leaving: number
+  /** By class, then by age. */
+  replies: Reply<T>[] }
+/** The answer of a read until it leaves: one for each that joined it, each a whole copy on the wire. The request's body is not kept. */
+interface Reply<T> { req: Pick<QueueRequest<T>, 'done'>; o: Outcome<T>; at: number; cls: QueueClass; bytes: number }
 interface Device<T> {
   id: string
   cost: number
@@ -282,7 +292,8 @@ export class RequestQueue<T> {
     this.#nets.delete(owner)
     const own = this.#owns.get(owner)
     if (!own) return
-    for (const e of own.echoes.splice(0)) this.#tell(e.req, { t: 'dropped', why: 'ended' })
+    own.waiting = 0
+    for (const r of own.replies.splice(0)) this.#tell(r.req, { t: 'dropped', why: 'ended' })
     for (const item of [...own.items]) {
       // A `done` called here may have changed what comes next.
       if (!item.bucket) continue
@@ -299,7 +310,7 @@ export class RequestQueue<T> {
   tick(nowMs: number, lateMs = 0): void {
     if (lateMs >= LAG_MS) this.#shrink()
     this.#expire(nowMs)
-    for (const own of [...this.#owns.values()]) this.#echo(own)
+    for (const own of [...this.#owns.values()]) this.#answer(own)
     this.#pump()
   }
 
@@ -341,7 +352,7 @@ export class RequestQueue<T> {
     delete net.mark
     if (net.unconfirmed <= 0) this.#nets.delete(owner)
     const own = this.#owns.get(owner)
-    if (own) this.#echo(own)
+    if (own) { this.#stale(own, this.#o.now()); this.#answer(own) }
     this.#pump()
   }
 
@@ -356,14 +367,14 @@ export class RequestQueue<T> {
       this.#devices.set(req.device, dev)
     }
     dev.owns++
-    own = { owner: req.owner, dev, buckets: new Map(), shares: new Map(), items: new Set(), running: 0, answers: 0, echoes: [], echoing: false }
+    own = { owner: req.owner, dev, buckets: new Map(), shares: new Map(), items: new Set(), running: 0, answers: 0, waiting: 0, leaving: 0, replies: [] }
     this.#owns.set(req.owner, own)
     return own
   }
 
   /** Forgets a session, and its device, that holds nothing. */
   #tidy(own: Own<T>): void {
-    if (own.items.size > 0 || own.running > 0 || own.echoes.length > 0 || own.echoing || this.#owns.get(own.owner) !== own) return
+    if (own.items.size > 0 || own.running > 0 || own.replies.length > 0 || own.leaving > 0 || this.#owns.get(own.owner) !== own) return
     this.#owns.delete(own.owner)
     if (--own.dev.owns === 0) this.#devices.delete(own.dev.id)
   }
@@ -460,14 +471,17 @@ export class RequestQueue<T> {
     return dev.cost <= this.#maxBytes / 4 && this.#cost <= this.#maxBytes
   }
 
+  /** The answers that still wait and whose page gave them up: bytes for nobody on a slow link. */
+  #stale(own: Own<T>, nowMs: number): void {
+    const old = own.replies.filter((r) => nowMs - r.at >= READ_EXPIRY_MS)
+    if (old.length === 0) return
+    own.replies = own.replies.filter((r) => nowMs - r.at < READ_EXPIRY_MS)
+    for (const r of old) { own.waiting -= r.bytes; this.#tell(r.req, { t: 'dropped', why: 'expired' }) }
+    this.#tidy(own)
+  }
+
   #expire(nowMs: number): void {
-    for (const own of [...this.#owns.values()]) {
-      const old = own.echoes.filter((e) => nowMs - e.at >= READ_EXPIRY_MS)
-      if (old.length === 0) continue
-      own.echoes = own.echoes.filter((e) => nowMs - e.at < READ_EXPIRY_MS)
-      for (const e of old) this.#tell(e.req, { t: 'dropped', why: 'expired' })
-      this.#tidy(own)
-    }
+    for (const own of [...this.#owns.values()]) this.#stale(own, nowMs)
     for (const dev of [...this.#devices.values()]) {
       for (const cls of DROPPED_FIRST) {
         for (let i = first(dev.loose[cls]); i && nowMs - i.waiters[0]!.at >= READ_EXPIRY_MS; i = first(dev.loose[cls])) this.#age(i, nowMs)
@@ -568,26 +582,41 @@ export class RequestQueue<T> {
     return d !== 0 ? d < 0 : first(a.items)!.seq < first(b.items)!.seq
   }
 
-  /** The session has all it may have on its way: what was not confirmed, and what its running reads will add. */
-  #held(own: Own<T>, answer: number): boolean {
-    const out = (this.#nets.get(own.owner)?.unconfirmed ?? 0) + own.answers
-    return out > 0 && out + answer > NET_WINDOW_BYTES
+  /** `more` bytes do not fit the session's network window with what is out: not confirmed, and `coming`. With nothing out, all fits. */
+  #full(own: Own<T>, coming: number, more: number): boolean {
+    const out = (this.#nets.get(own.owner)?.unconfirmed ?? 0) + coming
+    return out > 0 && out + more > NET_WINDOW_BYTES
   }
 
-  /** The answers of the joined reads leave one after the other, within the network window: together they would be a burst no window saw. */
-  #echo(own: Own<T>): void {
-    while (!own.echoing) {
-      const e = own.echoes[0]
-      if (!e || this.#held(own, e.answer) || (e.cls > CLASS.attention && this.#o.congested?.())) break
-      own.echoes.shift()
-      const leaving = this.#tell(e.req, e.o)
+  /** No read of the session starts: what it has on its way, what waits to leave and what its running reads will add fill the window. */
+  #held(own: Own<T>, answer: number): boolean { return this.#full(own, own.answers + own.waiting + own.leaving, answer) }
+
+  /** The bytes the network window sees of an answer; 0: it leaves at once (an act's, a refusal, a session that ended). */
+  #sizeOf(item: Item<T>, w: Waiter<T>, o: Outcome<T>): number {
+    const { line, size } = w.req
+    if (item.lane !== 'read' || item.cls === CLASS.act || line.mutates || o.t !== 'served' || this.#ended.has(w.own.owner)) return 0
+    return size ? size(o.value) : answerOf(line.name)
+  }
+
+  #reply(own: Own<T>, r: Reply<T>): void {
+    const before = own.replies.findLastIndex((x) => x.cls < r.cls || (x.cls === r.cls && x.at <= r.at))
+    own.replies.splice(before + 1, 0, r)
+    own.waiting += r.bytes
+  }
+
+  /** The answers of the session's reads leave one after the other, within its network window, the first in order never passed by a smaller one. */
+  #answer(own: Own<T>): void {
+    while (own.leaving === 0) {
+      const r = own.replies[0]
+      if (!r || this.#full(own, 0, r.bytes) || (r.cls > CLASS.attention && this.#o.congested?.())) break
+      own.replies.shift()
+      own.waiting -= r.bytes
+      const leaving = this.#tell(r.req, r.o)
       if (!leaving) continue
-      own.echoing = true
-      own.answers += e.answer
+      own.leaving = r.bytes
       void leaving.then(() => {
-        own.echoing = false
-        own.answers -= e.answer
-        this.#echo(own)
+        own.leaving = 0
+        this.#answer(own)
         this.#pump()
       })
     }
@@ -631,14 +660,13 @@ export class RequestQueue<T> {
       if (item.lane === 'read') this.#measure(item.waiters[0]!.req.line.name, this.#o.now() - item.startedMs)
       const leaving: Promise<void>[] = []
       for (const [i, w] of item.waiters.entries()) {
-        if (i > 0 && item.lane === 'read') {
-          w.own.echoes.push({ req: { done: w.req.done }, o: of(true), at: w.at, cls: item.cls, answer: answerOf(w.req.line.name) })
-          continue
-        }
-        const p = this.#tell(w.req, of(i > 0))
+        const o = of(i > 0)
+        const bytes = this.#sizeOf(item, w, o)
+        if (bytes > 0) { this.#reply(w.own, { req: { done: w.req.done }, o, at: w.at, cls: item.cls, bytes }); continue }
+        const p = this.#tell(w.req, o)
         if (p) leaving.push(p)
       }
-      for (const own of new Set(item.waiters.map((w) => w.own))) this.#echo(own)
+      for (const own of new Set(item.waiters.map((w) => w.own))) this.#answer(own)
       if (leaving.length === 0) release()
       else void Promise.all(leaving).then(release)
     }

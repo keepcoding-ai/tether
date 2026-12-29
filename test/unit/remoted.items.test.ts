@@ -12,7 +12,9 @@ import { ITEMS_ACTIVITY_MAX, ITEMS_PAGE_MAX, itemsArgs, itemsChangedOf } from '.
 import { ITEMS_DOC_MAX, ITEMS_ITEM_TEXT_MAX, resultBody } from '../../src/remote/projection.ts'
 import { EVT } from '../../src/remote/scopes.ts'
 import { ItemsFeed, ITEMS_NOTICE_GAP_MS } from '../../src/remoted/feeds.ts'
-import { pipeReads } from '../../src/remoted/reads.ts'
+import { itemsFamily } from '../../src/remoted/afar/items.ts'
+import type { AfarHouse } from '../../src/remoted/afar/kinds.ts'
+import { pipeReads, ReadError } from '../../src/remoted/reads.ts'
 import { pipeWrites } from '../../src/remoted/writes.ts'
 import { actId, ORIGIN, registerAndUnlock } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
@@ -189,6 +191,35 @@ describe('items.changed: the pace', () => {
     assert.equal(f.size, 0, 'nothing kept once the gaps are over')
     f.hold(b)
     assert.deepEqual(f.take(10_001), [b], 'a held change (congestion) goes at the next take')
+  })
+})
+
+describe('the boards watched from afar', () => {
+  test('over the ceiling, the watch renewed longest ago gives its place and is ended at tetherd; asked again, it comes back', async () => {
+    const asked: string[] = []
+    let now = 1_000
+    let refuse = false
+    const f = itemsFamily({
+      reads: { read: async (op, args) => { asked.push(`${op.slice('items.board.'.length)} ${String(args.id)}`); if (refuse) throw new ReadError('refused', 'x'); return {} } },
+      slots: () => [], extensions: [], home: HOME, now: () => now, log: () => {},
+    } as AfarHouse)
+    const watch = async (id: string): Promise<boolean> => (await f.serve('items.board.watch', { id }, () => false)).ok
+    const id = (i: number): string => `b_${String(i).padStart(7, '0')}`
+    for (let i = 0; i < 200; i++) assert.equal(await watch(id(i)), true)
+    assert.equal(asked.length, 200)
+    now += 120_000
+    assert.equal(await watch(id(0)), true)
+    asked.length = 0
+    refuse = true
+    assert.equal(await watch(id(998)), false)
+    assert.deepEqual(asked.splice(0), [`watch ${id(998)}`], 'one that tetherd refuses takes no place')
+    refuse = false
+    assert.equal(await watch(id(200)), true)
+    assert.deepEqual(asked.splice(0), [`watch ${id(200)}`, `unwatch ${id(1)}`], 'the first was said again')
+    assert.equal(await watch(id(1)), true)
+    assert.deepEqual(asked.splice(0), [`watch ${id(1)}`, `unwatch ${id(2)}`])
+    f.take(now + 5 * 60_000 + 1, () => true)
+    assert.equal(asked.length, 200, 'never more than the ceiling')
   })
 })
 

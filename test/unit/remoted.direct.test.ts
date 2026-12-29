@@ -176,8 +176,7 @@ describe('DirectHolds: one reader per (device, slot) at tetherd', () => {
     const t = new FakeTetherd()
     const h = new DirectHolds({ request: t.request, log: () => {} })
     for (let i = 0; i < DIRECT_OPEN_PER_DEVICE; i++) assert.equal((await h.open('d1', `s${i}`, () => true)).ok, true)
-    assert.deepEqual(await h.open('d1', 'over', () => true), { ok: false, why: 'limit' })
-    assert.equal((await h.open('d1', 's0', () => true)).ok, true, 'a repeat of one held is no new one')
+    assert.deepEqual(await h.open('d1', 's0', () => true), { ok: true, answer: { readers: 9, degraded: false, found: true } }, 'a repeat of one held lets none go')
     assert.deepEqual(await h.open('d2', 'missing', () => true), { ok: false, why: 'refused', code: 'unknown-slot' })
     const closes = t.calls.filter((x) => x.name === 'direct.close').length
     h.slotGone('s1')
@@ -186,6 +185,65 @@ describe('DirectHolds: one reader per (device, slot) at tetherd', () => {
     h.releaseDevice('d1')
     await tick()
     assert.deepEqual([t.total(), t.bad], [1, 0], 'only the forgotten slot\'s reader stays (tetherd dropped it there)')
+  })
+})
+
+describe('over the ceiling, the device\'s own Direto used longest ago gives its place', () => {
+  const full = async (h: DirectHolds, device = 'd1'): Promise<void> => {
+    for (let i = 0; i < DIRECT_OPEN_PER_DEVICE; i++) assert.equal((await h.open(device, `s${i}`, () => true)).ok, true)
+  }
+  const released = async (h: DirectHolds, slot: string): Promise<string | undefined> => {
+    const o = await h.open('d1', slot, () => true)
+    assert.ok(o.ok)
+    return o.released
+  }
+
+  test('closed once at tetherd and named in the answer; a use, or an open again, keeps one; another device\'s never goes', async () => {
+    const t = new FakeTetherd()
+    const h = new DirectHolds({ request: t.request, log: () => {} })
+    await full(h, 'd2')
+    await full(h)
+    h.touch('d1', 's0')
+    h.touch('d1', 'nope')
+    assert.equal(await released(h, 's1'), undefined)
+    assert.equal(await released(h, 'n1'), 's2')
+    assert.equal(await released(h, 'n2'), 's3')
+    await tick()
+    assert.deepEqual(['s0', 's1', 's2', 's3', 'n1', 'n2'].map((s) => h.holds('d1', s)), [true, true, false, false, true, true])
+    assert.deepEqual([t.readers.get('s2'), t.readers.get('s3'), h.size, t.total(), t.bad], [1, 1, 2 * DIRECT_OPEN_PER_DEVICE, 2 * DIRECT_OPEN_PER_DEVICE, 0])
+  })
+
+  test('an open that fails lets none go', async () => {
+    const t = new FakeTetherd()
+    const h = new DirectHolds({ request: t.request, log: () => {} })
+    await full(h)
+    assert.deepEqual(await h.open('d1', 'missing', () => true), { ok: false, why: 'refused', code: 'unknown-slot' })
+    assert.deepEqual(await h.open('d1', 'late', () => false), { ok: false, why: 'gone' })
+    await tick()
+    assert.deepEqual([h.size, h.holds('d1', 's0'), t.total(), t.bad], [DIRECT_OPEN_PER_DEVICE, true, DIRECT_OPEN_PER_DEVICE, 0])
+  })
+
+  test('pending opens at the ceiling: the oldest is cancelled, and closed when it lands', async () => {
+    const t = new FakeTetherd()
+    const h = new DirectHolds({ request: t.request, log: () => {} })
+    let land!: () => void
+    t.gate = new Promise((r) => { land = r })
+    const theirs = h.open('d2', 'x', () => true)
+    const all = Array.from({ length: DIRECT_OPEN_PER_DEVICE + 2 }, (_, i) => h.open('d1', `p${i}`, () => true))
+    t.gate = undefined
+    land()
+    const got = await Promise.all(all)
+    assert.deepEqual(got.map((o) => (o.ok ? 'ok' : o.why)), ['gone', 'gone', ...Array.from({ length: DIRECT_OPEN_PER_DEVICE }, () => 'ok')])
+    assert.equal((await theirs).ok, true)
+    await tick()
+    assert.deepEqual([h.size, t.total(), t.bad], [DIRECT_OPEN_PER_DEVICE + 1, DIRECT_OPEN_PER_DEVICE + 1, 0])
+  })
+
+  test('the name goes to the page only when the house says it, and only as a slot id', () => {
+    const answer = { degraded: false, found: true, released: 'from-tetherd' }
+    assert.deepEqual(json(resultBody('direct.open', { answer })), { degraded: false, found: true })
+    assert.deepEqual(json(resultBody('direct.open', { answer, released: 's1' })), { degraded: false, found: true, released: 's1' })
+    assert.deepEqual(json(resultBody('direct.open', { answer, released: 'C:\\x y' })), { degraded: false, found: true })
   })
 })
 
@@ -273,6 +331,21 @@ describe('the Direto through a real House', () => {
     scopes(allScopes)
     await tick(50)
     assert.deepEqual([t.total(), t.bad], [0, 0])
+  })
+
+  test('the ninth opens and says which one it let go; what the device reads or writes stays', async () => {
+    for (let i = 0; i < DIRECT_OPEN_PER_DEVICE; i++) assert.equal((await s.request(OP('direct.open'), { slotId: `n${i}` })).status, RES_STATUS.ok)
+    await s.request(OP('direct.read'), { slotId: 'n0' })
+    await s.request(OP('direct.card'), { slotId: 'n1' })
+    await s.request(OP('direct.send'), { slotId: 'n2', text: 'x' }, { actId: actId() })
+    await s.request(OP('direct.answer'), { slotId: 'n3', choice: '1', id: '0a1b2c3d-4' }, { actId: actId() })
+    await s.request(OP('talk.interrupt'), { slotId: 'n4' }, { actId: actId() })
+    assert.deepEqual(await s.request(OP('direct.open'), { slotId: 'n8' }), { status: RES_STATUS.ok, body: { degraded: false, found: true, released: 'n5' } })
+    await tick(50)
+    assert.deepEqual([t.readers.get('n5'), bench.house.directLoad().held, t.bad], [undefined, DIRECT_OPEN_PER_DEVICE, 0])
+    for (let i = 0; i <= DIRECT_OPEN_PER_DEVICE; i++) await s.request(OP('direct.close'), { slotId: `n${i}` })
+    await tick(50)
+    assert.equal(t.total(), 0)
   })
 
   test('the readers go when the device closes, locks, ends its last session, or is revoked; never one close too many', async () => {
