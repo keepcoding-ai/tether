@@ -198,6 +198,12 @@ export function answerMore(entry: PauseEntry, accept: boolean, now: string): Pau
   return next
 }
 
+/** Brings a live entry's deadline forward to `deadlineAt`, never back; an entry not live, or due sooner, comes back unchanged. */
+export function hasten(entry: PauseEntry, deadlineAt: string): PauseEntry {
+  if (!isLive(entry) || (entry.deadlineAt !== undefined && Date.parse(entry.deadlineAt) <= Date.parse(deadlineAt))) return entry
+  return { ...entry, deadlineAt }
+}
+
 /** Sets or clears the "person is typing" mark without changing the state. */
 export function markWithUser(entry: PauseEntry, on: boolean): PauseEntry {
   const next = { ...entry }
