@@ -6,7 +6,7 @@
 // Keys: Space, Enter, Up and Down on the button open it. In the list Up/Down/Home/End walk (a disabled option is skipped), Enter
 // or Space picks, Esc closes only the list, Tab closes it and goes on from the button. Typing goes to the option that starts
 // with it, or, with more than FILTER_FROM options, filters the list. The focus goes back to the button.
-// Looks: select.css. On the phone the web's menu is a sheet from the bottom and keeps its own place.
+// Looks: select.css. On the phone the menu is a sheet from the bottom (the web's own; the app's drawer, menu-phone.ts) and keeps its own place.
 import type { ContextMenuRow } from './ext-api.ts'
 import { icon } from './icons.ts'
 import {
@@ -157,6 +157,8 @@ export function createSelect(init: SelectInit): SelectButton {
     const go = (n: HTMLElement | undefined): void => {
       if (!n) return
       n.focus({ preventScroll: true })
+      // In the drawer it is the drawer that scrolls (menu-phone.css leaves the line of the filter its room).
+      if (inDrawer) { n.scrollIntoView({ block: 'nearest' }); return }
       const view = list.getBoundingClientRect()
       const row = n.getBoundingClientRect()
       const top = filters ? line.getBoundingClientRect().bottom : view.top
@@ -165,6 +167,7 @@ export function createSelect(init: SelectInit): SelectButton {
     }
 
     const filters = filterable(drawn)
+    const inDrawer = list.classList.contains('phone-menu')
     let query = ''
     const line = document.createElement(list.tagName === 'UL' ? 'li' : 'div')
     if (filters) {
@@ -172,6 +175,8 @@ export function createSelect(init: SelectInit): SelectButton {
       line.setAttribute('role', 'presentation')
       line.setAttribute('aria-live', 'polite')
       line.textContent = filterLine('', 0)
+      // It invites to type, and a phone shows no keyboard here: it comes with the first letter.
+      line.hidden = inDrawer
       list.prepend(line)
     }
 
@@ -194,6 +199,7 @@ export function createSelect(init: SelectInit): SelectButton {
       query = next
       const kept = filterRows(drawn, query)
       line.textContent = filterLine(query, optionsOf(kept).length)
+      line.hidden = inDrawer && query === ''
       // A separator has no identity of its own (the same string repeats), so it is drawn fresh.
       const sep = nodes[drawn.indexOf('sep')]
       const left = kept.map(r => (r === 'sep' ? sep?.cloneNode(true) as HTMLElement | undefined : nodes[drawn.indexOf(r)])).filter(n => n !== undefined)
