@@ -886,7 +886,7 @@ const GUIDE_CARDS = {
   agent: { avatar: CARDS.agent.avatar, bio: 'Sou um agente parado, aqui só para fazer companhia.' },
 }
 /** The whole guide is one speech, to be read from its first line without scrolling. */
-const GUIDE_FIRST = 'Casa de prova: aqui ninguém responde. Escreva à Átria no seu tether.'
+const GUIDE_FIRST = 'Casa de prova: aqui ninguém responde. Fale com a gente no #horizontes, no seu tether.'
 const GUIDE_LAST = 'Escreva ali: a caixa de texto voltou.'
 const GUIDE_TEXT = `${GUIDE_FIRST}
 
