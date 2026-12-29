@@ -1,6 +1,6 @@
 // RR5 (fio-spec 18): the person manages a channel from afar. Proved here:
-// - talkArgs (src/remote/talk.ts) checks each managing body before the pipe: a channel and an agent by id (never `user`, a
-//   name or a position), a poll by its seq, a new channel's name folded as the app's card folds it and refused unless it is
+// - talkArgs (src/remote/talk.ts) checks each managing body before the pipe: a channel and an agent by id (`user` only to come
+//   back; never a name or a position), a poll by its seq, a new channel's name folded as the app's card folds it and refused unless it is
 //   a room name;
 // - a real House (remoted.house-bench.ts) sends each op as the ONE pair of EXT_WRITES (`channels/<request>`), answers by the
 //   allow list (a canary in every other field of tetherd's answer reaches no reply), maps tetherd's refusals to stable codes,
@@ -32,11 +32,13 @@ describe('talkArgs: the managing bodies, checked before the pipe', () => {
     assert.equal(talkArgs('channels.create', { name: `${'a'.repeat(ROOM_NAME_MAX)}${' '.repeat(10)}` }), 'too-long', 'the raw text has its own ceiling')
   })
 
-  test('an agent by its id, never the person nor a name with spaces; a poll by its seq; the channel by id', () => {
+  test('an agent by its id, the person only to come back, never a name with spaces; a poll by its seq; the channel by id', () => {
     for (const op of ['channels.join', 'channels.remove', 'channels.mute', 'channels.unmute'] as const) {
       assert.deepEqual(talkArgs(op, { channel: 'c_1', agent: 'a1b2c3d4' }), { channel: 'c_1', args: { channel: 'c_1', agent: 'a1b2c3d4' } }, op)
-      for (const agent of ['user', 'o conferente', '', 3, undefined, '../x']) assert.equal(talkArgs(op, { channel: 'c_1', agent }), 'bad-request', `${op} ${String(agent)}`)
+      for (const agent of ['o conferente', '', 3, undefined, '../x']) assert.equal(talkArgs(op, { channel: 'c_1', agent }), 'bad-request', `${op} ${String(agent)}`)
     }
+    for (const op of ['channels.join', 'channels.unmute'] as const) assert.deepEqual(talkArgs(op, { channel: 'c_1', agent: 'user' }), { channel: 'c_1', args: { channel: 'c_1', agent: 'user' } }, op)
+    for (const op of ['channels.remove', 'channels.mute'] as const) assert.equal(talkArgs(op, { channel: 'c_1', agent: 'user' }), 'bad-request', op)
     assert.deepEqual(talkArgs('channels.close', { channel: 'c_1' }), { channel: 'c_1', args: { channel: 'c_1' } })
     assert.deepEqual(talkArgs('channels.reopen', { channel: 'c_1' }), { channel: 'c_1', args: { channel: 'c_1' } })
     assert.deepEqual(talkArgs('channels.rename', { channel: 'c_1', name: '#novo ' }), { channel: 'c_1', args: { channel: 'c_1', name: 'novo' } })

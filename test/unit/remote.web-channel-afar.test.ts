@@ -3,9 +3,30 @@
 // act), the agents "Chamar agente…" offers, and the refusals in words, never the code.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import '../svg-hook.mjs'
 import { closeDialog, failedDialog, joinItems, muteDialog } from '../../extensions/channels/renderer/texts.ts'
 import { agentChoicesOf, channelAfarOf, channelRefusal, doneText, failedAfar, joinedText, questionOf } from '../../remote/web/src/channel-afar-rules.ts'
 import { capsOf, NO_CAPS } from '../../remote/web/src/manage-rules.ts'
+
+// Imported after the svg hook, which lets the renderer's icons load.
+const { ChannelAfar } = await import('../../remote/web/src/channel-afar.ts')
+const { CMD } = await import('../../extensions/channels/manifest.ts')
+
+describe('the person comes back from afar', () => {
+  test('a join naming her goes straight, with no picker and no question', async () => {
+    const acts: unknown[] = []
+    const said: string[] = []
+    const afar = new ChannelAfar({
+      house: { input: () => ({ channels: [], agents: [] }) } as never,
+      manager: { caps: capsOf(['channels'], true), act: async (op: string, body: unknown) => { acts.push([op, body]); return { ok: true, body: {} } } } as never,
+      tier: () => 'desktop',
+      say: t => said.push(t),
+    })
+    await afar.run(CMD.join, { channel: 'obra', agent: 'user' })
+    assert.deepEqual(acts, [['channels.join', { channel: 'obra', agent: 'user' }]])
+    assert.deepEqual(said, ['Você voltou a #obra.'])
+  })
+})
 
 describe('what the channel view manages from afar', () => {
   test('nothing without the channels scope; closing only with manage:destructive', () => {
@@ -76,6 +97,8 @@ describe('"Chamar agente…" from afar', () => {
     assert.equal(joinedText([], 'obra'), undefined)
     assert.equal(doneText('mute', 'obra', 'conferente'), 'conferente calado em #obra.')
     assert.equal(doneText('unmute', 'obra', 'conferente'), 'conferente tem a voz de volta em #obra.')
+    assert.equal(doneText('join', 'obra'), 'Você voltou a #obra.')
+    assert.equal(doneText('unmute-self', 'obra'), 'Você tem a voz de volta em #obra.')
     assert.equal(doneText('close', 'obra'), '#obra encerrado.')
     assert.equal(doneText('rename', 'obra', 'canteiro'), '#obra agora é #canteiro.')
     assert.equal(doneText('give', 'obra', 'conferente'), '#obra agora é de conferente.')

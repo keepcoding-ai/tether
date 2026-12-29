@@ -47,6 +47,9 @@ const NO_TREE_TEXT = 'Os favoritos ainda não chegam a este app: não dá para v
 
 export type StarOutcome = { ok: true } | { refusal: string }
 
+/** The person, where a command or a request names a member. */
+const PERSON = 'user'
+
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
 
 export class ChannelAfar implements ChannelAfarHost {
@@ -111,7 +114,7 @@ export class ChannelAfar implements ChannelAfarHost {
     if (!channel || !this.manageAfar()) return undefined
     const agent = str(args.agent)
     switch (command) {
-      case CMD.join: await this.join(channel); break
+      case CMD.join: await (agent === PERSON ? this.comeBack(channel) : this.join(channel)); break
       case CMD.mute: await this.member('mute', channel, agent); break
       case CMD.unmute: await this.member('unmute', channel, agent); break
       case CMD.remove: await this.member('remove', channel, agent); break
@@ -165,6 +168,14 @@ export class ChannelAfar implements ChannelAfarHost {
     if (said) this.d.say(said)
   }
 
+  /** The person comes back into the channel, without taking it: nothing to pick or to ask. */
+  private async comeBack(channel: string): Promise<void> {
+    const name = this.nameOf(channel)
+    const r = await this.act('channels.join', { channel, agent: PERSON })
+    if (!r.ok) { await this.failed('Voltar ao canal', r.code); return }
+    this.d.say(doneText('join', name))
+  }
+
   /** Calar, devolver a voz, tirar: the member (asked when the command named none), the app's question, then the act. */
   private async member(kind: MemberGesture, channel: string, agent: string | undefined): Promise<void> {
     const name = this.nameOf(channel)
@@ -185,7 +196,7 @@ export class ChannelAfar implements ChannelAfarHost {
     const op: OpName = kind === 'remove' ? 'channels.remove' : kind === 'mute' ? 'channels.mute' : 'channels.unmute'
     const r = await this.act(op, { channel, agent: id })
     if (!r.ok) { await this.failed(kind === 'remove' ? 'Tirar agente' : kind === 'mute' ? 'Calar agente' : 'Devolver a voz', r.code); return }
-    this.d.say(doneText(kind, name, member))
+    this.d.say(kind === 'unmute' && id === PERSON ? doneText('unmute-self', name) : doneText(kind, name, member))
   }
 
   /** "Encerrar canal…": the app's question, the line of the proof before its button, then the act with its proof. */

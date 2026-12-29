@@ -135,13 +135,14 @@ export function talkArgs(op: TalkOp, b: Record<string, unknown>): TalkArgs | Tal
       }
       case 'channels.seen':
         return { channel, args: { channel, seq: seqOf(b.seq) } }
-      // The agent by its id (a slot's), never a name: tetherd resolves it (`unknown-agent`).
+      // The agent by its id (a slot's), never a name: tetherd resolves it (`unknown-agent`). `user` only where the person
+      // comes back (join, unmute), without taking the channel; she is never removed or muted.
       case 'channels.join':
       case 'channels.remove':
       case 'channels.mute':
       case 'channels.unmute': {
         const agent = b.agent
-        if (typeof agent !== 'string' || !AGENT_RE.test(agent) || agent === 'user') refuse()
+        if (typeof agent !== 'string' || !AGENT_RE.test(agent) || (agent === 'user' && (op === 'channels.remove' || op === 'channels.mute'))) refuse()
         return { channel, args: { channel, agent } }
       }
       case 'channels.close':
