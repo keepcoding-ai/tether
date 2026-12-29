@@ -44,7 +44,7 @@ import { procNewArgs } from './recipe.ts'
 import { folderPathOf } from '../remote/create.ts'
 import { linePathOf, type PortalFiles } from './files.ts'
 import { cancelArgs, fileReadArgs, uploadArgs } from '../remote/files.ts'
-import { usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PairBegun, type PairView, type PortalAsk, type PortalDevice, type PortalNote, type PortalStatus, type SessionEnded } from './ipc.ts'
+import { issueTicket, revokedTickets, supersededAfterRenewal, ticketAlive, ticketIssuedAt, usableCredential, useTicket, type CredentialRow, type DenyRow, type LiveDevice, type PairBegun, type PairView, type PortalAsk, type PortalDevice, type PortalNote, type PortalStatus, type SessionEnded, type TicketRow } from './ipc.ts'
 import { HouseCodes, waysView, type CodeKey } from './codes.ts'
 import { defaultWays, isCodeProof, waysOf, type Way } from '../remote/index.ts'
 import { challengeLive, DevicePresence, PRESENCE_CLOCK, type PendingChallenge, type PresenceClock, type UvPurposeName } from './uv.ts'
@@ -80,8 +80,10 @@ interface Served { status: ResStatus; bytes: Bytes; audit?: string; target?: str
 interface DoneAct { op: number; status: ResStatus; body: Bytes }
 type ProofVerdict = { ok: true; purpose: UvPurposeName; by: Way } | { ok: false; status: ResStatus; audit: string; error?: ErrorCode }
 
-/** Old ticket denied this long after a renewal (spec 5.5). The limits are all in ./limits.ts. */
+/** A superseded ticket is denied at the relay this long after a newer one was used, at the soonest (spec 5.5). The limits are all in ./limits.ts. */
 export const RENEW_DENY_AFTER_MS = 60_000
+/** The expired entries of the deny list leave at most this often from the tick. */
+const DENY_PRUNE_EVERY_MS = 60_000
 /** An R_NOTICE answers the H_DENY it refuses within a round trip: the frames sent in this long are the ones it may be about. */
 const DENY_IN_FLIGHT_MS = 10_000
 /** Entries per H_DENY frame. */
@@ -224,8 +226,8 @@ interface DeviceMem {
   revoking: boolean
   /** Unlocked, the window, the invalid proofs and the lane that verifies one proof of this device at a time. */
   presence: DevicePresence
-  /** When this portal last accepted an admit.renew of the device (limits.ts `renewMinGapS`). */
-  lastRenewMs?: number
+  /** A renewal waits for the registry: its ticket is not in the device yet, so another one is within the gap. */
+  renewing?: true
 }
 
 interface SessionRoute {
@@ -233,6 +235,8 @@ interface SessionRoute {
   route: number
   session: Session
   deviceId: string
+  /** The hint of the route that admitted it: a ticket of the device only when it is among the device's. Absent: the pairing's session. */
+  ticketId?: string
   freshPair: boolean
   openedMs: number
   lastReqMs: number
@@ -276,8 +280,9 @@ export class House {
   readonly #deny = new Map<string, number>()
   /** The entries of #deny that the handshake rate put there (bounded by `rateDenyMax`). */
   readonly #rateDeny = new Map<string, number>()
-  /** Old tickets of renewals whose denial is still due (RENEW_DENY_AFTER_MS): room of the list already promised. */
-  #denyPending = 0
+  /** Superseded tickets not denied at the relay yet (ticketId → when due): the denial would cut the sessions still on them. */
+  readonly #denyDue = new Map<string, { deviceId: string; exp: number; dueMs: number }>()
+  #denyPrunedMs = 0
   /** Entries waiting for an H_DENY (ticketId → exp, the largest exp of each), joined into frames by #flushDeny. */
   readonly #denyQueue = new Map<string, number>()
   /** The house's bucket of H_DENY frames (limits.ts `denyFramesPerMin`, `denyFramesBurst`): kept across links, as the relay's is. */
@@ -713,6 +718,7 @@ export class House {
       if (dv.state === 'active') this.#d.push?.set(dv.deviceId, dv.push)
     }
     for (const r of deny) this.#addDeny(r.ticketId, r.exp)
+    for (const dv of devices) this.#oweDeny(dv)
     // What a previous portal left of uploads: this one holds none of them.
     await this.#d.files?.sweepDisk()
   }
@@ -735,6 +741,7 @@ export class House {
     // A device that lost the Direto's scope, or is no longer active, holds none open.
     if (dv.state !== 'active' || !(dv.scopes ?? []).includes(EVT.directEvents.scope)) this.#diretos?.releaseDevice(dv.deviceId)
     this.#devices.set(dv.deviceId, dv)
+    this.#oweDeny(dv)
     this.#dropWays(dv.deviceId)
     this.#d.push?.set(dv.deviceId, dv.state === 'active' ? dv.push : undefined)
   }
@@ -750,7 +757,7 @@ export class House {
     void this.#d.files?.forgetDevice(deviceId)
   }
 
-  /** Spec 6.1, after the registry was written: close the live sessions with CLOSE(0x04), deny every live ticket. */
+  /** Spec 6.1, after the registry was written: close the live sessions with CLOSE(0x04), deny every ticket, used or not, with no wait. */
   async revoke(deviceId: string, deny: readonly DenyRow[]): Promise<void> {
     const dv = this.#devices.get(deviceId)
     if (dv) { dv.state = 'revoked'; delete dv.push }
@@ -765,7 +772,11 @@ export class House {
     this.#shots.forget(deviceId)
     await this.#closeDevice(deviceId, CLOSE.revoked)
     const added: DenyRow[] = []
-    for (const r of deny) if (this.#addDeny(r.ticketId, r.exp)) added.push(r)
+    const held = this.#devices.get(deviceId)
+    for (const r of [...deny, ...(held ? revokedTickets(held) : [])]) {
+      this.#denyDue.delete(r.ticketId)
+      if (this.#addDeny(r.ticketId, r.exp)) added.push(r)
+    }
     if (added.length) this.#sendDeny(added)
     this.#mem.delete(deviceId)
     void this.#d.files?.forgetDevice(deviceId)
@@ -869,14 +880,18 @@ export class House {
   }
 
   /**
-   * The hint is a live ticket of an active device. An honest relay verified the ticket and its key before it opened the
-   * route; a hostile one can send any hint, so telling them apart gives it nothing. A comparison of strings, no crypto.
+   * The hint is a live ticket of an active device, or a superseded one not denied yet. An honest relay verified the ticket
+   * and its key before it opened the route; a hostile one can send any hint, so telling them apart gives it nothing. A
+   * comparison of strings, no crypto.
    */
   #knownHint(hint: string): boolean {
-    if (this.#deny.has(hint)) return false
     const nowS = this.#d.now() / 1000
+    // As the relay's list: an entry past its deadline refuses nothing, pruned or not.
+    const denied = this.#deny.get(hint)
+    if (denied !== undefined && Math.floor(nowS) <= denied + CLOCK_SKEW_S) return false
+    const is = (t: DenyRow): boolean => t.ticketId === hint && t.exp > nowS
     for (const dv of this.#devices.values()) {
-      if (dv.state === 'active' && dv.tickets.some((t) => t.ticketId === hint && t.exp > nowS)) return this.#mem.get(dv.deviceId)?.revoking !== true
+      if (dv.state === 'active' && (dv.tickets.some(is) || dv.denied?.some(is))) return this.#mem.get(dv.deviceId)?.revoking !== true
     }
     return false
   }
@@ -1023,7 +1038,8 @@ export class House {
           void e.session.close(CLOSE.limit, this.#d.now()).then((x) => this.#flush(r.route, x))
           continue
         }
-        this.#adopt(r.route, e.session, deviceId, false)
+        this.#adopt(r.route, e.session, deviceId, false, r.hint)
+        void this.#ticketUsed(deviceId, r.hint)
         const dv = this.#devices.get(deviceId)
         if (dv && e.device.ver > dv.maxVerUsed) dv.maxVerUsed = e.device.ver
         this.#d.note({ note: 'seen', deviceId, ver: e.device.ver })
@@ -1075,9 +1091,9 @@ export class House {
     })
   }
 
-  #adopt(route: number, session: Session, deviceId: string, freshPair: boolean): void {
+  #adopt(route: number, session: Session, deviceId: string, freshPair: boolean, ticketId?: string): void {
     const nowMs = this.#d.now()
-    const s: SessionRoute = { kind: 'session', route, session, deviceId, freshPair, openedMs: nowMs, lastReqMs: nowMs, lastFrameMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
+    const s: SessionRoute = { kind: 'session', route, session, deviceId, ...(ticketId !== undefined ? { ticketId } : {}), freshPair, openedMs: nowMs, lastReqMs: nowMs, lastFrameMs: nowMs, inflight: 0, watching: false, visible: true, follows: { channels: false, regency: false, chats: false }, afar: new Set(), uvCtr: 0, strayWindowMs: nowMs, strays: 0 }
     this.#routes.set(route, s)
     this.#memOf(deviceId).sessions.add(s)
     this.#noteSessions()
@@ -2310,9 +2326,10 @@ export class House {
 
   /**
    * admit.renew: exempt from proof, never from a ceiling (src/remoted/limits.ts). Refused with `limit`, before anything is
-   * issued or written, when the device renewed less than `renewMinGapS` ago, when its live ticket has not lived
-   * `renewMinAgeS`, when its superseded tickets would pass `deniedPerDevice`, or when the relay's list has no room left
-   * outside the revocations' reserve. Every refusal is audited (the line mutates) with its reason.
+   * issued or written, when the device's last renewal was issued less than `renewMinGapS` ago, when the ticket in use has
+   * not lived `renewMinAgeS`, when its tickets denied and to be denied would pass `deniedPerDevice`, or when the relay's
+   * list has no room left outside the revocations' reserve. Every refusal is audited (the line mutates) with its reason.
+   * The new ticket denies none: its answer may be lost, so the previous ones hold until it is used (#ticketUsed).
    */
   async #renew(s: SessionRoute, body: Record<string, unknown>): Promise<Served> {
     const refused: Served = { status: RES_STATUS.failed, bytes: errorBody('refused') }
@@ -2326,39 +2343,50 @@ export class House {
     try { pubA = fromB64url(body.pubA) } catch { return bad }
     const nowMs = this.#d.now()
     const nowS = Math.floor(nowMs / 1000)
-    if (mem.lastRenewMs !== undefined && nowMs - mem.lastRenewMs < this.#lim.renewMinGapS * 1000) return limit('gap')
-    const liveExp = Math.max(0, ...dv.tickets.map((t) => t.exp))
-    if (nowS < liveExp - ADMIT_TTL_S + this.#lim.renewMinAgeS) return limit('age')
-    const old = dv.tickets.slice()
-    const denied = [...(dv.denied ?? []), ...old.map((t) => ({ ticketId: t.ticketId, exp: t.exp }))].filter((t) => t.exp + CLOCK_SKEW_S >= nowS)
-    if (denied.length > this.#lim.deniedPerDevice) return limit('denied')
-    if (!this.#denyRoom(old.length, this.#lim.denyRevokeReserve)) return limit('deny-list')
-    if (!(await admitRenewKeyAllowed(pubA, fromHex(dv.pubD), dv.usedKeyIds.map(fromHex)))) return refused
-    const { ticket, row } = await this.#issue(pubA)
-    try { await this.#d.ask({ ask: 'renew', deviceId: s.deviceId, ticket: row }) } catch { return refused }
-    mem.lastRenewMs = nowMs
-    dv.tickets = [row]
-    dv.denied = denied
-    dv.usedKeyIds = [...dv.usedKeyIds, row.keyId].slice(-this.#lim.usedKeyIdsPerDevice)
-    // One live ticket per device, plus the slack of the switch: the previous ones are denied a minute later. They count
-    // against the room of the list from now on, so two renewals within the minute never promise the same room twice.
-    this.#denyPending += old.length
-    setTimeout(() => {
-      this.#denyPending -= old.length
-      const added = old.filter((t) => this.#addDeny(t.ticketId, t.exp)).map((t) => ({ ticketId: t.ticketId, exp: t.exp }))
-      if (added.length) this.#sendDeny(added)
-    }, this.#d.renewDenyAfterMs ?? RENEW_DENY_AFTER_MS).unref?.()
-    return { status: RES_STATUS.ok, bytes: resultBody('admit.renew', { ticket: b64url(ticket) }) }
+    // The ticket of the pairing is no renewal: with it alone, only the age counts.
+    const last = dv.usedKeyIds.length > 1 ? dv.tickets.at(-1) : undefined
+    if (mem.renewing || (last && nowS - ticketIssuedAt(last) < this.#lim.renewMinGapS)) return limit('gap')
+    const inUse = dv.tickets[0]
+    if (inUse && nowS < ticketIssuedAt(inUse) + this.#lim.renewMinAgeS) return limit('age')
+    if (supersededAfterRenewal(dv, nowS) > this.#lim.deniedPerDevice) return limit('denied')
+    if (!this.#denyRoom(1, this.#lim.denyRevokeReserve)) return limit('deny-list')
+    mem.renewing = true
+    try {
+      if (!(await admitRenewKeyAllowed(pubA, fromHex(dv.pubD), dv.usedKeyIds.map(fromHex)))) return refused
+      const { ticket, row } = await this.#issue(pubA)
+      try { await this.#d.ask({ ask: 'renew', deviceId: s.deviceId, ticket: row }) } catch { return refused }
+      // Read again: the registry may have sent the device anew, or revoked it, while the ask was in flight.
+      const now = this.#devices.get(s.deviceId)
+      if (!now || now.state !== 'active' || mem.revoking) {
+        if (this.#addDeny(row.ticketId, row.exp)) this.#sendDeny([{ ticketId: row.ticketId, exp: row.exp }])
+        return refused
+      }
+      issueTicket(now, row, nowS)
+      if (!now.usedKeyIds.includes(row.keyId)) now.usedKeyIds = [...now.usedKeyIds, row.keyId].slice(-this.#lim.usedKeyIdsPerDevice)
+      return { status: RES_STATUS.ok, bytes: resultBody('admit.renew', { ticket: b64url(ticket) }) }
+    } finally { delete mem.renewing }
   }
 
-  async #issue(pubA: Bytes): Promise<{ ticket: Bytes; row: { ticketId: string; exp: number; keyId: string } }> {
+  /**
+   * A session of the device was proven on a route of this hint. If it is one of its tickets, the ones issued before it are
+   * superseded: on disk first, then at the relay (#denySuperseded). The hint alone never gets here, nor another device's.
+   */
+  async #ticketUsed(deviceId: string, ticketId: string): Promise<void> {
+    if ((this.#devices.get(deviceId)?.tickets.findIndex((t) => t.ticketId === ticketId) ?? -1) <= 0) return
+    // Refused or not answered: nothing is denied, and the next session on it asks again.
+    try { await this.#d.ask({ ask: 'ticket-used', deviceId, ticketId }) } catch (e) { return this.#d.log(`the use of a renewed ticket was not written (${(e as Error).message})`) }
+    const dv = this.#devices.get(deviceId)
+    if (dv?.state === 'active' && useTicket(dv, ticketId, Math.floor(this.#d.now() / 1000))) this.#oweDeny(dv)
+  }
+
+  async #issue(pubA: Bytes): Promise<{ ticket: Bytes; row: TicketRow }> {
     const nowS = Math.floor(this.#d.now() / 1000)
     const cert = parseKeyCert(this.#d.keys.certT)
     const ticket = await issueAdmitTicket(this.#d.keys.kT, {
       certT: this.#d.keys.certT, pubA, aud: this.#d.aud, notBefore: nowS, exp: Math.min(nowS + ADMIT_TTL_S, cert.notAfter),
     })
     const t = parseAdmitTicket(ticket)
-    return { ticket, row: { ticketId: toHex(t.ticketId), exp: t.exp, keyId: toHex(await keyIdOf(pubA)) } }
+    return { ticket, row: { ticketId: toHex(t.ticketId), exp: t.exp, keyId: toHex(await keyIdOf(pubA)), iat: nowS } }
   }
 
   /** `body` comes from a projector of src/remote/projection.ts (resultBody, errorBody, emptyBody), never built here. */
@@ -2375,6 +2403,8 @@ export class House {
   async tick(): Promise<void> {
     const nowMs = this.#d.now()
     const idleMs = this.#d.idleMs ?? IDLE_LOCK_MS
+    if (nowMs - this.#denyPrunedMs >= DENY_PRUNE_EVERY_MS || nowMs < this.#denyPrunedMs) this.#pruneDeny()
+    this.#denySuperseded(nowMs)
     this.#flushDeny()
     const jobs: Promise<void>[] = []
     for (const r of [...this.#routes.values()]) {
@@ -2462,16 +2492,51 @@ export class House {
 
   /** Drops what the relay drops too (spec 11 Q13: `now > exp + CLOCK_SKEW`), so both count the same list. */
   #pruneDeny(): void {
-    const nowS = Math.floor(this.#d.now() / 1000)
+    this.#denyPrunedMs = this.#d.now()
+    const nowS = Math.floor(this.#denyPrunedMs / 1000)
     for (const [id, exp] of this.#deny) if (nowS > exp + CLOCK_SKEW_S) this.#deny.delete(id)
     for (const [id, exp] of this.#rateDeny) if (nowS > exp + CLOCK_SKEW_S) this.#rateDeny.delete(id)
     this.#pruneAtRelay()
   }
 
-  /** `n` more entries fit in the relay's list leaving `reserve` free (the denials due after renewals already count). */
+  /** The superseded tickets of a device that are not in the list yet: each is due RENEW_DENY_AFTER_MS from now. */
+  #oweDeny(dv: PortalDevice): void {
+    const nowMs = this.#d.now()
+    for (const { ticketId, exp } of dv.denied ?? []) {
+      if (!ticketAlive({ ticketId, exp }, nowMs / 1000) || (this.#deny.get(ticketId) ?? 0) >= exp || this.#denyDue.has(ticketId)) continue
+      this.#denyDue.set(ticketId, { deviceId: dv.deviceId, exp, dueMs: nowMs + (this.#d.renewDenyAfterMs ?? RENEW_DENY_AFTER_MS) })
+    }
+  }
+
+  /** The due ones no session of their device is on go to the relay, which drops every socket a denied ticket admitted. */
+  #denySuperseded(nowMs: number): void {
+    const added: DenyRow[] = []
+    for (const [ticketId, { deviceId, exp, dueMs }] of this.#denyDue) {
+      if (nowMs < dueMs || [...(this.#mem.get(deviceId)?.sessions ?? [])].some((s) => s.ticketId === ticketId)) continue
+      this.#denyDue.delete(ticketId)
+      if (this.#addDeny(ticketId, exp)) added.push({ ticketId, exp })
+    }
+    if (added.length) this.#sendDeny(added)
+  }
+
+  /**
+   * Room of the list already promised, read from the devices (so a restart counts the same): what is due, every live ticket
+   * but the newest of each device (its use denies the others), and the renewals in flight. The newest one is only ever
+   * denied by a revocation, whose reserve it is.
+   */
+  #denyPromised(): number {
+    const nowS = Math.floor(this.#d.now() / 1000)
+    let n = 0
+    for (const id of this.#denyDue.keys()) if (!this.#deny.has(id)) n++
+    for (const dv of this.#devices.values()) if (dv.state !== 'revoked') n += Math.max(0, dv.tickets.filter((t) => ticketAlive(t, nowS)).length - 1)
+    for (const m of this.#mem.values()) if (m.renewing) n++
+    return n
+  }
+
+  /** `n` more entries fit in the relay's list leaving `reserve` free (what renewals promised already counts). */
   #denyRoom(n: number, reserve: number): boolean {
     this.#pruneDeny()
-    return this.#deny.size + this.#denyPending + n <= DENY_MAX - reserve
+    return this.#deny.size + this.#denyPromised() + n <= DENY_MAX - reserve
   }
 
   /**

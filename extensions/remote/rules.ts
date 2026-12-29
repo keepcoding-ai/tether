@@ -3,7 +3,7 @@
 import { relayUrlAllowed } from '../../src/remote/aud.ts'
 import { PERSON_TAB_SCOPE, SCOPE_FAMILIES, type ScopeFamily } from '../../src/remote/scopes.ts'
 import { waysOf, type Way } from '../../src/remote/ways.ts'
-import { LIVE_DOING, usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PortalDevice, type PushSubRow, type TicketRow } from '../../src/remoted/ipc.ts'
+import { issueTicket, LIVE_DOING, revokedTickets, supersededAfterRenewal, usableCredential, type CredentialRow, type DenyRow, type LiveDevice, type PortalDevice, type PushSubRow, type TicketRow } from '../../src/remoted/ipc.ts'
 
 export const EXT_ID = 'remote'
 
@@ -58,10 +58,10 @@ export interface DeviceEntry {
   revokedAt?: string
   lastSeenAt?: string
   maxVerUsed: number
-  /** The live admission tickets (one, plus a renewal's predecessor until its deny is due). */
+  /** The live admission tickets in order of issue: the one in use, then the ones issued after it and not used yet. */
   tickets: TicketRow[]
   usedKeyIds: string[]
-  /** Tickets superseded by a renewal: denied at the relay until they expire. */
+  /** Tickets superseded by the use of a newer one: denied at the relay until they expire. */
   denied: DenyRow[]
   /** The presence credential (WebAuthn), registered once, in the pairing session. Absent: the device only reads. */
   credential?: CredentialRow
@@ -244,34 +244,32 @@ export function denyList(devices: readonly DeviceEntry[], nowS: number): DenyRow
   const out = new Map<string, number>()
   const add = (ticketId: string, exp: number): void => { if (exp + 300 >= nowS) out.set(ticketId, Math.max(exp, out.get(ticketId) ?? 0)) }
   for (const d of devices) {
-    if (d.state === 'revoked') for (const t of d.tickets) add(t.ticketId, t.exp)
-    for (const t of d.denied) add(t.ticketId, t.exp)
+    for (const t of d.state === 'revoked' ? revokedTickets(d) : d.denied) add(t.ticketId, t.exp)
   }
   return [...out].map(([ticketId, exp]) => ({ ticketId, exp }))
 }
 
-/** Drops what no longer matters: a revoked device whose tickets all expired, and expired superseded tickets. */
+/** Drops what no longer matters: a revoked device whose tickets, the denied ones included, all expired, and expired superseded tickets. */
 export function pruneRegistry(devices: readonly DeviceEntry[], nowS: number): DeviceEntry[] {
   const out: DeviceEntry[] = []
   for (const d of devices) {
     const denied = d.denied.filter((t) => t.exp + 300 >= nowS)
-    if (d.state === 'revoked' && d.tickets.every((t) => t.exp + 300 < nowS)) continue
+    if (d.state === 'revoked' && denied.length === 0 && d.tickets.every((t) => t.exp + 300 < nowS)) continue
     out.push(denied.length === d.denied.length ? d : { ...d, denied })
   }
   return out
 }
 
 /**
- * A renewal written to the registry (the portal already checked its rhythm): the live tickets become denied, the new one is
- * the only live ticket. Bounded twice, so devices.json never grows because of one device: expired denied tickets go, and a
- * renewal that would leave more than `deniedMax` alive is refused; the past keys keep the newest `keyIdsMax`.
+ * A renewal written to the registry (the portal already checked its rhythm): the new ticket goes after the live ones, which
+ * stay until it is used (ipc.ts useTicket). Bounded twice, so devices.json never grows because of one device: expired tickets
+ * go, and a renewal that would leave more than `deniedMax` alive, denied or to be denied by the use of the new one, is
+ * refused; the past keys keep the newest `keyIdsMax`.
  */
 export function renewDevice(d: DeviceEntry, ticket: TicketRow, nowS: number, deniedMax: number, keyIdsMax: number): void {
   if (d.usedKeyIds.includes(ticket.keyId)) throw new Error('admission key already used')
-  const denied = [...d.denied, ...d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp }))].filter((t) => t.exp + 300 >= nowS)
-  if (denied.length > deniedMax) throw new Error('too many superseded tickets')
-  d.denied = denied
-  d.tickets = [ticket]
+  if (supersededAfterRenewal(d, nowS) > deniedMax) throw new Error('too many superseded tickets')
+  issueTicket(d, ticket, nowS)
   d.usedKeyIds = [...d.usedKeyIds, ticket.keyId].slice(-keyIdsMax)
 }
 

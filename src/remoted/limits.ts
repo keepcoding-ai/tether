@@ -62,16 +62,17 @@ export interface Limits {
   strikesMax: number
   /**
    * admit.renew is exempt from proof (a device without a credential must keep its admission), never from a ceiling: each
-   * accepted renewal writes the registry and adds a deny entry at the relay for 30 days. At most one per device in this
-   * long. Kept in the portal's memory; across a restart the ticket's own age (below) still holds, it is on disk.
+   * accepted renewal writes the registry and, once a newer ticket is used, adds a deny entry at the relay for 30 days. At
+   * most one per device in this long, counted from the last ticket a renewal issued, used or not: it is on disk.
    */
   renewMinGapS: number
-  /** A renewal is accepted only once the device's live ticket lived this long: half of ADMIT_TTL. */
+  /** A renewal is accepted only once the ticket in use lived this long (half of ADMIT_TTL): an unused one never makes a repeat wait. */
   renewMinAgeS: number
   /**
-   * Superseded tickets of one device still alive (denied until their exp), in the registry and in the relay's list. With
-   * the two rules above a device reaches at most 30 d / 20 h = 36; a person's device, renewing past half its ticket, holds
-   * one or two. A renewal that would pass the ceiling is refused: the list never grows because of one device.
+   * Tickets of one device still alive that are denied, or will be when its newest one is used, in the registry and in the
+   * relay's list. With the two rules above a device reaches at most 30 d / 20 h = 36; a person's device, renewing past half
+   * its ticket, holds one or two, and one more for each answer it lost. A renewal that would pass the ceiling is refused:
+   * the list never grows because of one device.
    */
   deniedPerDevice: number
   /** keyIds of past admission keys kept per device (E-2), as the registry keeps them. */
