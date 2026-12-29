@@ -48,7 +48,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 interface Act { label: string; run(): void }
 interface Cover {
-  kind: 'connecting' | 'waiting' | 'locked' | 'proof' | 'offline' | 'outdated' | 'hard' | 'idle' | 'elsewhere' | 'unsupported'
+  kind: 'connecting' | 'waiting' | 'locked' | 'proof' | 'offline' | 'outdated' | 'hard' | 'elsewhere' | 'unsupported'
   title: string
   text?: string
   act?: Act
@@ -330,7 +330,8 @@ async function ended(e: Ended): Promise<void> {
   screen?.down('A conexão com a sua casa caiu.')
   // A question of the session that went: the screen under it says there is no connection.
   if (dropAsk) draw(undefined)
-  if (e.by === 'peer' && code === CLOSE.idle) { draw({ kind: 'idle', title: 'A sessão fechou por falta de uso', act: { label: 'Voltar', run: retryNow } }); return }
+  // The house lets go of a session with no request for a while: in sight it comes back by itself, hidden when the page is shown again.
+  if (e.by === 'peer' && code === CLOSE.idle && document.visibilityState === 'visible') { attempt = 0; retryNow(); return }
   if (code === CLOSE.rekey) { void dial(); return }
   retryLater()
 }
