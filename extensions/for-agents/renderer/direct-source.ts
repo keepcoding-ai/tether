@@ -24,6 +24,8 @@ export const directStats = { pagesRead: 0, opens: 0, closes: 0 }
 export const directChannelId = (slot: string): string => `direct:${slot}`
 
 export interface DirectDeps {
+  /** Opening this one made the house let another go: that one hears nothing more until it is opened again. */
+  released?(slot: string): void
   /** A request of the Direto by its name (DIRECT_REQ), answered as the daemon answers it. */
   request<T>(name: string, args: Record<string, unknown>): Promise<T>
   /** The agent's name now. */
@@ -172,7 +174,8 @@ export function directSource(slot: string, deps: DirectDeps): DirectSource {
   }
   const open = async (): Promise<{ degraded?: boolean }> => {
     directStats.opens++
-    const o = await deps.request<{ degraded?: boolean }>(DIRECT_REQ.open, { slot })
+    const o = await deps.request<{ degraded?: boolean; released?: unknown }>(DIRECT_REQ.open, { slot })
+    if (typeof o?.released === 'string') deps.released?.(o.released)
     opened = true
     if (closed) { closeNow(); return {} }
     degraded = o?.degraded === true
