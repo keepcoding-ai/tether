@@ -137,6 +137,13 @@ describe('the properties', () => {
       assert.equal(one(el, '.is-pv-all').classList.contains('keeps'), true)
       resize(900)
       assert.deepEqual(cells.map((c) => c.hidden), [false, false, false, false])
+      // 439 of values and gaps: with the chevron of a mouse they fit in 470, with a finger's (44) they do not.
+      resize(470)
+      assert.equal(cells[3]!.hidden, false)
+      Object.assign(one(el, '.is-pb-x'), { offsetWidth: 44 })
+      resize(470)
+      assert.equal(cells[3]!.hidden, true)
+      resize(900)
       assert.equal(one(el, '.is-pv-all').classList.contains('keeps'), false)
     } finally { live.ResizeObserver = had }
   })

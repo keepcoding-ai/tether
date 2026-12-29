@@ -26,6 +26,7 @@ import { channelMenuRows } from './renderer/channel-menu.ts'
 import { openChannelBeside } from './renderer/beside.ts'
 import { issueSearch } from './renderer/search.ts'
 import { chipView } from './renderer/flip-rules.ts'
+import { createFoldMemory } from './renderer/fold-memory.ts'
 import { createPropMemory } from './renderer/prop-memory.ts'
 import { beingIdentity, onDidChangeBeings } from '../for-agents/renderer/owner-name.ts'
 import { agentMark } from './renderer/prop-bar.ts'
@@ -228,6 +229,7 @@ export function activate(ui: TetherUi): Disposable[] {
     agentChanged: onOwnerChange,
     openTag: (tag) => { ui.pads.open(PAD_ID); padLive?.showTag(tag) },
     props: createPropMemory(),
+    folds: createFoldMemory(),
     news,
     channelMarks: channelEmbeds,
     chipChanged: (paneId) => { ui.panes.refreshTab(paneId) },

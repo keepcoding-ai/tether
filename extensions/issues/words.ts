@@ -119,6 +119,12 @@ export const fileKindWord = (name: string): string => FILE_KIND[/\.([^./\\]+)$/.
 export const SECTION_TITLE = { hold: 'O que impede', vision: 'Visão', needs: 'Precisa de você', deliv: 'Entregáveis', plan: 'Plano', yours: 'Suas tarefas', attachments: 'Anexos', workflow: 'Workflow' } as const
 export type SectionKey = 'hold' | 'vision' | 'needs' | 'deliv' | 'plan' | 'yours'
 
+/** What a line says of what waits for the person, and the count of what a folded section leaves unsaid. */
+export const WITH_YOU = 'com você'
+export const andMore = (n: number): string => `e mais ${n}`
+/** A delivered piece in the end of its line, where `deliveryState` would be too long. */
+export const DELIVERED = 'entregue'
+
 // ---- what impedes the issue -------------------------------------------------------------------------------------------
 
 /** The section "O que impede" and what leads to it from the plan: the names of its lines, its buttons and the menu of the deadline. */

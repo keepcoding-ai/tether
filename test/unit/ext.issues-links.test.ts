@@ -1,5 +1,5 @@
-// A question of an issue says everything and its links are links: in the light form and in the full one, in what the open answer field shows
-// above it, and in the box of the pad's list. The rule of what is a link is the app's own (app/shared/linkify.ts); a path, which the app
+// A question of an issue says everything and its links are links: in the light form and in the full one, with the answer field
+// open under them, and in the box of the pad's list. The rule of what is a link is the app's own (app/shared/linkify.ts); a path, which the app
 // makes a link once the disk confirms it, is taken here as confirmed. A click on a link is the link's: nothing opens, folds or scrolls.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -39,26 +39,28 @@ for (const light of [true, false]) {
     test('the title, the detail in a line of its own and then the suggestion, each with its four links', async () => {
       const { row } = await asked(light)
       const parts = row.children.slice(0, 3)
-      assert.deepEqual(parts.map((p) => p.className), ['is-ti', 'is-p is-dt', 'is-p is-sg'])
+      assert.deepEqual(parts.map((p) => p.className), ['is-ih', 'is-p is-dt', 'is-p is-sg'])
       for (const p of parts) assert.deepEqual(linksIn(p), LINKS, p.className)
     })
 
     test('a click on a link opens no field, folds nothing, scrolls nothing and asks the daemon for nothing', async () => {
       const { r, row, id } = await asked(light)
       const shown = r.rows().length
+      const open = r.head(id).getAttribute('aria-expanded')
       const page = Object.assign(r.el, { scrollTop: 40 })
       for (const a of row.querySelectorAll('a')) a.fire('click', { button: 0 })
       assert.ok(r.field(id) === undefined, 'no answer field')
       assert.equal(r.rows().length, shown)
+      assert.equal(r.head(id).getAttribute('aria-expanded'), open)
       assert.equal(page.scrollTop, 40)
       assert.equal(row.scrolled.length, 0)
       assert.deepEqual(r.daemon.calls, [])
     })
 
-    test('what the open field shows above it has the links too, and a click there leaves the field as it was', async () => {
+    test('with the field open the words over it keep their links, and a click there leaves the field as it was', async () => {
       const { r, row, id } = await asked(light)
       row.querySelectorAll('[data-act]').find((b) => b.dataset.act === 'resolve')!.fire('click')
-      const said = r.field(id)!.querySelectorAll('.is-fxp')
+      const said = row.querySelectorAll('.is-p')
       assert.equal(said.length, 2)
       for (const p of said) assert.deepEqual(linksIn(p), LINKS)
       r.push(id, 'rascunho')

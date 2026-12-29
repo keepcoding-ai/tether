@@ -127,7 +127,7 @@ const did = (s: Scene, n = 0): string => s.items.deliverables[n]!.id
 const ask = (s: Scene, question: string, detail?: string): IssueEvent => s.act((d, st) => askQuestion(d, { question, ...(detail ? { detail } : {}) }, st))
 
 describe('the light form', () => {
-  test('a small issue: no heads; a line costs at most 13 nodes, its three signs included, and a deliverable a fixed number more and five per check', async () => {
+  test('a small issue has its heads and counts, in one column; a row costs a bounded number of nodes, its three signs and the "…" of a finger included, and a deliverable a fixed number more and five per check', async () => {
     const scene = new Scene('a\nb')
     scene.act((d, s) => askQuestion(d, { question: 'Qual planta?', detail: 'a de 2024 ou a nova' }, s))
     scene.deliverables({ text: 'Planta lida', description: 'O arquivo da casa', passlist: ['tem escala', 'tem a cozinha'] })
@@ -136,19 +136,22 @@ describe('the light form', () => {
     const r = await setup(scene)
     const snap = r.pane.snapshot()
     assert.equal(snap.light, true)
-    assert.equal((r.pane.element as unknown as FNode).querySelectorAll('.is-sh').length, 0, 'no section heads')
+    const el = r.pane.element as unknown as FNode
+    assert.deepEqual(el.querySelectorAll('.is-sh-t').map((e) => e.textContent), ['Visão', 'Precisa de você', 'Entregáveis', 'Plano', 'Suas tarefas'])
+    assert.equal(el.querySelector('.is-cnt')!.textContent, '1')
+    assert.equal(el.querySelector('.is-secs')!.classList.contains('two'), false)
     assert.deepEqual(r.rows().map((e) => e.dataset.id), [qid(scene), did(scene), yid(scene)])
     const costs = r.rows().map((e) => nodeCount(e))
     console.log(`  nodes per item (light form): ${costs.join(', ')}`)
-    for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 13, `${c} nodes`)
-    assert.ok(costs[1]! <= 24 + 5 * 2, `${costs[1]} nodes`)
+    for (const c of [costs[0]!, costs[2]!]) assert.ok(c <= 27 + 3, `${c} nodes`)
+    assert.ok(costs[1]! <= 45 + 3 + 6 * 2, `${costs[1]} nodes`)
     // What waits for the person is first, in full text.
     assert.match(r.row(qid(scene)).textContent, /Qual planta\?/)
     assert.match(r.row(did(scene)).textContent, /O arquivo da casa.*Passlist 2 de 2.*tem escala.*tem a cozinha/)
-    assert.equal(r.row(did(scene)).querySelector('.is-dbar'), null, 'the count alone')
+    assert.ok(r.row(did(scene)).querySelector('.is-dbar'), 'the bar too')
   })
 
-  test('more than five things bring the heads, in place: the rows stay the same elements', async () => {
+  test('more than five things bring the second column, in place: the rows stay the same elements', async () => {
     const scene = new Scene('a')
     ask(scene, 'Qual planta?')
     const r = await setup(scene)
@@ -200,13 +203,13 @@ describe('an event repaints only its row, in place', () => {
     assert.deepEqual(r.linkified.slice(painted), ['a última: Primeira?', 'a nova'], 'only the folded line was painted')
   })
 
-  test('the list has one listener per kind and no row has any; every row says which item it is', async () => {
+  test('the list has one listener per kind (keydown has the arrows of line-keys.ts too) and no row has any; every row says which item it is', async () => {
     const scene = new Scene('a')
     ask(scene, 'Qual?')
     for (let i = 1; i <= 6; i++) scene.item({ add: { section: 'yours', text: `item ${i}` } })
     const r = await setup(scene)
     const list = (r.pane.element as unknown as FNode).querySelector('.is-secs')!
-    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 1, input: 1, auxclick: 1, focusin: 1, animationend: 1 })
+    assert.deepEqual(list.listening, { click: 1, contextmenu: 1, keydown: 2, input: 1, auxclick: 1, focusin: 1, animationend: 1 })
     for (const row of r.rows()) { assert.deepEqual(row.listening, {}); assert.deepEqual(row.querySelector('.is-lk')!.listening, {}); assert.ok(row.dataset.id) }
     r.row(yid(scene, 1)).querySelector('.is-lk')!.fire('click')
     assert.deepEqual(r.copied, [{ issue: ISSUE_ID, item: yid(scene, 1) }])
@@ -297,7 +300,7 @@ describe('what a deliverable says (sections.ts)', () => {
       assert.equal(r.pane.snapshot().light, light)
       const row = r.row(did(s))
       const topic = (): FNode => row.querySelector('.is-svb')!
-      assert.equal(row.querySelector('.is-dv')!.textContent, `${light ? '' : 'Atende na visão'}2Leio a escalaa obra depende dela`)
+      assert.equal(row.querySelector('.is-dv')!.textContent, `Atende na visão2Leio a escalaa obra depende dela`)
       const before = topic()
       before.focus()
       before.fire('focusin')
@@ -307,7 +310,7 @@ describe('what a deliverable says (sections.ts)', () => {
       assert.equal(topic().tabIndex, 0)
       topic().fire('click')
       assert.ok(r.row('v2').classList.contains('hit'))
-      assert.ok(doc.activeElement === r.row('v2'))
+      assert.ok(doc.activeElement === r.row('v2').querySelector('.is-ih'))
     })
   }
 })
@@ -917,29 +920,25 @@ describe('the mark of a soul and of the person', () => {
 
 describe('the room of the signs and the state word (issues.css)', () => {
   const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  const card = ':is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti'
   const has = (line: string): void => assert.ok(css.includes(line), line)
 
-  test('a waiting card keeps the room by the number of signs on its title only; its other lines take the whole row', () => {
-    has(`.is-it[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 6px); }`)
-    has(`.is-it.has-blk[data-form="full"]${card} { padding-right: calc(var(--is-sw, 58px) + 28px); }`)
-    has('margin: 2px 0 10px 4px; padding: 4px 0 10px 12px;')
-    has('gap: 4px 6px; }')
-    has('.is-pane .is-secs .is-it[data-form="full"][data-st="delivered"] { --is-g: 4px; padding-left: 4px; }')
-    has('.is-sb .is-it.has-blk[data-form="full"] > .is-ti { padding-right: 6px; }')
+  test('the room of the signs is the line\'s alone, wider with the block sign; what is under the line takes the whole row', () => {
+    has('--sg: calc(var(--is-sw, 58px) + 6px);')
+    has('.is-it.has-blk { --sg: calc(var(--is-sw, 58px) + 28px); }')
+    assert.match(css, /^\.is-pane \.is-ih \{[^}]*padding: 4px var\(--sg\) 4px 0;/m)
+    assert.equal(css.split('var(--sg)').length, 2, 'nothing else reads it')
   })
 
-  test('a block adds no room to the whole row of a waiting card; every other row with a block keeps it', () => {
-    const row = '.is-pane .is-it.has-blk:not(:where([data-form="full"]:is([data-st="open"], [data-st="taken"], [data-st="delivered"])))'
-    has(`\n${row} { padding-right: calc(var(--is-sw, 58px) + 28px); }`)
-    has(`  ${row}, .pa-r.has-blk { padding-right: 6px; }`)
-    assert.doesNotMatch(css, /\.is-it\.has-blk \{/)
+  test('below 200px there are no signs and no room for them: the narrow rule of the plan\'s row comes after the one it ties with', () => {
+    has('  .is-sb { --is-sw: 0px; }')
+    has('  .is-sb .is-it.has-blk { --sg: 6px; }')
+    assert.ok(css.indexOf('@container sec (max-width: 199px) { .pa-r.has-blk { padding-right: 6px; } }') > css.indexOf('\n.pa-r.has-blk {'))
   })
 
-  test('below 200px a row with the block sign drops the room: the rule comes after the ones it ties with', () => {
-    const narrow = css.indexOf('@container sec (max-width: 199px) {\n  .is-pane .is-it.has-blk')
-    assert.ok(narrow > css.indexOf('\n.is-pane .is-it.has-blk:not('), 'after the row')
-    assert.ok(narrow > css.indexOf('\n.pa-r.has-blk {'), 'after the plan row')
+  test('folding hides what is under the line and takes nothing out; the line, the signs, the box and a refusal stay', () => {
+    has('.is-pane .is-it.shut > :not(.is-ih, .is-ia, .is-chk, .is-ne)')
+    has('.is-pane .is-hb.shut > .is-hq > :not(.is-ih, .is-it, .is-ia, .is-ne) { display: none; }')
+    has('.is-dp.shut > :not(.is-dph) { display: none; }')
   })
 
   test('below 300px a milestone with the block sign puts count and state under the title; no other row changes', () => {
@@ -954,19 +953,16 @@ describe('the room of the signs and the state word (issues.css)', () => {
 
   test('no rule of the open block draws a line at its side', () => {
     const rules = [...css.matchAll(/^[^\n{]*\.is-blk(?![-\w])[^\n{]*\{[^}]*\}/gm)].map((m) => m[0])
-    assert.ok(rules.length >= 5)
+    assert.ok(rules.length >= 3)
     for (const r of rules) assert.doesNotMatch(r, /border-left/)
   })
 
-  test('the state word is at the right of the title at every width; only a section under 260px puts it below', () => {
-    has('.is-it[data-w] { display: grid; grid-template-columns: minmax(8ch, 1fr) auto;')
-    has('.is-it[data-w] > .is-w { grid-area: 1 / 2; }')
-    has('@container sec (max-width: 259px) { .is-it[data-w] > .is-w { grid-area: auto / 1; justify-self: start; } }')
-    const narrow = css.slice(css.indexOf('@container pane (max-width: 470px) {\n  .is-t '))
-    assert.doesNotMatch(narrow.slice(0, narrow.indexOf('\n}')), /\.is-w\b/)
+  test('the end of the line is at the right of the title at every width; only a section under 260px puts it below', () => {
+    assert.match(css, /^\.is-ie \{ flex: none;[^}]*white-space: nowrap;/m)
+    has('@container sec (max-width: 259px) {\n  .is-pane .is-ih { flex-wrap: wrap; }\n  .is-ie { flex: 1 0 100%;')
   })
 
-  test('the row with a word is marked, in the full and in the light form', async () => {
+  test('the state word is at the end of the line, in the full and in the light form', async () => {
     for (const extra of [0, 1]) {
       const scene = new Scene(extra ? 'M\n  a\n  b\n  c\n  d' : 'a')
       if (extra) for (const t of ['um', 'dois', 'tres', 'quatro', 'cinco']) scene.item({ add: { section: 'yours', text: t } })
@@ -974,7 +970,7 @@ describe('the room of the signs and the state word (issues.css)', () => {
       const r = await setup(scene, { opened: [] })
       const row = r.pane.element as unknown as FNode
       const word = row.querySelector('.is-w')!
-      assert.equal(word.parent!.dataset.w, '')
+      assert.deepEqual([word.textContent, word.parent!.className], ['a fazer', 'is-ie'])
     }
   })
 })

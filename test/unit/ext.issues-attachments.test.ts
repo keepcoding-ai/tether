@@ -371,6 +371,57 @@ describe('the mark and the block of an attachment on its row', () => {
     assert.equal(t.sign('a.md') === null, true, 'the block was taken out: so is the sign')
   })
 
+  test('the chevron opens the text and the name opens the file; without a block it is no button; it follows the sign, the menu and the item', async () => {
+    const t = withBlocks([blocked(att('a.md', 3)), att('b.md', 2)], { 'file:a.md': 'corpo' })
+    const cell = (n: string): FNode => t.row(n).children[0]!
+    assert.deepEqual([cell('a.md').tag, cell('b.md').tag, cell('b.md').querySelectorAll('.is-car').length], ['button', 'span', 0])
+    assert.ok(['a.md', 'b.md'].every((n) => cell(n).className === 'is-atc' && 'line' in cell(n).dataset))
+    assert.deepEqual([cell('a.md').getAttribute('aria-label'), cell('a.md').getAttribute('aria-expanded')], ['Trecho de a.md', 'false'])
+    cell('a.md').fire('click', mouse()); await flush()
+    assert.deepEqual([t.order(), cell('a.md').getAttribute('aria-expanded'), t.sign('a.md')!.getAttribute('aria-expanded'), t.opened.length], [['a.md', '[a.md]', 'b.md'], 'true', 'true', 0])
+    t.sign('a.md')!.fire('click', mouse()); await flush()
+    assert.deepEqual([t.order(), cell('a.md').getAttribute('aria-expanded')], [['a.md', 'b.md'], 'false'])
+    t.arrive([att('a.md', 3), blocked(att('b.md', 2))])
+    assert.deepEqual([cell('a.md').tag, cell('b.md').tag], ['span', 'button'])
+  })
+
+  test('closing by the chevron saves what is being written; what is refused stays open with its text', async () => {
+    const t = withBlocks([blocked(att('a.md', 3))], { 'file:a.md': 'corpo' })
+    const press = async (): Promise<void> => { t.row('a.md').children[0]!.fire('click', mouse()); await flush(); await flush() }
+    const open = (): string | null => t.row('a.md').children[0]!.getAttribute('aria-expanded')
+    await t.write('a.md', 'meu')
+    t.st.refuse = true
+    await press()
+    assert.deepEqual([open(), t.blk('a.md') !== undefined, t.editors[0]!.live, t.editors[0]!.text], ['true', true, true, 'meu'])
+    t.st.refuse = false
+    await press()
+    assert.deepEqual([open(), t.blk('a.md') === undefined, t.st.saves], ['false', true, ['file:a.md=meu']])
+  })
+
+  test('all at once: each text comes when its row is seen, and folding closes them; the folded section says the names', async () => {
+    const eyes: { tell: (e: object[]) => void; rows: Set<unknown> }[] = []
+    const had = (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver
+    after(() => { Object.assign(globalThis, { IntersectionObserver: had }) })
+    Object.assign(globalThis, { IntersectionObserver: class {
+      readonly me: (typeof eyes)[number]
+      constructor(tell: (e: object[]) => void) { this.me = { tell, rows: new Set() }; eyes.push(this.me) }
+      observe(e: unknown): void { this.me.rows.add(e) }
+      unobserve(e: unknown): void { this.me.rows.delete(e) }
+      disconnect(): void { this.me.rows.clear() }
+    } })
+    const t = withBlocks([blocked(att('a.md', 3)), blocked(att('b.md', 2)), att('c.md', 1)], { 'file:a.md': 'A', 'file:b.md': 'B' })
+    const all = t.el.querySelector('.is-all')!
+    assert.deepEqual([t.sec.hasFolds(), t.sec.anyOpen(), all.title], [true, false, 'Expandir tudo em Anexos'])
+    all.fire('click', mouse())
+    assert.deepEqual([t.sec.anyOpen(), t.blocks.open, all.title], [true, [], 'Recolher tudo em Anexos'])
+    eyes.at(-1)!.tell([{ isIntersecting: true, target: t.row('b.md') }]); await flush()
+    assert.deepEqual(t.order(), ['a.md', 'b.md', '[b.md]', 'c.md'])
+    all.fire('click', mouse()); await flush()
+    assert.deepEqual([t.sec.anyOpen(), t.blocks.open, eyes.at(-1)!.rows.size], [false, [], 0])
+    t.fold()
+    assert.deepEqual([t.el.querySelector('.is-sl')!.hidden, t.el.querySelector('.is-sl')!.textContent, all.disabled], [false, 'a.md, b.md, c.md', true])
+  })
+
   test('the sign slot is the strip\'s first place on every row: with a block the sign fills it, without one the row has no sign and no has-blk, so the css keeps the slot', () => {
     const t = withBlocks([blocked(att('a.md', 3)), att('b.md', 2)])
     const strip = (n: string): FNode => t.row(n).children[t.row(n).children.length - 1]!

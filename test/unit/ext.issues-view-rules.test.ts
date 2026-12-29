@@ -4,7 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askQuestion, DELIVERABLE_STATE_NAME } from '../../extensions/issues/item-rules.ts'
 import {
-  firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, passlistOf, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
+  firstWaiting, formOf, headerOf, heldRow, isLongAnswer, LIGHT_MAX_ATTACHMENTS, passlistOf, takenOf, withHeld, valuesThatFit, questionRow, isLight, layoutOf, plural, propsOf, rowOf, suggestionText, tabCount, whenText, DELIVERABLE_STATE_NAME as VIEW_DELIVERABLE, STAGE_NAME,
 } from '../../extensions/issues/renderer/view-rules.ts'
 import type { IssueDocument } from '../../extensions/issues/schema.ts'
 import { ANA, PERSON, Scene } from './issues-screen-fixture.ts'
@@ -174,13 +174,15 @@ describe('layoutOf: sections, order, emptiness', () => {
     assert.deepEqual(layoutOf(scene.document()).sections.map((s) => s.title), ['Precisa de você', 'Entregáveis', 'Plano', 'Suas tarefas'])
   })
 
-  test('the light form brings the same sections without counts, summaries or asides', () => {
+  test('the light form brings the same sections, with their counts and summaries', () => {
     const scene = new Scene('a\nb')
     scene.ask('Qual?')
     scene.deliverables({ text: 'planta' })
     const light = layoutOf(scene.document())
     assert.equal(light.light, true)
-    for (const s of light.sections) { assert.equal(s.count, undefined); assert.equal(s.summary, undefined); assert.equal(s.aside, undefined) }
+    assert.equal(light.sections[0]!.count, 1)
+    assert.ok(light.sections[1]!.summary)
+    assert.ok(light.sections[2]!.summary)
     scene.ask('Outra?')
     const full = layoutOf(scene.document())
     assert.equal(full.light, false)
@@ -354,7 +356,7 @@ describe('rows', () => {
     scene.ask('Qual escala?')
     let row = rowOf(scene.document(), 'q2')!
     assert.equal(row.kind, 'question')
-    if (row.kind === 'question') { assert.equal(row.open, true); assert.deepEqual(row.acts, [{ id: 'resolve', label: 'Resolver' }]) }
+    if (row.kind === 'question') { assert.equal(row.open, true); assert.deepEqual(row.acts, [{ id: 'resolve', label: 'Resolver' }, { id: 'talk', label: 'Conversar' }]) }
     scene.resolve('q2', '1:50')
     row = rowOf(scene.document(), 'q2')!
     if (row.kind === 'question') { assert.equal(row.open, false); assert.equal(row.answer, '1:50'); assert.deepEqual(row.acts, []) }
@@ -560,6 +562,12 @@ describe('propsOf and the words', () => {
     const scene = new Scene('a')
     scene.set({ tags: ['obra', 'planta'] })
     assert.deepEqual(propsOf(scene.document().summary).find((p) => p.key === 'tags')!.value, { kind: 'tags', tags: ['obra', 'planta'] })
+  })
+
+  test('a suggestion is labelled once, however whoever asked wrote it', () => {
+    assert.equal(suggestionText('pode, com confirmação'), 'Sugestão: pode, com confirmação')
+    for (const own of ['Sugestão: pode', 'sugestão: pode', 'SUGESTÃO : pode']) assert.equal(suggestionText(own), own)
+    assert.equal(suggestionText('Sugestão do time: pode'), 'Sugestão: Sugestão do time: pode', 'only the label itself counts')
   })
 
   test('valuesThatFit: whole values, from the last to the first; the "+N" takes its place; the first always stays', () => {

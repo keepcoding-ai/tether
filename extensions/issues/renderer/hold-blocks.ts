@@ -10,8 +10,11 @@ import { IMPEDE, issueNo } from '../words.ts'
 import type { ActMenuEntry } from './acts.ts'
 import { dueChoices, localField, readField, DUE_MAX_DAYS, STOPPED, type HoldBlock, type HoldLine, type HoldView, type Named } from './hold-rows.ts'
 import type { ItemStrips } from './item-strip.ts'
+import { holdKey } from './fold-rules.ts'
+import { LineHead } from './line-head.ts'
 import { ALARM, STATE_ICON, talkMark } from './marks.ts'
 import { place } from './sections.ts'
+import { dueEnd } from './view-rules.ts'
 
 /** What the blocks ask of the tab. */
 export interface HoldPort {
@@ -41,7 +44,8 @@ interface Block {
   el: HTMLElement
   bar: HTMLElement
   late?: { el: HTMLElement; sig: string }
-  title: HTMLElement
+  /** Its line when no question is drawn in it: the question's own row has one. */
+  head: LineHead
   text: HTMLElement
   strip?: HTMLElement
   sig: string
@@ -79,11 +83,11 @@ export class HoldBlocks {
 
   constructor(options: HoldBlocksOptions) { this.o = options }
 
-  /** The blocks of this view, in order. `row`: the list's row of a question. */
-  update(view: HoldView, row: (question: string) => HTMLElement | undefined): HTMLElement[] {
+  /** The blocks of this view, in order. `row`: the list's row of a question; `shut`: whether a block is folded. Folding only hides: what is written in it stays. */
+  update(view: HoldView, row: (question: string) => HTMLElement | undefined, shut: (b: HoldBlock) => boolean): HTMLElement[] {
     const keep = new Set(view.blocks.map((b) => b.key))
     for (const key of [...this.blocks.keys()]) if (!keep.has(key)) this.blocks.delete(key)
-    return view.blocks.map((v) => this.draw(v, v.question === undefined ? undefined : row(v.question)))
+    return view.blocks.map((v) => this.draw(v, v.question === undefined ? undefined : row(v.question), shut(v)))
   }
 
   element(key: string): HTMLElement | undefined { return this.blocks.get(key)?.el }
@@ -102,7 +106,7 @@ export class HoldBlocks {
     this.hit = key
     b.el.classList.add('hit')
     b.el.scrollIntoView({ block: 'nearest' })
-    b.el.focus({ preventScroll: true })
+    b.el.querySelector<HTMLElement>('.is-ih')?.focus({ preventScroll: true })
   }
 
   clear(): void { this.blocks.clear(); this.hit = undefined }
@@ -110,15 +114,18 @@ export class HoldBlocks {
 
   // ---- drawing -----------------------------------------------------------------------------
 
-  private draw(v: HoldBlock, row: HTMLElement | undefined): HTMLElement {
+  private draw(v: HoldBlock, row: HTMLElement | undefined, shut: boolean): HTMLElement {
     let b = this.blocks.get(v.key)
     if (!b) {
       const dl = make('dl', 'is-hd'), bar = make('div', 'is-hq')
       const el = make('div', 'is-hb', bar)
       el.dataset.hold = v.key
-      el.tabIndex = -1
       el.setAttribute('role', 'group')
-      b = { el, bar, title: make('b', 'is-ti'), text: make('p', 'is-p'), sig: '', dl, lines: new Map(), view: v, busy: false, refusal: '' }
+      const head = new LineHead()
+      head.folds(holdKey({ key: v.key }), el)
+      head.mark.append(STATE_ICON.blocked())
+      head.el.tabIndex = 0
+      b = { el, bar, head, text: make('p', 'is-p'), sig: '', dl, lines: new Map(), view: v, busy: false, refusal: '' }
       this.blocks.set(v.key, b)
     }
     b.view = v
@@ -126,11 +133,16 @@ export class HoldBlocks {
     const label = `${v.title}${v.step === undefined ? '' : `, ${v.lines.find((l) => l.key === 'step')?.label.toLowerCase() ?? ''}`}`
     if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label)
     bar.classList.toggle('you', v.mine)
+    el.classList.toggle('shut', shut)
+    b.head.mark.className = v.mine ? 'is-im you' : 'is-im blocked'
+    const due = shut ? dueEnd(v) : undefined
+    b.head.paint(shut, v.title)
+    b.head.paintEnd(due ? { due } : {})
 
     const sig = JSON.stringify([v.title, v.text])
     if (b.sig !== sig) {
       b.sig = sig
-      b.title.replaceChildren(this.o.linkify(v.title))
+      b.head.title.replaceChildren(this.o.linkify(v.title))
       b.text.replaceChildren(this.o.linkify(v.text ?? ''))
     }
     if (v.step !== undefined && !row) {
@@ -138,7 +150,7 @@ export class HoldBlocks {
     } else delete b.strip
     this.drawLines(b)
     // The question says its own title and text; a reason that is not the question's comes under it.
-    place(bar, [...(b.strip ? [b.strip] : []), row ?? b.title, ...(v.text ? [b.text] : []), b.dl])
+    place(bar, [row ?? b.head.el, ...(b.strip ? [b.strip] : []), ...(v.text ? [b.text] : []), b.dl])
     place(el, [...this.lateOf(b), bar])
     return el
   }

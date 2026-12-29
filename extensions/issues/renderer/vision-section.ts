@@ -2,13 +2,16 @@
 // its text says. The pencil puts its writing there instead (vision-edit.ts), and an issue with no vision has a line that offers to write
 // it or to ask the owner for a draft. A change an agent made is told over the reading (vision-change-view.ts). The list
 // (sections.ts) holds it: it draws it inside its own steady(), counts its topics among the rows (focus, links, the signs of an item)
-// and hands it the presses. This file makes the elements and touches only what changed: a topic keeps its element while its id is
-// there, and opening one redoes that topic alone.
+// and hands it the presses and the topics that are open. This file makes the elements and touches only what changed: a topic keeps its
+// element while its id is there, and opening one redoes that topic alone.
 import { icon } from '../../../app/renderer/icons.ts'
 import type { PlanView } from '../plan-walk.ts'
 import type { Deliverable, IssueDocument } from '../schema.ts'
 import { SECTION_TITLE, VISION_ACT, VISION_CHANGE, VISION_STATE } from '../words.ts'
+import { allButton } from './fold-parts.ts'
+import { itemKey } from './fold-rules.ts'
 import type { ItemStrips } from './item-strip.ts'
+import { LineHead, lineNodes } from './line-head.ts'
 import { LongAnswers } from './long-answer.ts'
 import { packageMark, STATE_ICON } from './marks.ts'
 import { deliverableState, nameOf } from './view-rules.ts'
@@ -38,16 +41,12 @@ export interface VisionPorts {
   askDraft(at: HTMLElement): void
 }
 
-/** What the list knows of the issue's form. */
-export interface VisionForm { /** The small issue, with no heads. */ light: boolean }
-
 /** A topic in the page, as the list keeps its rows. */
-export interface VisionRow { id: string; el: HTMLElement; strip: HTMLElement; sig: string }
-interface Topic extends VisionRow { li: HTMLElement; num: HTMLElement; text: HTMLElement; toggle: HTMLButtonElement; list?: HTMLElement | undefined; textShown?: string }
+export interface VisionRow { id: string; el: HTMLElement; head: LineHead; strip: HTMLElement; sig: string }
+interface Topic extends VisionRow { li: HTMLElement; num: HTMLElement; text: HTMLElement; list?: HTMLElement | undefined; textShown?: string }
 
 /** The key of the rest of the text in the folding of long texts. */
 const REST = 'vision-rest'
-const EMPTY_TOPIC = 'Nenhuma entrega cuida deste tópico por enquanto.'
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, ...children: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag)
@@ -83,7 +82,9 @@ export class VisionSection {
   private readonly head = button('is-sh')
   private readonly who = make('span', 'is-vwho')
   /** Folded, the phrase alone in one line; pressing it opens the section too. */
-  private readonly line = button('is-v1')
+  private readonly line = button('is-sl')
+  /** Folds or opens every topic: the list paints it. */
+  readonly all = allButton('vision')
   private readonly body = make('div', 'is-sb')
   private readonly phrase = make('p', 'is-vf')
   private readonly list = make('ol', 'is-vts')
@@ -101,9 +102,8 @@ export class VisionSection {
   /** Where the keyboard goes when the list is done drawing. */
   private next: HTMLElement | undefined
   private readonly topics = new Map<string, Topic>()
-  private readonly opened = new Set<string>()
   /** What the section was drawn with. */
-  private drawn: { description: string; deliverables: readonly Deliverable[]; walk: PlanView; shut: boolean; mark: string; summary: string } | undefined
+  private drawn: { description: string; deliverables: readonly Deliverable[]; walk: PlanView; shut: boolean; opened: string; mark: string; summary: string } | undefined
   private headSig = ''
   private whoSig = ''
   private shown: { phrase?: string; line?: string; rest?: string } = {}
@@ -118,6 +118,7 @@ export class VisionSection {
     })
     this.element.dataset.sec = 'vision'
     this.head.dataset.sec = 'vision'
+    this.head.dataset.line = ''
     this.line.dataset.fold = 's:vision'
     this.line.tabIndex = -1
     // Without its marks a list is no list for some screen readers: the role says it again.
@@ -128,7 +129,7 @@ export class VisionSection {
     this.pencil.setAttribute('aria-label', VISION_ACT.edit)
     this.offer.hidden = this.line.hidden = this.phrase.hidden = this.list.hidden = this.rest.hidden = true
     this.body.append(this.change.element, this.phrase, this.list, this.rest, this.offer)
-    this.bar = make('div', 'is-shd', this.head, this.who, this.pencil)
+    this.bar = make('div', 'is-shd', this.head, this.who, this.pencil, this.all)
     this.element.append(this.bar, this.line, this.body)
   }
 
@@ -145,8 +146,8 @@ export class VisionSection {
     return [...(this.phrase.hidden ? [] : [this.phrase]), ...this.order.map((t) => t.li)]
   }
 
-  /** The document as it is now; false: there is nothing to show (no vision, and a closed issue offers no writing). Only what changed is written. */
-  update(doc: IssueDocument, walk: PlanView, shut: boolean, form: VisionForm): boolean {
+  /** The document as it is now, with the topics she has open; false: there is nothing to show (no vision, and a closed issue offers no writing). Only what changed is written. */
+  update(doc: IssueDocument, walk: PlanView, shut: boolean, opened: ReadonlySet<string>): boolean {
     this.shut = shut
     const { vision } = visionOf(doc.description)
     const closed = doc.summary.closedAt !== undefined
@@ -160,11 +161,7 @@ export class VisionSection {
     this.pencil.hidden = writing || closed || !vision
     this.who.hidden = writing || !vision
     const offers = !writing && !vision && !closed
-    const bare = offers && form.light && !shown
-    if (bare) this.bar.remove()
-    else if (this.bar.parentElement !== this.element) this.element.insertBefore(this.bar, this.line)
     this.offer.hidden = !offers
-    this.element.classList.toggle('bare', bare)
     if (this.edit) {
       this.paintHead(shut ? VISION_STATE.open : VISION_STATE.editing, shut)
       this.body.hidden = shut
@@ -175,8 +172,7 @@ export class VisionSection {
     if (!vision) {
       this.clear()
       if (closed && !shown) return false
-      // With no head there is nothing to open it by.
-      this.body.hidden = shut && !bare
+      this.body.hidden = shut
       this.body.classList.add('solo')
       this.paintHead(this.change.on ? VISION_STATE.gone : VISION_STATE.none, shut)
       if (offers) this.paintOffer(doc)
@@ -186,13 +182,13 @@ export class VisionSection {
     this.paintWho(doc)
     const d = this.stale ? undefined : this.drawn
     this.stale = false
-    if (d && d.description === doc.description && d.deliverables === doc.deliverables && d.walk === walk && d.shut === shut && d.mark === this.change.key) {
+    const open = [...opened].join()
+    if (d && d.description === doc.description && d.deliverables === doc.deliverables && d.walk === walk && d.shut === shut && d.opened === open && d.mark === this.change.key) {
       this.paintHead(d.summary, shut)
       return true
     }
-    this.drawn = { description: doc.description, deliverables: doc.deliverables, walk, shut, mark: this.change.key, summary: '' }
-    for (const id of [...this.opened]) if (!vision.topics.some((t) => t.id === id)) this.opened.delete(id)
-    const view = visionView(vision, doc.deliverables, this.opened, (x) => deliverableState(x, walk))
+    this.drawn = { description: doc.description, deliverables: doc.deliverables, walk, shut, opened: open, mark: this.change.key, summary: '' }
+    const view = visionView(vision, doc.deliverables, opened, (x) => deliverableState(x, walk))
     this.drawn.summary = view.summary
     this.paintHead(view.summary, shut)
     this.body.hidden = shut
@@ -216,8 +212,6 @@ export class VisionSection {
     const ask = target.closest('[data-vision]') as HTMLElement | null
     // The conversation may take the place of this view, so it opens before anything is measured.
     if (ask?.dataset.vision === 'ask') { this.p.askDraft(ask); return { el: ask, draw: () => {} } }
-    const topic = target.closest('[data-topic]') as HTMLElement | null
-    if (topic) return { el: topic, draw: () => { this.toggle(topic.dataset.topic!) } }
     const more = target.closest('[data-more]') as HTMLElement | null
     return more?.dataset.more === REST ? { el: more, draw: () => { this.long.toggle(REST) } } : undefined
   }
@@ -254,8 +248,7 @@ export class VisionSection {
 
   /** The drawing is done and the page is held: the keyboard goes where it was asked to, which moves the page only when that is out of sight. */
   arrive(): void {
-    // The small issue with no vision has no title: its line that offers takes the keyboard.
-    const el = (this.next === this.head && !this.element.contains(this.head) ? this.offer.querySelector('[data-vision]') : this.next) as HTMLTextAreaElement | null | undefined
+    const el = this.next as HTMLTextAreaElement | undefined
     this.next = undefined
     if (!el || !this.p.visible()) return
     el.focus({ preventScroll: true })
@@ -302,16 +295,6 @@ export class VisionSection {
     this.line.hidden = this.phrase.hidden = this.list.hidden = this.rest.hidden = true
   }
 
-  private toggle(id: string): void {
-    const d = this.drawn
-    const t = this.topics.get(id)
-    const vision = d && visionOf(d.description).vision
-    if (!d || !t || !vision) return
-    if (!this.opened.delete(id)) this.opened.add(id)
-    const view = visionView(vision, d.deliverables, this.opened, (x) => deliverableState(x, d.walk)).topics.find((x) => x.id === id)
-    if (view) this.fill(t, view)
-  }
-
   // ---- drawing -----------------------------------------------------------------------------
 
   /** The line that offers to write it, with the owner to ask only while that agent runs. */
@@ -334,7 +317,8 @@ export class VisionSection {
     this.line.hidden = !shut || phrase === ''
     if (!shut || this.shown.line === phrase) return
     this.shown.line = phrase
-    this.line.textContent = this.line.title = phrase
+    this.line.title = phrase
+    this.line.replaceChildren(...lineNodes([{ kind: 'text', text: phrase }]))
   }
 
   private paintWho(doc: IssueDocument): void {
@@ -392,14 +376,12 @@ export class VisionSection {
     const strip = this.p.strips.make(v.id)
     const num = make('span', 'is-vn', v.n)
     const text = make('span', 'is-vx')
-    const toggle = button('is-vs')
-    toggle.dataset.topic = v.id
-    toggle.tabIndex = -1
-    const el = make('div', 'is-it', num, text, toggle, strip)
+    const head = new LineHead(text)
+    head.mark.append(num)
+    const el = make('div', 'is-it', head.el, strip)
     el.dataset.id = v.id
     el.dataset.k = 'topic'
-    el.tabIndex = -1
-    const t: Topic = { id: v.id, li: make('li', 'is-vli', el), el, strip, num, text, toggle, sig: '' }
+    const t: Topic = { id: v.id, li: make('li', 'is-vli', el), el, head, strip, num, text, sig: '' }
     this.topics.set(v.id, t)
     return t
   }
@@ -411,17 +393,21 @@ export class VisionSection {
     this.p.strips.update(t.strip, v.id)
     t.num.classList.toggle('no', !v.served)
     if (t.textShown !== v.text) { t.textShown = v.text; t.text.replaceChildren(this.p.linkify(v.text)) }
-    const open = v.open !== undefined
-    t.toggle.replaceChildren(v.count, icon(open ? 'caret-down' : 'caret-right'))
-    t.toggle.setAttribute('aria-expanded', String(open))
-    t.toggle.title = open ? 'Recolher' : v.served ? 'Ver as entregas deste tópico' : 'Ver o que falta neste tópico'
+    t.head.folds(v.served ? itemKey(v.id) : undefined, t.el)
+    const open = v.served ? v.open : undefined
+    t.el.classList.toggle('shut', v.served && !open)
+    t.el.classList.toggle('open', open !== undefined)
+    // Its line is never cut: it has no tip.
+    t.head.paint(!open, '')
+    t.head.paintEnd({ word: { text: v.count } })
     t.list?.remove()
     t.list = undefined
-    if (!v.open) return
-    const list = make('div', 'is-vd', ...(v.open.length > 0 ? v.open.map(delivery) : [make('p', 'is-vd-0', EMPTY_TOPIC)]))
+    if (!open) return
+    const list = make('div', 'is-vd', ...open.map(delivery))
+    for (const b of [...list.children] as HTMLElement[]) b.tabIndex = t.head.el.tabIndex
     list.setAttribute('role', 'group')
     list.setAttribute('aria-label', 'Entregas do tópico')
     t.list = list
-    t.li.append(list)
+    t.el.append(list)
   }
 }

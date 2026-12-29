@@ -150,10 +150,14 @@ describe('item rows on a narrow section', () => {
   })
 
   test('below the threshold the right padding is released, including the block sign extra', () => {
-    const m = /@container sec \(max-width: \d+px\)\s*\{([^@]*?)\n\}/.exec(css)
-    assert.ok(m)
+    const m = new RegExp(`@container sec \\(max-width: ${secBelow('.is-sb .is-ia')}px\\)\\s*\\{([^@]*?)\\n\\}`).exec(css)
+    assert.ok(m, 'the same block that takes the pins away')
     assert.match(m[1]!, /\.is-sb \{ --is-sw: 0px; \}/)
-    assert.match(m[1]!, /\.is-sb \.is-it\.has-blk\[data-form="full"\] > \.is-ti \{ padding-right: 6px; \}/)
+    // The line's padding is one number (`--sg`): the signs' width and 6, and the block sign's 22 more. Both fall to the 6.
+    assert.equal(decl(rule('.is-it, .is-hq'), '--sg'), 'calc(var(--is-sw, 58px) + 6px)')
+    assert.equal(decl(rule('.is-it.has-blk'), '--sg'), 'calc(var(--is-sw, 58px) + 28px)')
+    assert.match(decl(rule('.is-pane .is-ih'), 'padding') ?? '', /^4px var\(--sg\) 4px 0$/)
+    assert.match(m[1]!, /\.is-sb \.is-it\.has-blk \{ --sg: 6px; \}/)
   })
 
   test('the plan state words go before the pins', () => {

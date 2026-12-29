@@ -56,20 +56,26 @@
 .pa-ln b { margin-right: 3px; }
 .pa-ln span { color: var(--fg-dim); }
 
-/* The task: a plain line, one step to the right for each level of parts. */
+/* The task: a plain line, one step to the right for each level of parts. Its chevron, when it has something inside, is in the column of the milestone's. */
 .pa-b { padding: 5px 0 6px; }
 .pa-b.in { animation: pa-in var(--motion-fast) ease-out; }
 @keyframes pa-in { from { opacity: .25; transform: translateY(-3px); } }
 .pa-b > .pa-why { padding: 0 var(--pa-acts) 3px calc(var(--pa-x) + 39px); }
 .pa-t > .pa-main { display: flex; align-items: flex-start; min-height: 24px; padding: 3px 0 3px calc(var(--pa-x) + 16px + 23px * var(--pa-in, 0)); line-height: 1.4; }
+.pa-t > .pa-main { position: relative; }
+.pa-t > .pa-main[data-fold] { cursor: pointer; }
+.pa .pa-t > .pa-main > .pa-car { position: absolute; left: calc(var(--pa-x) + 23px * var(--pa-in, 0)); top: 7.5px; }
 .pa .pa-t .pa-main > .pa-g { margin: 1.5px 8px 0 0; }
 .pa-tx { min-width: 0; overflow-wrap: break-word; }
 .pa-t.pa-done, .pa-t.pa-parked .pa-tx { color: var(--fg-dim); }
 .pa-t.pa-parked .pa-tx { font-style: italic; }
-.pa-tt { cursor: pointer; }
-.pa-tt:hover { text-decoration: underline; }
-.pa-tt .pa-n { margin-left: 6px; }
-.pa .pa-tt .pa-car { display: inline-block; margin-left: 5px; vertical-align: -1px; }
+.pa-t > .pa-main[data-fold]:hover .pa-tt { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
+.pa-tx > .pa-n { margin-left: 6px; }
+/* Closed, one line for the text and one for each thing its parts say. */
+.pa-t.shut .pa-tx { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pa-t.shut .pa-ln { overflow: hidden; text-overflow: ellipsis; }
+.pa-in { padding: 0 8px 7px calc(var(--pa-x) + 39px + 23px * var(--pa-in, 0)); }
+.pa-in > .pa-why { font-size: 12.5px; line-height: 1.5; }
 
 /* Finished neighbours share one line. */
 .pa-f { border-radius: 5px; color: var(--fg-dim); cursor: pointer; }
@@ -83,7 +89,6 @@
 
 /* The light form: the weight of a todo. */
 .pa.light { gap: 0; }
-.pa.light .pa-t > .pa-main { padding-left: 4px; }
 
 /* Where a link arrived. The animation is the clock: at its end the view takes the mark away, so it only stays still with less motion. */
 .pa .pa-r.hit { animation: pa-hit 2.4s ease-out; }
@@ -116,4 +121,20 @@
   .pa-hd { grid-template-columns: auto auto minmax(0, 1fr); }
   .pa-hd > .pa-pr, .pa-hd > .pa-st { grid-column: 3; justify-content: flex-start; padding-left: 0; text-align: left; }
   .pa-hd > .pa-st:empty { display: none; }
+}
+
+/* A finger: the rows are 44px, with the "…" of the item in the place of the signs (issues.css). */
+@media (pointer: coarse) {
+  .pa { --pa-acts: 44px; font-size: 15px; }
+  .pa .ph.pa-car { width: 13px; height: 13px; }
+  .pa-m > .pa-r { padding-top: 0; padding-bottom: 0; }
+  .pa-hd { align-items: center; min-height: 44px; padding-top: 4px; padding-bottom: 4px; box-sizing: border-box; }
+  .pa .pa-hd :is(.pa-car, .pa-g) { margin-top: 0; margin-bottom: 0; }
+  .pa-ti { font-size: 15px; }
+  .pa-t > .pa-main { box-sizing: border-box; min-height: 44px; padding-top: 11px; padding-bottom: 11px; }
+  .pa .pa-t > .pa-main > .pa-car { top: 15px; }
+  .pa .pa-t .pa-main > .pa-g { margin-top: 3px; }
+  .pa .pa-f > .pa-main { min-height: 44px; }
+  .pa-in > .pa-why { font-size: 14px; line-height: 1.45; }
+  .pa button.pa-see { display: inline-flex; align-items: center; min-height: 44px; }
 }
