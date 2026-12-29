@@ -1,8 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerAgentUi } from '../../app/renderer/agent-ui.ts'
-import { identityLabel, identityOf, letterOf } from '../../app/renderer/agent-identity-rules.ts'
+import { identityLabel, identityOf, letterOf, whoIs } from '../../app/renderer/agent-identity-rules.ts'
+import { identityMark, markOf } from '../../app/renderer/agent-identity.ts'
+import { PERSON_SEAT } from '../../src/daemon/users/identity.ts'
+import { FakeElement, page } from './support/channel-dom.ts'
 import { agentHue } from '../../app/shared/agent-color.ts'
+
+Object.assign(globalThis, { document: page })
+Object.assign(page, { createElementNS: (_ns: string, tag: string) => new FakeElement(tag) })
 
 registerAgentUi({ name: 'soul-identity', label: 'Soul', icon: 'soul-mark', keywords: [], argsPlaceholder: '' })
 
@@ -32,4 +38,29 @@ test('an unknown engine keeps its own name and the terminal\'s icon; the letter 
   assert.deepEqual(identityOf({ kind: 'ghost', name: 'x', seed: 'g' }).engine, { icon: 'terminal-window', label: 'ghost' })
   assert.equal(letterOf('😀 festa'), '😀')
   assert.equal(letterOf('   '), '?')
+})
+
+test('who is who: the declared type; without one, a being is a soul, the person is human and the rest are agents', () => {
+  assert.equal(whoIs(PERSON_SEAT), 'human')
+  assert.equal(whoIs('being-ana'), 'soul')
+  assert.equal(whoIs('being-ana', 'agent'), 'agent')
+  assert.equal(whoIs('s1'), 'agent')
+  assert.equal(identityOf({ kind: 'soul-identity', name: 'guia', seed: 's1' }).type, 'agent', 'a pane of the soul CLI is an agent')
+})
+
+test('a soul is read by its name, with no engine', () => {
+  assert.equal(identityLabel(identityOf({ kind: 'soul-identity', name: 'Ana', seed: 'being-ana', emblem })), 'Ana')
+})
+
+test('drawn: an agent has its engine and a square; a soul and the person only a circle, which keeps the crown and the badge', () => {
+  const drawn = (seed: string) => identityMark(identityOf({ kind: 'soul-identity', name: 'Ana', seed }), { compact: true }) as unknown as FakeElement
+  const classes = (el: FakeElement): string[] => el.children.map((c) => c.className)
+  assert.deepEqual(classes(drawn('s1')), ['aid-mark', 'aid-eng'])
+  assert.deepEqual(classes(drawn('being-ana')), ['aid-mark aid-round'])
+  assert.deepEqual(classes(drawn('being-ana').children[0]!), ['aid-letter aid-round'])
+  assert.deepEqual(classes(drawn(PERSON_SEAT).children[0]!), ['aid-person aid-round'])
+  const badge = { kind: 'state', tip: 'livre', tone: 'dim', state: 'idle' } as const
+  const mark = markOf(identityOf({ kind: '', name: 'Ana', seed: 'being-ana' }), { crown: true, badge }) as unknown as FakeElement
+  assert.equal(mark.className, 'aid-mark aid-round crown')
+  assert.deepEqual(classes(mark), ['aid-letter aid-round', 'aid-badge'])
 })

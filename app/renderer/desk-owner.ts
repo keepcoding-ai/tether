@@ -7,8 +7,8 @@ import { identityMark, markOf, rowSeals, agentRowOf, type Identity, type AgentRo
 export interface DeskOwner { identity: Identity; row?: AgentRowInput | undefined }
 
 /** What changes the drawn emblem (the paint key of the pill). */
-export function ownerKey({ identity: { kind, name, mark } }: DeskOwner): string {
-  return JSON.stringify([kind, name, mark])
+export function ownerKey({ identity: { type, kind, name, mark } }: DeskOwner): string {
+  return JSON.stringify([type, kind, name, mark])
 }
 
 /** The emblem with its state badge; `state` absent: no badge (the pill shows a count instead). */

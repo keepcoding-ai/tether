@@ -41,7 +41,7 @@ import { CardStore } from '../users/card.ts'
 import { cardRequests } from '../users/requests.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
 
-/** Where the owner of a pane or a desk is written, and the name of a being that owns (extensions/for-agents/rules.ts OBJECT_KEYS). */
+/** Where the owner of a pane or a desk is written, and the name and type of a being that owns (extensions/for-agents/rules.ts OBJECT_KEYS). */
 const OWNERSHIP = { ext: 'for-agents', key: 'owner', being: 'being' }
 
 export interface DoorHostOptions {
@@ -160,7 +160,7 @@ export class DoorHost implements DoorSeams {
     registry.onDidChange(({ type, being }) => {
       if (type === 'reach') this.mcp.toolsChanged((slotId) => this.isolatedIn(slotId) === being.id)
       if (type === 'reach' || type === 'removed') this.limitsMayChange(true)
-      if (type === 'identity') this.ownerRenamed(being.id)
+      if (type === 'identity') this.ownerIdentified(being.id)
       if (type !== 'removed') return
       this.ask?.forgotten(being.id)
       void this.cards?.drop(being.id)
@@ -168,12 +168,13 @@ export class DoorHost implements DoorSeams {
     })
   }
 
-  /** A being goes by another name: the mark the app names it by, and the panes that say whose limit they have, follow it. */
-  private ownerRenamed(id: string): void {
+  /** A being declares another identity: the mark the app names and draws it by, and the panes that say whose limit they have, follow it. */
+  private ownerIdentified(id: string): void {
     this.reach.outside(() => {
-      const name = this.users.get(id)?.identity.name
+      const who = this.users.get(id)?.identity
       const marks = this.objects.apiFor(OWNERSHIP.ext, this.coreOwn)
-      if (name !== undefined && marks.get('pane', id, OWNERSHIP.being) !== undefined) marks.set('pane', id, OWNERSHIP.being, { name }).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
+      const had = marks.get<{ name?: string; type?: string }>('pane', id, OWNERSHIP.being)
+      if (who && had && (had.name !== who.name || had.type !== who.type)) marks.set('pane', id, OWNERSHIP.being, { name: who.name, type: who.type }).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
       for (const s of this.portRef?.list() ?? []) if (s.limited?.owner === id) this.portRef?.broadcastState(s.slotId)
     })
   }

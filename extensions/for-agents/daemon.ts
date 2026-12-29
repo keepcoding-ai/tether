@@ -82,7 +82,7 @@ export function wire(api: TetherDaemon, opts: { openingClock?: OpeningClock } = 
     ...registerWatch(api, { store, gate, reconciler }),
     ...direct.disposables,
     api.onStarted(() => { reconciler.start().catch((e: unknown) => api.log(`a passada de partida falhou: ${(e as Error).message}`)) }),
-    // The marks written before they followed the being's name.
+    // The marks written before they followed the being's name, or had its type.
     api.onStarted(() => { api.objects.ready.then(() => { for (const [id] of api.objects.entries('pane', OBJECT_KEYS.being)) mark(id) }, () => {}) }),
     toDisposable(() => { reconciler.undo().catch((e: unknown) => api.log(`desfazer a posse falhou: ${(e as Error).message}`)) }),
   ]

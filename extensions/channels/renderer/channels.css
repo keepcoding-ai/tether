@@ -931,7 +931,8 @@ button.ch-opt:hover { background: var(--bg-hover); }
 .ch-ident { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; padding: 2px 6px 2px 3px; margin: -2px 0 -2px 0; border-radius: 6px; }
 .ch-ident-link { cursor: pointer; }
 .ch-ident-link:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent); }
-:is(.ch-em, .aid-letter, .ch-emblem).ch-round { border-radius: 50%; }
+/* The app's circle (styles.css `.aid-round`) over the corners this sheet gives by place, and for the phone, which does not load the app's sheet. */
+:is(.ch-em, .aid-letter, .ch-emblem).aid-round { border-radius: 50%; }
 /* Its padding is given back, so the first icon stays on the line's edge. */
 .ch-who > .ch-ident { padding-right: 4px; margin: -2px -4px -2px -3px; }
 .ch-ident > .ch-author { min-width: 0; }

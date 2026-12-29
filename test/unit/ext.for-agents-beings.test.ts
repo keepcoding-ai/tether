@@ -10,8 +10,9 @@ import { DisposableStore } from '../../app/shared/vscode-lifecycle.ts'
 import { terminalConductor } from '../../extensions/conductor-terminal/conductor.ts'
 import { conductorRegistry } from '../../extensions/for-agents/conductor-api.ts'
 import { wire, type ForAgentsDaemon } from '../../extensions/for-agents/daemon.ts'
-import { ownerName } from '../../extensions/for-agents/daemon/owner.ts'
-import { beingName } from '../../extensions/for-agents/renderer/owner-name.ts'
+import { markBeing as markInRooms } from '../../extensions/channels/daemon/beings.ts'
+import { markBeing, ownerName } from '../../extensions/for-agents/daemon/owner.ts'
+import { beingIdentity, beingName, shareBeings } from '../../extensions/for-agents/renderer/owner-name.ts'
 import type { Frozen, LastAct, Ownership } from '../../extensions/for-agents/rules.ts'
 import { CLOSE_DESK_EVENT, CREATE_AGENT_DESK_EVENT, HIBERNATED_REQUEST, HIBERNATE_EVENT, MOVE_PANE_EVENT, RENAME_DESK_EVENT, SUSPEND_EVENT, type CreateAgentDeskEvent, type RenameDeskEvent } from '../../extensions/for-agents/sleep-names.ts'
 import { ASK_ANSWER_REQUEST } from '../../app/shared/ask-rules.ts'
@@ -191,6 +192,32 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     await call('Ana Maria')
     await until('the mark follows the new name', () => shown() === 'Ana Maria')
     assert.equal(ownerName(door.apiFor('for-agents', own), id), 'Ana Maria')
+  })
+
+  test('the mark has the type the being declares: an old one gains it, a new identity renews it, an equal one writes nothing, and the mark of the rooms is another', async () => {
+    const id = ana.slotId
+    const api = door.apiFor('for-agents', own)
+    const rooms = door.apiFor('channels', own)
+    const declare = (type: 'soul' | 'agent', name: string): Promise<boolean> => door.beings!.registry.setIdentity(id, { type, id: 'aninha', name }, () => false)
+    const mark = (): unknown => api.objects.get('pane', id, 'being')
+    await declare('soul', 'Aninha')
+    await api.objects.set('pane', id, 'being', { name: 'Aninha' })
+    let writes = 0
+    own.add(api.objects.onDidChange((e) => { if (e.key === 'being') writes++ }))
+    await markBeing(api, id)
+    await markBeing(api, id)
+    assert.deepEqual(mark(), { name: 'Aninha', type: 'soul' })
+    assert.equal(writes, 1)
+    await markInRooms(rooms, id, 'Aninha')
+    assert.deepEqual(mark(), { name: 'Aninha', type: 'soul' })
+    await declare('agent', 'Aninha')
+    await until('the mark follows the new type', () => (mark() as { type?: string }).type === 'agent')
+    assert.deepEqual(rooms.objects.get('pane', id, 'being'), { name: 'Aninha' })
+
+    const shared = shareBeings({ objects: api.objects } as unknown as Parameters<typeof shareBeings>[0])
+    assert.deepEqual(beingIdentity(id), { name: 'Aninha', type: 'agent' })
+    for (const d of shared) d.dispose()
+    assert.equal(beingIdentity(id), undefined)
   })
 
   test('for-agents.give by a being, as a command of the app: given as the person gives, signed and told in its name; her own gesture says her; a call that is over gives nothing', async () => {
