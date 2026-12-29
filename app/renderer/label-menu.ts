@@ -8,6 +8,7 @@ import { createOrReuse, deleteQuestion, iconChoices, nameTaken, wearerCount } fr
 import { EMBLEM_ICONS } from './emblem-icons.ts'
 import { buildIconIndex, HUE_LABELS, searchIcons, type IconIndexEntry } from './emblem-rules.ts'
 import { icon, type IconName } from './icons.ts'
+import { hostPopup, type HostedPopup } from './phone-popup.ts'
 import { addSymbols } from './tab-emblems.ts'
 
 export interface LabelHost {
@@ -168,6 +169,8 @@ interface Editor {
   q: HTMLInputElement; grid: HTMLElement; msg: HTMLElement; foot: HTMLElement
 }
 let ed: Editor | undefined
+/** The editor is in the phone's drawer. */
+let hosted: HostedPopup | undefined
 let mode: 'new' | 'manage' = 'new'
 let pane = ''
 let selected = ''
@@ -189,11 +192,21 @@ export function openLabelEditor(paneId: string, wanted: 'new' | 'manage', at: Po
   }
   e.q.value = ''
   render()
-  if (!e.dlg.open) e.dlg.showModal()
+  if (!e.dlg.open) {
+    hosted = hostPopup(e.dlg, { title: e.title.textContent ?? '', key: 'labels', closed: () => { hosted = undefined; e.dlg.removeAttribute('open') } })
+    if (hosted) e.dlg.setAttribute('open', '')
+    else e.dlg.showModal()
+  }
+  if (hosted) return // the drawer has the place, and the keyboard waits for a touch
   const r = e.dlg.getBoundingClientRect()
   e.dlg.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8))}px`
   e.dlg.style.top = `${Math.max(8, Math.min(at.y, window.innerHeight - r.height - 8))}px`
   e.name.focus()
+}
+
+function closeEditor(): void {
+  if (hosted) hosted.close()
+  else ed!.dlg.close()
 }
 
 function load(l: Label): void {
@@ -228,7 +241,7 @@ function build(): Editor {
 
 function wire(e: Editor): void {
   // The dialog has no padding: a click that lands on it, not on its content, is on the backdrop.
-  e.dlg.addEventListener('mousedown', ev => { if (ev.target === e.dlg) e.dlg.close() })
+  e.dlg.addEventListener('mousedown', ev => { if (ev.target === e.dlg && !hosted) e.dlg.close() })
   e.dlg.querySelector('form')!.addEventListener('submit', ev => { ev.preventDefault(); save() })
   e.name.addEventListener('input', () => { draft.name = e.name.value; renderState() })
   e.q.addEventListener('input', renderIcons)
@@ -271,7 +284,7 @@ function wire(e: Editor): void {
   })
   e.foot.addEventListener('click', ev => {
     const a = (ev.target as Element).closest<HTMLElement>('[data-a]')?.dataset.a
-    if (a === 'close') e.dlg.close()
+    if (a === 'close') closeEditor()
     else if (a === 'del') { askingDelete = true; renderState() }
     else if (a === 'keep') { askingDelete = false; renderState() }
     else if (a === 'confirm') remove()
@@ -290,7 +303,7 @@ function save(): void {
     if (!draft.name.trim() || nameTaken(list, draft.name, selected)) return
     host?.saveCatalog(editLabel(list, selected, draft))
   }
-  ed!.dlg.close()
+  closeEditor()
 }
 
 /** Only the catalog changes: a pane's id of a label that is gone is ignored wherever labels are read. */
@@ -298,7 +311,7 @@ function remove(): void {
   host?.saveCatalog(deleteLabel(catalog(), selected))
   askingDelete = false
   const next = catalog()[0]
-  if (!next) { ed!.dlg.close(); return }
+  if (!next) { closeEditor(); return }
   load(next); render()
 }
 

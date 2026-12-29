@@ -41,6 +41,7 @@
 //     ResizeObserver's entries. Clicks are delegated (one listener per list, none per row).
 import type { ContextMenuEntry, PadCrumb } from './ext-api.ts'
 import { icon } from './icons.ts'
+import { hostPopup, type HostedPopup } from './phone-popup.ts'
 import {
   CLEAR, CLEAR_TITLE, CLOSED_NONE, CLOSED_TITLE, closedDetail, closedLead, compareClosed, compareGroups, compareRecords, contextText, requestOwners, rowLetter,
   crumbItem, DEFAULT_SORTS, DEFAULT_WORDS, fadeText, FILTER_LABEL, findSorted, groupRequests, idsByOwner, insertSorted, isFiltering, LIST_EMPTY, LIST_NONE_OPEN,
@@ -1218,6 +1219,8 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
   // ── "Buscar e filtrar…" ──
   let pop: HTMLDivElement | undefined
   let popInput: HTMLInputElement | undefined
+  /** The panel is in the phone's drawer. */
+  let popHosted: HostedPopup | undefined
   const onOutside = (e: PointerEvent): void => { if (pop && !pop.contains(e.target as Node)) closePop() }
   function radio(label: string, on: boolean, pick: () => void): HTMLButtonElement {
     const b = btn('rpad-opt', label)
@@ -1239,6 +1242,7 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     if (kept !== undefined) for (const b of pop.querySelectorAll<HTMLElement>('.rpad-opt')) if (b.textContent === kept) { b.focus({ preventScroll: true }); break }
   }
   function openPop(): void {
+    if (popHosted) return
     if (mode !== 'list') back()
     if (!pop) {
       // A small panel with a text field and the sorts (not a context menu: the core's menu has no field).
@@ -1253,12 +1257,15 @@ export function createResourcePad(opts: ResourcePadOptions): ResourcePad {
     }
     fillPop()
     pop.hidden = false
+    popHosted = hostPopup(pop, { title: FILTER_LABEL, key: 'filter', closed: () => { popHosted = undefined; closePop() } })
+    if (popHosted) return
     document.addEventListener('pointerdown', onOutside, true)
     // The menu that ran this gives the focus back to its opener as it closes: the field takes it after that.
     setTimeout(() => { if (pop && !pop.hidden) popInput!.focus({ preventScroll: true }) }, 0)
   }
   function closePop(): void {
     if (!pop || pop.hidden) return
+    if (popHosted) { popHosted.close(); return }
     pop.hidden = true
     document.removeEventListener('pointerdown', onOutside, true)
     if (pop.contains(document.activeElement)) scroller.focus({ preventScroll: true })

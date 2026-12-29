@@ -10,6 +10,7 @@ import type { PauseBatch } from '../../src/daemon/pause.ts'
 import type { RequestBody } from '../shared/api.ts'
 import { groupId } from '../shared/actions/types.ts'
 import { icon, KIND_ICON, type IconName } from './icons.ts'
+import { hostPopup, type HostedPopup } from './phone-popup.ts'
 import { identityOf, markOf, rowSeals, type ProfileExtensionsOf } from './agent-identity.ts'
 import { stateSeals } from './agent-row-rules.ts'
 import { labelChips } from './label-menu.ts'
@@ -108,10 +109,14 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
   let bulking = false
   let ticker: ReturnType<typeof setInterval> | undefined
 
+  /** The list is in the phone's drawer. */
+  let hosted: HostedPopup | undefined
+
   const isOpen = (): boolean => !list.hidden
 
   function setOpen(open: boolean): void {
     if (open === isOpen()) return
+    if (!open && hosted) { hosted.close(); return }
     list.hidden = !open
     btn.setAttribute('aria-expanded', String(open))
     if (!open) notice = undefined
@@ -119,6 +124,7 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
     if (open && !ticker) ticker = setInterval(refresh, 15_000)
     if (!open && ticker) { clearInterval(ticker); ticker = undefined }
     if (open) {
+      hosted = hostPopup(list, { title: 'Sessões', key: 'sessions', opener: btn, tall: true, closed: () => { hosted = undefined; close() } })
       refresh()
       list.tabIndex = -1
       list.focus({ preventScroll: true })
@@ -506,7 +512,7 @@ export function createSessionsMenu(host: SessionsMenuHost): SessionsMenu {
     isOpen,
     setOpen,
     toggle: () => setOpen(!isOpen()),
-    contains: node => list.contains(node) || btn.contains(node),
+    contains: node => list.contains(node) || btn.contains(node) || (hosted !== undefined && node instanceof Element && node.closest('#phone-drawer') !== null),
     openOnPause: () => {
       setOpen(true)
       list.querySelector<HTMLButtonElement>('#pause-start:not([disabled]), #pause-resume:not([disabled])')?.focus({ preventScroll: true })
