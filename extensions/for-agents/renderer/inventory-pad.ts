@@ -17,6 +17,8 @@ import {
 } from './inventory-rules.ts'
 import { readFacts, type Target } from './menus.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
+import { isBeingId } from '../../../src/being-id.ts'
+import { beingIdentity } from './owner-name.ts'
 
 export const INVENTORY_PAD = 'for-agents.inventory'
 export const INVENTORY_COMMAND = 'for-agents.inventory'
@@ -95,7 +97,8 @@ export function inventoryPad(ui: Ui): IDisposable[] {
       const m = this.model
       const owner = m?.owner
       return [
-        { id: 'for-agents.go-to-owner', icon: 'arrow-square-out', label: owner ? T.goTo(owner.name) : T.goToOwner, pin: 'icon', disabled: !owner, run: () => { if (owner) ui.agents.focus(owner.id) } },
+        // A being has no pane to go to.
+        ...(owner && isBeingId(owner.id) ? [] : [{ id: 'for-agents.go-to-owner', icon: 'arrow-square-out', label: owner ? T.goTo(owner.name) : T.goToOwner, pin: 'icon' as const, disabled: !owner, run: () => { if (owner) ui.agents.focus(owner.id) } }]),
         { id: 'for-agents.all-on', icon: 'arrow-counter-clockwise', label: T.allOn, tip: T.allOnTip, pin: 'primary', disabled: !m || m.writes.length === 0, run: () => this.allOn() },
       ]
     }
@@ -125,10 +128,11 @@ export function inventoryPad(ui: Ui): IDisposable[] {
       }
     }
 
-    /** The pair of an agent the app knows (undefined for an owner with no pane). */
+    /** The mark of a being or the pair of an agent the app knows (undefined for an agent with no pane). */
     private pairOf(id: string, name: string): HTMLElement | undefined {
       const pane = ui.agents.get(id)
-      return pane ? identityMark(identityOf({ kind: pane.kind, name, seed: id, emblem: ui.panes.personEmblem(id) })) : undefined
+      if (!pane && !isBeingId(id)) return undefined
+      return identityMark(identityOf({ kind: pane?.kind ?? 'shell', name, seed: id, emblem: ui.panes.personEmblem(id), type: beingIdentity(id)?.type }))
     }
 
     private sections(m: InventoryModel, facts: InventoryFacts): HTMLElement[] {

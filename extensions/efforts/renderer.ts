@@ -16,6 +16,7 @@ import { effortEmbeds, type WorkbenchPaneSpec } from './renderer/embed.ts'
 import { createEffortSource } from './renderer/embed-source.ts'
 import { bindIdentity } from './renderer/agent-line.ts'
 import { identityOf } from '../../app/renderer/agent-identity.ts'
+import { beingIdentity, onDidChangeBeings } from '../for-agents/renderer/owner-name.ts'
 import { el } from './renderer/dom.ts'
 import { EffortPaneShell, type EffortPane } from './renderer/effort-pane.ts'
 import { effortPaneId, effortParams, gestureOf, paneTitle, peekSize, type PeekSize } from './renderer/effort-rules.ts'
@@ -90,7 +91,7 @@ export function activate(ui: TetherUi): Disposable[] {
     currentDesk: () => ui.desks.activeId(),
     onDidChangeWorld: listener => {
       const fire = (): void => { treeCache = undefined; listener() }
-      const subs = [ui.agents.onDidChange(fire), ui.desks.onDidChange(fire), ui.desks.onDidChangeTree(fire)]
+      const subs = [ui.agents.onDidChange(fire), ui.desks.onDidChange(fire), ui.desks.onDidChangeTree(fire), onDidChangeBeings(fire)]
       return { dispose: () => { for (const s of subs) s.dispose() } }
     },
     openEffort: (id, how) => { openEffort(id, how, true) },
@@ -182,7 +183,7 @@ export function activate(ui: TetherUi): Disposable[] {
   const linkedHandle = channelEmbeds.provideLinked(linked)
 
   // The Frentes keep only an agent's id and name; the engine and the emblem come from the app's slots.
-  const identity = bindIdentity((slotId, name) => identityOf({ kind: ui.agents.get(slotId)?.kind ?? '', name, seed: slotId, emblem: ui.panes.personEmblem(slotId) }))
+  const identity = bindIdentity((slotId, name) => identityOf({ kind: ui.agents.get(slotId)?.kind ?? '', name, seed: slotId, emblem: ui.panes.personEmblem(slotId), type: beingIdentity(slotId)?.type }))
 
   return [
     watch,

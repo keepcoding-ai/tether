@@ -28,7 +28,8 @@ export interface UsersDeps {
 /** Ids no user declares: the tether's own name and the seat of the person. */
 const RESERVED_IDS: readonly string[] = ['tether', PERSON_SEAT]
 
-const ofBeing = (b: Being): Identity => b.identity ?? { type: 'agent', id: b.id, name: b.name }
+/** A being that says nothing of itself is a soul; only who declares `agent` is one. */
+const ofBeing = (b: Being): Identity => b.identity ?? { type: 'soul', id: b.id, name: b.name }
 const ofPane = (s: SlotState): Identity => ({ type: 'agent', id: s.slotId, name: agentName(s.slotId, slotTitle(s)) })
 
 export class Users implements DoorUsers {

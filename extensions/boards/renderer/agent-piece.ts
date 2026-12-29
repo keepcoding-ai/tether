@@ -1,11 +1,12 @@
 // An owner on a board is the agent's whole identity, as a channel names who speaks: [engine] [emblem or letter] name. One piece and
 // one target; the marks are the core's (agent-identity.ts), never drawn here.
-import { identityLabel, letterOf } from '../../../app/renderer/agent-identity-rules.ts'
+import { identityLabel, letterOf, whoIs } from '../../../app/renderer/agent-identity-rules.ts'
 import { bareMark, engineSeal, identityOf, type Identity } from '../../../app/renderer/agent-identity.ts'
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { AGENT_NAME_TEXT, agentNameRows } from '../../../app/renderer/agent-name-menu.ts'
 import type { TetherUi } from '../../../app/renderer/ext-api.ts'
 import { tabUrl } from '../../../app/shared/tether-url.ts'
+import { beingIdentity } from '../../for-agents/renderer/owner-name.ts'
 import { AGENT_GONE_TITLE, agentLinkDeps, agentLinkKind, goToAgent, linkAgent,type AgentLinkDeps, type AgentLinkKind } from '../../issues/renderer/agent-link.ts'
 import { el } from './dom.ts'
 
@@ -19,12 +20,12 @@ export interface OwnerLinks extends AgentLinkDeps {
 /** What the piece shows of an agent. It goes in the signature of a card, so a change redraws only that agent's cards. */
 export interface OwnerFace { name: string; hue: number; noDesk: boolean; identity: Identity | undefined }
 
-/** What a card, a row or a line of "Quem dirige" says of an owner; `face` only for an agent, open or gone. */
+/** What a card, a row or a line of "Quem dirige" says of an owner; `face` for an agent, open or gone, and for a being. */
 export interface Who {
   owner: string
   /** The owner's id, when it has one; with `ownerLink`, what the piece leads to. */
   ownerId: string | undefined
-  /** What the owner is (link, gone, person); undefined: drawn as plain text. */
+  /** What the owner is (link, gone, being, person); undefined: drawn as plain text. */
   ownerLink: AgentLinkKind | undefined
   face?: OwnerFace
 }
@@ -33,10 +34,10 @@ export interface Who {
 export const faceKey = (link: AgentLinkKind, f: OwnerFace): string => JSON.stringify([link, f.hue, f.noDesk, f.identity])
 
 /** `name` is the issue's own word for the owner, shown when the app knows nothing of the agent. */
-export function whoOf(slot: string | undefined, name: string, links: Pick<OwnerLinks, 'get' | 'identity' | 'drew'> | undefined): Who {
+export function whoOf(slot: string | undefined, name: string, links: Pick<OwnerLinks, 'get' | 'being' | 'identity' | 'drew'> | undefined): Who {
   const ownerLink = links && slot ? agentLinkKind(slot, links) : undefined
   const who: Who = { owner: name, ownerId: slot || undefined, ownerLink }
-  if (!links || !slot || (ownerLink !== 'link' && ownerLink !== 'gone')) return who
+  if (!links || !slot || !ownerLink || ownerLink === 'person') return who
   const identity = links.identity?.(slot)
   const face: OwnerFace = { name: identity?.name ?? name, hue: hueOf(slot), noDesk: links.get(slot)?.placed === false, identity }
   links.drew?.(slot, faceKey(ownerLink, face))
@@ -54,7 +55,7 @@ export class DrawnOwners {
    * True when a piece of this agent (undefined: of any) would read differently now. Those are forgotten: the repaint notes
    * again the ones still drawn. `links` without `drew`, so asking records nothing.
    */
-  stale(slot: string | undefined, links: Pick<OwnerLinks, 'get' | 'identity'> | undefined): boolean {
+  stale(slot: string | undefined, links: Pick<OwnerLinks, 'get' | 'being' | 'identity'> | undefined): boolean {
     let any = false
     for (const s of slot === undefined ? [...this.keys.keys()] : [slot]) {
       const who = whoOf(s, '', links)
@@ -77,10 +78,10 @@ function engineCell(id: Identity): HTMLElement {
   return cell
 }
 
-/** The emblem's chip or the letter's square; silent, the piece's own label says who it is. */
-function markCell(face: OwnerFace): HTMLElement {
+/** The emblem's chip or the letter's square, a circle for a soul; silent, the piece's own label says who it is. */
+function markCell(slot: string, face: OwnerFace): HTMLElement {
   const mark = face.identity?.mark ?? { type: 'letter' as const, letter: letterOf(face.name), hue: face.hue }
-  const m = bareMark(mark)
+  const m = bareMark(mark, face.identity?.type ?? whoIs(slot))
   if (mark.type === 'emblem') m.title = mark.emblem.name
   m.removeAttribute('role')
   m.removeAttribute('aria-label')
@@ -88,17 +89,17 @@ function markCell(face: OwnerFace): HTMLElement {
   return m
 }
 
-/** An open agent is a button (its tab, peek, menu); a gone one is the same composition with nothing to click. */
-export function agentPiece(slot: string, face: OwnerFace, link: 'link' | 'gone', links: AgentLinkDeps): HTMLElement {
+/** An open agent is a button (its tab, peek, menu); a gone one is the same composition with nothing to click; a being is its mark and name. */
+export function agentPiece(slot: string, face: OwnerFace, link: 'link' | 'gone' | 'being', links: AgentLinkDeps): HTMLElement {
   const gone = link === 'gone'
-  const who = el(gone ? 'span' : 'button', gone ? 'bd-who ag gone' : 'bd-who ag')
+  const who = el(link === 'link' ? 'button' : 'span', gone ? 'bd-who ag gone' : 'bd-who ag')
   who.style.setProperty('--oh', String(face.hue))
-  if (face.identity) who.append(engineCell(face.identity))
-  who.append(markCell(face), el('span', 'ch-agent', face.name))
-  who.setAttribute('aria-label', face.identity ? identityLabel(face.identity) : face.name)
-  if (gone) {
+  if (face.identity?.type === 'agent' && link !== 'being') who.append(engineCell(face.identity))
+  who.append(markCell(slot, face), el('span', 'ch-agent', face.name))
+  who.setAttribute('aria-label', face.identity && link !== 'being' ? identityLabel(face.identity) : face.name)
+  if (link !== 'link') {
     who.setAttribute('role', 'img')
-    who.title = AGENT_GONE_TITLE
+    who.title = gone ? AGENT_GONE_TITLE : face.name
     return who
   }
   (who as HTMLButtonElement).type = 'button'
@@ -117,7 +118,9 @@ export function ownerLinks(ui: Pick<TetherUi, 'agents' | 'desks' | 'panes' | 'me
     peek: (slot) => { ui.panes.peek(slot) },
     identity: (slot) => {
       const pane = ui.agents.get(slot)
-      return pane && identityOf({ kind: pane.kind, name: ui.agents.nameOf(slot), seed: slot, emblem: ui.panes.personEmblem(slot) })
+      const being = pane ? undefined : beingIdentity(slot)
+      if (!pane && !being) return undefined
+      return identityOf({ kind: pane?.kind ?? '', name: pane ? ui.agents.nameOf(slot) : being?.name ?? slot, seed: slot, emblem: ui.panes.personEmblem(slot), type: being?.type })
     },
     menu: (slot, name, x, y, opener) => {
       const pane = ui.agents.get(slot)

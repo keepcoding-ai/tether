@@ -17,7 +17,9 @@
 // engine's (`engineOf`), never a generic robot.
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { engineOf } from '../../../app/renderer/agent-ui.ts'
+import { whoIs, type UserType } from '../../../app/renderer/agent-identity-rules.ts'
 import { limitReason, type PaneLimited } from '../../../app/shared/limit-text.ts'
+import { isBeingId } from '../../../src/being-id.ts'
 import { effective, type DeskFacts, type Effective, type Hand, type LastAct, type OwnerId, type Ownership, type PaneFacts } from '../rules.ts'
 
 /** The most emblems one pane's tab takes (the app's MAX_TAB_EMBLEMS); the cases below never exceed it. */
@@ -40,12 +42,14 @@ export interface ViewInput {
   nameOf(id: OwnerId): string | undefined
   /** The engine kind of an agent ('claude', 'soul'…), when it is known: its seal is the engine's icon. */
   kindOf?(id: OwnerId): string | undefined
+  /** What a being says it is; a soul has no engine and its letter is a circle. */
+  typeOf?(id: OwnerId): UserType | undefined
   /** Whose reach limits the pane, as the daemon says it: never worked out here. */
   limitedOf?(id: string): PaneLimited | undefined
 }
 
 export interface SealMark {
-  /** The owner's engine icon (agent-ui.ts engineOf). */
+  /** The owner's engine icon (agent-ui.ts engineOf); '' for a soul, which has none. */
   icon: string
   hue: number
   label: string
@@ -55,7 +59,7 @@ export interface SealMark {
   /** The owner's slot id: the pill draws its emblem (DeskSeal.agent). */
   agent?: string
   variant: 'solid' | 'struck'
-  /** The owner a click goes to ("Ir para Atrium"); absent when the owner ended. */
+  /** The owner a click goes to ("Ir para Atrium"); absent when the owner ended, or is a being (no pane to go to). */
   focus?: OwnerId
 }
 
@@ -63,6 +67,8 @@ export interface EmblemMark {
   kind: 'crown' | 'owner' | 'self' | 'viewer' | 'hand' | 'ended'
   icon: string
   label?: string
+  /** The letter is a soul's: a circle. */
+  round?: true
   hue?: number
   tooltip: string
   variant?: 'struck'
@@ -128,7 +134,9 @@ export const initialOf = (name: string): string => {
 export function computeView(input: ViewInput, clock: (iso: string) => string = clockOf): ViewModel {
   const name = (id: OwnerId): string => input.nameOf(id) ?? id
   const seals = new Map<string, SealMark>()
-  const engine = (id: OwnerId): string => engineOf(input.kindOf?.(id) ?? 'shell').icon
+  const isAgent = (id: OwnerId): boolean => whoIs(id, input.typeOf?.(id)) === 'agent'
+  const engine = (id: OwnerId): string => (isAgent(id) ? engineOf(input.kindOf?.(id) ?? 'shell').icon : '')
+  const letter = (id: OwnerId, n: string): Pick<EmblemMark, 'icon' | 'label' | 'round' | 'hue'> => ({ icon: '', label: initialOf(n), ...(isAgent(id) ? {} : { round: true as const }), hue: hueOf(id) })
 
   for (const desk of input.desks) {
     const o = input.deskOwner.get(desk.id)
@@ -137,7 +145,8 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
       seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: o.ended.name, variant: 'struck', agent: o.owner, tooltip: `${o.ended.name} encerrou: as guias voltaram para você` })
     } else {
       const n = name(o.owner)
-      seals.set(desk.id, { icon: engine(o.owner), hue: hueOf(o.owner), label: n, variant: 'solid', agent: o.owner, tooltip: `Dono: ${n} · clique: ir para ${n}`, menuTooltip: `Dono: ${n}`, focus: o.owner })
+      const seal = { icon: engine(o.owner), hue: hueOf(o.owner), label: n, variant: 'solid' as const, agent: o.owner }
+      seals.set(desk.id, isBeingId(o.owner) ? { ...seal, tooltip: `Dono: ${n}` } : { ...seal, tooltip: `Dono: ${n} · clique: ir para ${n}`, menuTooltip: `Dono: ${n}`, focus: o.owner })
     }
   }
 
@@ -164,10 +173,9 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
 
     if (commander !== undefined) {
       const n = name(commander)
-      const hue = hueOf(commander)
-      if (eff.via === 'pane') emblems.push({ kind: 'owner', icon: '', label: initialOf(n), hue, tooltip: `Dono: ${n}` })
+      if (eff.via === 'pane') emblems.push({ kind: 'owner', ...letter(commander, n), tooltip: `Dono: ${n}` })
       if (eff.via === 'self') {
-        if (!crowned) emblems.push({ kind: 'owner', icon: '', label: initialOf(n), hue, tooltip: `${n}, de si` })
+        if (!crowned) emblems.push({ kind: 'owner', ...letter(commander, n), tooltip: `${n}, de si` })
         emblems.push({ kind: 'self', icon: 'arrow-u-down-left', tooltip: 'de si' })
       }
       if (eff.via === 'pane' && eff.viewer !== undefined && eff.viewer !== p.id) emblems.push({ kind: 'viewer', icon: 'eye', tooltip: `${name(eff.viewer)} vê` })
@@ -179,7 +187,7 @@ export function computeView(input: ViewInput, clock: (iso: string) => string = c
     }
 
     if (eff.ended?.on === 'pane') {
-      emblems.push({ kind: 'ended', icon: '', label: initialOf(eff.ended.name), hue: hueOf(eff.ended.owner), variant: 'struck', tooltip: `${eff.ended.name} encerrou` })
+      emblems.push({ kind: 'ended', ...letter(eff.ended.owner, eff.ended.name), variant: 'struck', tooltip: `${eff.ended.name} encerrou` })
     }
 
     // Three at most, without a cut: the crown only goes with the pane being the desk's owner, who is then its own viewer

@@ -312,8 +312,8 @@ function decisionCard(item: WaitingItem): HTMLElement {
   const q = el('span', 'rg-w1', d.question)
   q.title = d.question
   const who = el('span', 'rg-w2')
-  // The agent that asked wears its mark (a letter in its hue, or its emblem); the name stays as text. The person has none.
-  if (d.askedBy && d.askedBy !== 'user') who.append(markOf(identityOf({ kind: '', name: d.askedByName || '?', seed: d.askedBy })))
+  // The agent that asked wears its mark (a letter in its hue, or its emblem), the person her circle; the name stays as text.
+  if (d.askedBy) who.append(markOf(identityOf({ kind: '', name: d.askedByName || '?', seed: d.askedBy, type: d.askedByType })))
   who.append(`${d.askedByName} · ${item.label}`)
   who.title = `${d.askedByName} perguntou · ${item.label}`
   const ans = el('div', 'rg-dec-ans')
@@ -351,7 +351,7 @@ function reviewCard(item: WaitingItem): HTMLElement {
   const name = el('span', 'rg-w1', item.label)
   name.title = item.label
   const who = el('span', 'rg-w2')
-  if (item.ownerId && item.ownerName) who.append(markOf(identityOf({ kind: '', name: item.ownerName, seed: item.ownerId })))
+  if (item.ownerId && item.ownerName) who.append(markOf(identityOf({ kind: '', name: item.ownerName, seed: item.ownerId, type: item.ownerType })))
   who.append(item.ownerName ? `${item.ownerName} · conferir` : 'Conferir')
   const ok = el('button', 'rg-dec-opt rg-accept', 'Aceitar')
   ok.type = 'button'
@@ -399,7 +399,7 @@ function effortLine(e: EffortRow, ctx: ColumnsContext, status = false, reopen = 
     ...(tab ? ['O botão ao lado abre a guia'] : []),
   ].join('\n')
   // The owner is drawn by the shared identity (its letter in the hue the person chose, or its emblem), no engine: an effort only knows its slot.
-  const own = markOf(identityOf({ kind: '', name: e.ownerName || '?', seed: e.owner }))
+  const own = markOf(identityOf({ kind: '', name: e.ownerName || '?', seed: e.owner, type: e.ownerType }))
   own.title = e.ownerName ? `dono: ${e.ownerName}` : 'sem dono'
   // In the opened done list the title carries "owner, age" under it, as the efforts' own done rows do.
   r.append(own, reopen && e.doneAt !== undefined ? titleWithAge(e.title, e.ownerName, e.doneAt, ctx) : el('span', 'rg-t', e.title))
@@ -688,7 +688,7 @@ function convsToggle(model: RegencyModel, ctx: ColumnsContext): HTMLElement {
 /** The faces of "Neste canal" (folded): the agents' marks, each with its name as tooltip. */
 export function paintFaces(host: HTMLElement, members: readonly MemberRow[], ctx: ColumnsContext): void {
   host.replaceChildren(...members.map(m => {
-    const who = ctx.identity(m.id) ?? { kind: '', name: m.name, seed: m.id, emblem: m.emblem }
+    const who = ctx.identity(m.id) ?? { kind: '', name: m.name, seed: m.id, emblem: m.emblem, type: m.type }
     const face = el('span', 'rg-face')
     face.dataset.member = m.id
     face.title = m.name
@@ -717,13 +717,13 @@ const DESK_KIND: Record<TreeDeskRow['kind'], { icon: string; tip: string }> = {
   drawer: { icon: 'tray', tip: 'Gaveta' },
 }
 
-function ownerSeal(name: string, what: string, slotId?: string): HTMLElement {
+function ownerSeal(name: string, what: string, slotId?: string, type?: IdentityInput['type']): HTMLElement {
   const s = el('span', 'rg-own')
   // The crown alone says "owner": the tooltip and the screen reader say whose ("de conferente").
   s.title = `de ${name} · dono ${what}`
   s.setAttribute('aria-label', s.title)
   // The owner is drawn by the shared identity, ringed (the crown); without its slot id the crown glyph stays.
-  s.append(slotId ? markOf(identityOf({ kind: '', name, seed: slotId }), { crown: true }) : icon('crown-simple'), el('span', '', name))
+  s.append(slotId ? markOf(identityOf({ kind: '', name, seed: slotId, type }), { crown: true }) : icon('crown-simple'), el('span', '', name))
   return s
 }
 
@@ -752,7 +752,7 @@ function deskRow(d: TreeDeskRow, effort?: Pick<Summary, 'id' | 'title' | 'status
     el('span', 'rg-dn', d.name),
   )
   if (effort) r.append(effortDeskSeal(effort))
-  if (d.owner) r.append(ownerSeal(d.owner, 'da mesa', d.ownerId))
+  if (d.owner) r.append(ownerSeal(d.owner, 'da mesa', d.ownerId, d.ownerType))
   const n = el('span', 'rg-n2', `${d.paneCount} guia${d.paneCount === 1 ? '' : 's'}${d.asleep ? ` · ${PANE_STATE_TEXT.asleep}` : ''}`)
   // Only a desk of the queue sleeps; Browser and the drawer have the menu alone ("Ir até a mesa").
   const sleep: RowAct[] = d.kind !== 'queue' ? [] : d.asleep
@@ -817,7 +817,7 @@ function paneRow(p: TreePaneRow | AgentPaneRow, ctx: ColumnsContext, group?: Age
     r.append(glyph(p.icon, p.type), el('span', 'rg-gn', p.title))
   }
   if ('deskName' in p) r.append(deskBadge(p.deskName, p.deskColor))
-  else if (p.ownerBadge) r.append(ownerSeal(p.ownerBadge, 'da guia', p.ownerBadgeId))
+  else if (p.ownerBadge) r.append(ownerSeal(p.ownerBadge, 'da guia', p.ownerBadgeId, p.ownerBadgeType))
   if (group?.inDeskOf) {
     // Short on the line, as the desk row draws its owner (the crown says "owner"), whole in the tooltip.
     const seal = ownerSeal(group.inDeskOf, 'da mesa', group.inDeskOfId)
@@ -854,7 +854,7 @@ function groupRow(g: AgentGroupRow, ctx: ColumnsContext): HTMLElement {
   else r.classList.add('rg-nofold')
   r.append(glyph(g.collapsed ? 'caret-right' : 'caret-down', g.collapsed ? 'Mostrar as guias' : 'Recolher as guias'))
   if (g.you) {
-    const me = el('span', 'aid-letter rg-me', 'V')
+    const me = markOf(identityOf({ kind: '', name: g.name, seed: 'user' }))
     me.title = 'Você: o que não é de nenhum agente'
     r.append(me, el('span', 'rg-dn', g.name))
   } else {

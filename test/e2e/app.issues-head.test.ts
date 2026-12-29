@@ -377,7 +377,7 @@ test('the issue header: what waits, Propriedades folded and open, its live value
     await inPad.locator('.is-pb').waitFor()
     await sleep(600)
     assert.equal(await inPad.locator('.is-wy .is-short').isVisible(), true, 'the pad has the short words')
-    assert.equal(await inPad.locator('.is-you > svg').first().evaluate((e: any) => e.getBoundingClientRect().width), 16, 'the person\'s mark keeps its size under the pad\'s own icon rule')
+    assert.equal(await inPad.locator('.is-you .aid-person').first().evaluate((e: any) => e.getBoundingClientRect().width), 16, 'the person\'s mark keeps its size under the pad\'s own icon rule')
     assert.equal(await inPad.locator('.is-notice').isVisible(), false, 'no empty notice box over the header')
     for (const open of [false, true]) { await fold(inPad, open); await shot('prancheta', 'dark', 'wide', open ? 'aberta' : 'fechada', inPad, FIRST) }
     console.log(`capturas em ${SHOTS}`)

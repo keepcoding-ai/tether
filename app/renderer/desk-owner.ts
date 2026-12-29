@@ -41,7 +41,7 @@ function content(owner: DeskOwner, facts: OwnerCardFacts): Node[] {
     const dd = document.createElement('dd'); dd.textContent = value
     list.append(dt, dd)
   }
-  line('Motor', identity.engine.label)
+  if (identity.type === 'agent') line('Motor', identity.engine.label)
   if (identity.mark.type === 'emblem') line('Emblema', identity.mark.emblem.name)
   line('Papel', `dono da mesa ${facts.desk}`)
   const hint = document.createElement('div')

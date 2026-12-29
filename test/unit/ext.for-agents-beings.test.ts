@@ -194,6 +194,20 @@ describe('for-agents: a being owns desks and opens panes in them', () => {
     assert.equal(ownerName(door.apiFor('for-agents', own), id), 'Ana Maria')
   })
 
+  test('every registered being has its mark, whoever it owns: one that declares nothing is a soul, one that declares agent is an agent, and its end takes the mark', async () => {
+    const { objects, users } = door.apiFor('for-agents', own)
+    const { slotId: id } = await register('Eva')
+    const mark = (): unknown => objects.get('pane', id, 'being')
+    await until('the new being is marked', () => mark() !== undefined)
+    assert.deepEqual(mark(), { name: 'Eva', type: 'soul' })
+    assert.deepEqual(users.get(id), { identity: { type: 'soul', id, name: 'Eva' }, seat: id })
+    await door.beings!.registry.setIdentity(id, { type: 'agent', id: 'eva', name: 'Eva' }, () => false)
+    await until('the declared type is kept', () => (mark() as { type?: string }).type === 'agent')
+    assert.equal(users.get(id)?.identity.type, 'agent')
+    await door.beings!.registry.remove(id)
+    await until('its end takes the mark', () => mark() === undefined)
+  })
+
   test('the mark has the type the being declares: an old one gains it, a new identity renews it, an equal one writes nothing, and the mark of the rooms is another', async () => {
     const id = ana.slotId
     const api = door.apiFor('for-agents', own)

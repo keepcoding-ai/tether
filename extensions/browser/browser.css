@@ -142,7 +142,7 @@
 .br-web-owner[data-person="true"], .br-web-bar .br-web-owner[data-tone="own"] {
   background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--fg); border-color: var(--accent);
 }
-.br-web-bar .br-web-owner[data-tone="own"] { cursor: default; }
+.br-web-bar .br-web-owner[data-tone="own"], .br-web-bar .br-web-owner[data-being="true"]:not([aria-expanded]) { cursor: default; }
 .br-web-bar .br-web-owner[data-tone="own"] .br-web-owner-dot { background: var(--accent); }
 .br-web-note[data-kind="logins"] { padding-block: 2px; font-size: 11.5px; }
 .br-web-bar .br-web-owner[data-tone="you"] { background: var(--bg-hover); color: var(--fg); border-color: var(--border); }

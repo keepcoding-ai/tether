@@ -9,7 +9,7 @@
 // Any other client is refused with `not-moderator`.
 // Memory: one timer for every channel (`seen`), cleared on dispose; the ids of the channels made from afar, at most their
 // live ceiling (src/daemon/afar-caps.ts: a device creates at most so many an hour, and so many standing).
-import { beingIsThere, identityOf } from './beings.ts'
+import { beingIsThere, identityOf, typeOf } from './beings.ts'
 import { slotIsLive } from '../../../app/shared/agent-info.ts'
 import { toDisposable, type IDisposable } from '../../../app/shared/vscode-lifecycle.ts'
 import { AfarCaps, afarDevice, AfarMade } from '../../../src/daemon/afar-caps.ts'
@@ -18,7 +18,7 @@ import type { ExtRequestContext, Identity } from '../../../src/daemon/door/types
 import type { TetherDaemon } from '../../../src/daemon/ext-api.ts'
 import type { ErrorCode } from '../../../src/daemon/protocol.ts'
 import { deskOwnerFeed, type DeskOwnerFeed } from '../../for-agents/desk-owners.ts'
-import { agentsOf, isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, personBarred, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
+import { agentsOf, isNumberName, isOutOfReserve, NUMBER_NAME_TEXT, personBarred, pinViewOf, readersOf, REACTION_WINDOW, sumReactions, USER, type Channel, type ChannelOwner, type PinView, type ChannelId, type Line, type OpenPoll, type PollResult, type ReactionTally } from '../rules.ts'
 import { refusalText, type FileRefusal } from '../attachments.ts'
 import type { PersonInterrupted } from '../../for-agents/daemon/interrupt-act.ts'
 import { TO_PERSON, type ActVia, type Channels, type Outcome } from './fanout.ts'
@@ -45,7 +45,7 @@ export interface ChannelSummary {
   name: string
   title: string
   desk?: string
-  owner: { kind: 'user' } | { kind: 'agent'; id: string; name: string }
+  owner: ChannelOwner
   ownerEnded?: Channel['ownerEnded']
   closed?: Channel['closed']
   /** The whole channel is muted: only the person speaks. Absent: no. */
@@ -117,11 +117,12 @@ export interface MembersPageAnswer { channel: ChannelSummary; items: Array<Membe
 
 export type { PollOwed } from '../mark-board.ts'
 
-export function summaryOf(ch: Channel): ChannelSummary {
+/** `ownerType` says what the owner is; without it the summary does not. */
+export function summaryOf(ch: Channel, ownerType?: (id: string) => Identity['type']): ChannelSummary {
   const person = personStateOf(ch)
   return {
     id: ch.id, name: ch.name, title: ch.title, ...(ch.desk !== undefined ? { desk: ch.desk } : {}),
-    owner: ch.owner, ...(ch.ownerEnded ? { ownerEnded: ch.ownerEnded } : {}), ...(ch.closed ? { closed: ch.closed } : {}),
+    owner: ownerType && ch.owner.kind === 'agent' ? { ...ch.owner, type: ownerType(ch.owner.id) } : ch.owner, ...(ch.ownerEnded ? { ownerEnded: ch.ownerEnded } : {}), ...(ch.closed ? { closed: ch.closed } : {}),
     ...(ch.quiet ? { quiet: ch.quiet } : {}),
     ...(ch.starred === true ? { starred: true as const } : {}),
     ...(ch.reserved ? { reserved: { since: ch.reserved.since, heard: [...ch.reserved.heard] } } : {}),
@@ -288,6 +289,7 @@ export function registerChannelRequests(
   let channels: Channels | undefined
   void ready.then((c) => { channels = c }, () => {})
 
+  const summary = (ch: Channel): ChannelSummary => summaryOf(ch, (id) => typeOf(api, id))
   const live = async (): Promise<Channels> => channels ?? ready
   // Two gates, the same clients, kept apart so each list stays in step with its own pairs. `person`: the person talking (say,
   // react, vote, open a poll, mark seen). `manager`: the person managing the channel (create, join, remove, mute, unmute, close,
@@ -332,7 +334,7 @@ export function registerChannelRequests(
 
   const handlers: Array<[string, (c: Channels, a: Record<string, unknown>, ctx: ExtRequestContext) => unknown | Promise<unknown>]> = [
     ['list', (c, a) => ({
-      channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summaryOf), moderator: { name: c.nameOf(USER) },
+      channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map(summary), moderator: { name: c.nameOf(USER) },
     })],
 
     // `agents: true`: without the person, in the list, the pages and their total.
@@ -355,12 +357,12 @@ export function registerChannelRequests(
       }
       const paged = pageArgsOf(a)
       // Without page arguments: every member, as before (the remote, the web and the verbs read it this way).
-      if (!paged) return { channel: summaryOf(ch), members: seats.map(info), removed: (ch.removed ?? []).filter((id) => id !== USER) }
+      if (!paged) return { channel: summary(ch), members: seats.map(info), removed: (ch.removed ?? []).filter((id) => id !== USER) }
       // Paged: the order and the filters on the names (and on the facts only while a desk or state chip is on); the slot, desk and
       // commander reads are made for the page's rows alone.
       const page = membersPage(seats.map((id) => ({ id, name: c.nameOf(id) })), paged, (id) => memberFacts(id))
       const items = page.items.map(({ id }): MemberInfo & MemberFacts => ({ ...info(id), ...memberFacts(id) }))
-      return { channel: summaryOf(ch), items, ...(page.next !== undefined ? { next: page.next } : {}), total: page.total }
+      return { channel: summary(ch), items, ...(page.next !== undefined ? { next: page.next } : {}), total: page.total }
     }],
 
     ['history', async (c, a, ctx) => {
@@ -376,7 +378,7 @@ export function registerChannelRequests(
       const after = wants ? await c.store.since(ch.id, page[page.length - 1]!.seq, REACTION_WINDOW) : []
       // Who is in it now and the person's own name (what "para você" matches): from memory, no read of the record.
       return {
-        channel: summaryOf(ch), lines, reactions: reactionsOf(page, after, lines), polls: await pollsOf(c, ch, lines, [...page, ...after]), pins: await pinsOf(c, ch),
+        channel: summary(ch), lines, reactions: reactionsOf(page, after, lines), polls: await pollsOf(c, ch, lines, [...page, ...after]), pins: await pinsOf(c, ch),
         more: page.length > 0 && page[0]!.seq > 1, last: await c.store.lastSeq(ch.id),
         members: pageMembersOf(api, c, ch), moderator: { name: c.nameOf(USER) },
         // Who is at something now: for a view that opens in the middle of it.
@@ -482,7 +484,7 @@ export function registerChannelRequests(
       try {
         const r = done(await c.create(USER, { name, ...(title !== undefined ? { title } : {}), ...kind, ...afar }), name)
         made = r.channel.id
-        return { channel: summaryOf(r.channel) }
+        return { channel: summary(r.channel) }
       } finally { end?.(made) }
     }],
 
@@ -510,20 +512,20 @@ export function registerChannelRequests(
       const afar = manager(ctx)
       const ch = channelOf(c, a)
       const r = done(await c.join(USER, ch.id, agentOf(a), afar))
-      return { channel: summaryOf(r.channel), already: r.already }
+      return { channel: summary(r.channel), already: r.already }
     }],
 
     ['remove', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)
-      return { channel: summaryOf(done(await c.remove(USER, ch.id, agentOf(a), afar)).channel) }
+      return { channel: summary(done(await c.remove(USER, ch.id, agentOf(a), afar)).channel) }
     }],
 
     ['mute', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)
       const r = done(await c.mute(USER, ch.id, agentOf(a), afar))
-      return { channel: summaryOf(r.channel), already: !r.changed }
+      return { channel: summary(r.channel), already: !r.changed }
     }],
 
     // Quiet: the person's gesture, in the app or from afar; the fan-out decides who may (the channel's owner).
@@ -532,14 +534,14 @@ export function registerChannelRequests(
       const ch = channelOf(c, a)
       if (typeof a.on !== 'boolean') throw refuse('bad-request', 'o argumento on é verdadeiro ou falso')
       const r = done(await c.quiet(USER, ch.id, a.on, via(ctx)))
-      return { channel: summaryOf(r.channel), already: !r.changed }
+      return { channel: summary(r.channel), already: !r.changed }
     }],
 
     ['unmute', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)
       const r = done(await c.unmute(USER, ch.id, agentOf(a), afar))
-      return { channel: summaryOf(r.channel), already: !r.changed }
+      return { channel: summary(r.channel), already: !r.changed }
     }],
 
     // The person's star (a favourite): no line, no delivery, no turn; the fan-out emits the `channel` event only when it changed.
@@ -577,7 +579,7 @@ export function registerChannelRequests(
     ['close', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)
-      return { channel: summaryOf(done(await c.close(USER, ch.id, afar)).channel) }
+      return { channel: summary(done(await c.close(USER, ch.id, afar)).channel) }
     }],
 
     // Deafen and undeafen: the person's own gestures of the app (v1: from afar only the badge, so no pair in EXT_WRITES). No
@@ -586,14 +588,14 @@ export function registerChannelRequests(
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, tira um agente da conversa')
       const ch = channelOf(c, a)
       const r = done(await c.deafen(USER, ch.id, agentOf(a), via(ctx)))
-      return { channel: summaryOf(r.channel), already: !r.changed }
+      return { channel: summary(r.channel), already: !r.changed }
     }],
 
     ['undeafen', async (c, a, ctx) => {
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, chama um agente de volta à conversa')
       const ch = channelOf(c, a)
       const r = done(await c.undeafen(USER, ch.id, agentOf(a), via(ctx)))
-      return { channel: summaryOf(r.channel), already: !r.changed, ...(r.gap !== undefined ? { gap: r.gap } : {}) }
+      return { channel: summary(r.channel), already: !r.changed, ...(r.gap !== undefined ? { gap: r.gap } : {}) }
     }],
 
     // The reserved conversation: the person's own gestures of the app (v1: from afar only the badge, so no pair in EXT_WRITES).
@@ -602,14 +604,14 @@ export function registerChannelRequests(
       const ch = channelOf(c, a)
       const heard = names(a, 'heard') ?? []
       const r = done(await c.reserve(USER, ch.id, heard))
-      return { channel: summaryOf(r.channel), out: r.out }
+      return { channel: summary(r.channel), out: r.out }
     }],
 
     ['unreserve', async (c, a, ctx) => {
       if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, encerra a conversa reservada')
       const ch = channelOf(c, a)
       const r = done(await c.unreserve(USER, ch.id))
-      return { channel: summaryOf(r.channel), already: !r.changed }
+      return { channel: summary(r.channel), already: !r.changed }
     }],
 
     // Share: the person's own gesture of the app (v1: not from afar, so no pair in EXT_WRITES). `from`..`to` are seqs (one speech:
@@ -621,7 +623,7 @@ export function registerChannelRequests(
       if (from === undefined) throw refuse('bad-request', 'o argumento from é o seq da primeira fala')
       const to = int(a, 'to') ?? from
       const r = done(await c.share(USER, ch.id, agentOf(a), from, to))
-      return { channel: summaryOf(r.channel), seq: r.line.seq, delivered: r.delivered }
+      return { channel: summary(r.channel), seq: r.line.seq, delivered: r.delivered }
     }],
 
     // Rename: the person's gesture, in the app or from afar (a pair of EXT_WRITES); the fan-out decides who may (the channel's owner, a
@@ -631,7 +633,7 @@ export function registerChannelRequests(
       const ch = channelOf(c, a)
       const name = text(a, 'name')
       const r = done(await c.rename(USER, ch.id, name, afar), name)
-      return { channel: summaryOf(r.channel), changed: r.changed, was: r.was }
+      return { channel: summary(r.channel), changed: r.changed, was: r.was }
     }],
 
     // Give: the person gives the channel to an agent (it joins in the same act) or takes it (`to: 'user'`), also one of another or a closed one; the fan-out decides.
@@ -640,7 +642,7 @@ export function registerChannelRequests(
       const ch = channelOf(c, a)
       const to = text(a, 'to')
       const r = done(await c.give(USER, ch.id, to === USER ? USER : to, afar))
-      return { channel: summaryOf(r.channel), changed: r.changed }
+      return { channel: summary(r.channel), changed: r.changed }
     }],
 
     // Edit and delete the person's OWN speech: her gesture (to edit, also from afar; to delete, in the app only). The fan-out
@@ -689,7 +691,7 @@ export function registerChannelRequests(
     ['reopen', async (c, a, ctx) => {
       const afar = manager(ctx)
       const ch = channelOf(c, a)
-      return { channel: summaryOf(done(await c.reopen(USER, ch.id, afar)).channel) }
+      return { channel: summary(done(await c.reopen(USER, ch.id, afar)).channel) }
     }],
 
     // The person's own small object in a channel (../props.ts), as `channels props` is an agent's: without `set`, reads it; `set`

@@ -41,7 +41,7 @@ import { CardStore } from '../users/card.ts'
 import { cardRequests } from '../users/requests.ts'
 import { FunctionRegistry } from '../functions/registry.ts'
 
-/** Where the owner of a pane or a desk is written, and the name and type of a being that owns (extensions/for-agents/rules.ts OBJECT_KEYS). */
+/** Where the owner of a pane or a desk is written, and the name and type of every being (extensions/for-agents/rules.ts OBJECT_KEYS). */
 const OWNERSHIP = { ext: 'for-agents', key: 'owner', being: 'being' }
 
 export interface DoorHostOptions {
@@ -160,7 +160,7 @@ export class DoorHost implements DoorSeams {
     registry.onDidChange(({ type, being }) => {
       if (type === 'reach') this.mcp.toolsChanged((slotId) => this.isolatedIn(slotId) === being.id)
       if (type === 'reach' || type === 'removed') this.limitsMayChange(true)
-      if (type === 'identity') this.ownerIdentified(being.id)
+      if (type === 'added' || type === 'identity') this.ownerIdentified(being.id)
       if (type !== 'removed') return
       this.ask?.forgotten(being.id)
       void this.cards?.drop(being.id)
@@ -168,13 +168,13 @@ export class DoorHost implements DoorSeams {
     })
   }
 
-  /** A being declares another identity: the mark the app names and draws it by, and the panes that say whose limit they have, follow it. */
+  /** A being is known at the start, is registered or declares another identity: the mark the app names and draws it by, and the panes that say whose limit they have, follow it. */
   private ownerIdentified(id: string): void {
     this.reach.outside(() => {
       const who = this.users.get(id)?.identity
       const marks = this.objects.apiFor(OWNERSHIP.ext, this.coreOwn)
       const had = marks.get<{ name?: string; type?: string }>('pane', id, OWNERSHIP.being)
-      if (who && had && (had.name !== who.name || had.type !== who.type)) marks.set('pane', id, OWNERSHIP.being, { name: who.name, type: who.type }).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
+      if (who && (had?.name !== who.name || had?.type !== who.type)) marks.set('pane', id, OWNERSHIP.being, { name: who.name, type: who.type }).catch((e: unknown) => this.log(`objects: ${(e as Error).message}`))
       for (const s of this.portRef?.list() ?? []) if (s.limited?.owner === id) this.portRef?.broadcastState(s.slotId)
     })
   }
@@ -283,6 +283,7 @@ export class DoorHost implements DoorSeams {
       // How each pane is at the start is no news to its agent.
       for (const { slotId, kind } of this.portRef!.list()) if (kind !== 'shell') this.limits.meet(slotId)
       this.limitsKnown = true
+      for (const { id } of this.beings?.registry.list() ?? []) this.ownerIdentified(id)
     })
     return this.mcp.restore(slotIds, known)
   }

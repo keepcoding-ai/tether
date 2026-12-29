@@ -26,6 +26,7 @@ export interface AskIdentityInput {
   seed: string
   emblem?: { name: string; color: string; icon: string } | undefined
   hue?: number | undefined
+  type?: 'human' | 'soul' | 'agent' | undefined
 }
 
 /** Who speaks: absent, it is the tether itself (its own seal on the card). */

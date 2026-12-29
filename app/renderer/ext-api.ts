@@ -24,6 +24,7 @@ import type { Keybinding, KeyTable } from './shortcuts.ts'
 import type { PaletteModeProvider } from './palette.ts'
 import type { PalettePrefixProvider } from './palette-rules.ts'
 import type { PaneType } from './pane-registry.ts'
+import type { UserType } from './agent-identity-rules.ts'
 import type { OpenFileOptions } from './file-open.ts'
 import type { LinkTarget, RegisteredLinkKind } from '../shared/links.ts'
 import type { LinkOrigin } from './link-open.ts'
@@ -653,6 +654,8 @@ export interface TabEmblem {
   tooltip: string
   /** One letter drawn in place of the icon (the owner's initial, "K"); longer text is cut to its first character. */
   label?: string
+  /** A circle in place of the square: the letter is a soul's. */
+  round?: true
   /** 'struck': dashed and dimmed (what it names has ended). Absent: 'solid'. */
   variant?: 'solid' | 'struck'
   /** A click on the emblem (absent: nothing). */
@@ -783,6 +786,8 @@ export interface PickItem<T> {
    * matches that name. A list where some row has it reserves the column (and the emblem's slot) in every row.
    */
   engine?: string
+  /** What the row stands for: a soul's letter or emblem is a circle and the person is a circle with a person in it, both with no engine. Absent: as an agent. */
+  type?: UserType
   /**
    * The state of the agent the row stands for (app/shared/pane-state.ts). Drawn at the row's RIGHT end: a coloured dot, the
    * amber pause for 'suspended', or the moon and a dimmed row for 'asleep', with the state's words as the hint. A list where some row has it reserves the column.

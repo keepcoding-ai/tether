@@ -32,13 +32,14 @@ import { offers } from './afar-offer.ts'
 /**
  * A desk's seal as the pill draws it: the glyph in a round chip, the label beside it, the hue, dashed when struck (door.css
  * `.desk-seal`). The pill and the "+N" menu draw the same node; the pill adds its click and hides it from the reader (its own
- * label speaks), the menu names it by its tooltip.
+ * label speaks), the menu names it by its tooltip. `mark` takes the glyph's place (an owner with no engine to show).
  */
-export function sealNode(seal: OverflowSeal): HTMLElement {
+export function sealNode(seal: OverflowSeal, mark?: HTMLElement): HTMLElement {
   const el = document.createElement('span')
   el.className = `desk-seal${seal.hue === undefined ? '' : ' hued'}${seal.label ? ' labeled' : ''}${seal.variant === 'struck' ? ' struck' : ''}`
   if (seal.hue !== undefined) el.style.setProperty('--seal-hue', String(seal.hue))
-  if ((ICON_NAMES as readonly string[]).includes(seal.icon)) el.append(icon(seal.icon as IconName))
+  if (mark) el.append(mark)
+  else if ((ICON_NAMES as readonly string[]).includes(seal.icon)) el.append(icon(seal.icon as IconName))
   if (seal.label) { const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = seal.label; el.append(nm) }
   return el
 }
@@ -527,7 +528,7 @@ export class DeskSwitch {
     if (measuring) return el
     el.title = '' // no native tooltip, the pill's included
     el.removeAttribute('aria-hidden')
-    el.setAttribute('role', 'button')
+    el.setAttribute('role', seal.onActivate ? 'button' : 'img')
     el.setAttribute('aria-label', seal.tooltip)
     el.tabIndex = 0
     el.dataset.ownerOf = d.id

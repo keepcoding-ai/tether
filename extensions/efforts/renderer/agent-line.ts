@@ -4,11 +4,12 @@
 // bound once by renderer.ts; unbound (a test, a pane drawn alone) the agent is its letter in its automatic hue.
 import { identityMark, markOf, rowSeals, stateSealOf, identityOf, type Identity } from '../../../app/renderer/agent-identity.ts'
 import type { PaneStateView } from '../../../app/shared/pane-state.ts'
+import { beingIdentity } from '../../for-agents/renderer/owner-name.ts'
 import { el } from './dom.ts'
 
 export type IdentitySource = (slotId: string, name: string) => Identity
 
-const automatic: IdentitySource = (slotId, name) => identityOf({ kind: '', name, seed: slotId })
+const automatic: IdentitySource = (slotId, name) => identityOf({ kind: '', name, seed: slotId, type: beingIdentity(slotId)?.type })
 let source: IdentitySource = automatic
 
 /** Where the Frentes find an agent's identity (the app's slots and emblems); returns the way back to the automatic one. */
@@ -19,7 +20,7 @@ export function bindIdentity(from: IdentitySource): { dispose(): void } {
 
 export const identityFor = (slotId: string, name: string): Identity => source(slotId, name)
 
-/** The agent's mark alone (the square of its emblem or letter), for a place with no room for the engine. */
+/** The mark alone (the square of an agent's emblem or letter, the circle of a soul or the person), for a place with no room for the engine. */
 export const agentMark = (slotId: string, name: string): HTMLElement => markOf(identityFor(slotId, name))
 
 /** The CSS colour of an agent's identity (a note's edge): its hue, or its emblem's. */

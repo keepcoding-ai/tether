@@ -8,6 +8,7 @@
 import { identityView, type IdentityInput } from './agent-identity.ts'
 import { hueOf } from './agent-hue.ts'
 import { icon } from './icons.ts'
+import { isBeingId } from '../../src/being-id.ts'
 import { deadlineText } from './pane-request-rules.ts'
 import { createSelect } from './select-button.ts'
 import {
@@ -184,7 +185,8 @@ export function createAskCarousel(): AskCarousel {
     }
     // The wire names the emblem's hue as a string; an unknown one only draws without its colour.
     const view = identityView(agent.identity as IdentityInput)
-    if (!openAgent) { const s = el('span', 'ask-who'); s.append(view); return s }
+    // A being has no pane to open.
+    if (!openAgent || isBeingId(agent.slotId)) { const s = el('span', 'ask-who'); s.append(view); return s }
     const b = button('ask-who', '', `Abrir o painel de ${agent.identity.name}`)
     b.append(view)
     b.addEventListener('click', () => openAgent?.(agent.slotId))

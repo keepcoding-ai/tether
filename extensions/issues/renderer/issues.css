@@ -58,7 +58,8 @@ html[data-theme="light"] .is-pane { --is-alert-text: color-mix(in srgb, var(--x-
 /* Doing and checking: the words give way first, then the name, with its "…". */
 .is-part:is(.is-doing, .is-checking) > .aid-view { flex: 0 1 auto; min-width: 0; }
 .is-part:is(.is-doing, .is-checking) > .is-tx { flex-shrink: 9999; }
-.is-you.aid-view > svg.ph { flex: none; width: 16px; height: 16px; padding: 2px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-3); color: var(--fg); }
+/* The person's circle keeps its icon's size under the icon rules of each place. */
+.is-you.aid-view .aid-person svg.ph { width: 10px; height: 10px; }
 .is-pane .is-wy { flex: none; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: var(--is-alert-text); font-weight: 600; cursor: pointer; }
 .is-wy::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--x-alert); flex: none; }
 .is-wy:hover { text-decoration: underline; }

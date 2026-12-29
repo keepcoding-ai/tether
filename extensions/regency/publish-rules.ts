@@ -104,7 +104,9 @@ function desk(d: Desk): Desk {
   return out
 }
 
-const owner = (o: OwnerRef): OwnerRef => ({ id: str(o?.id, ID_MAX), name: str(o?.name, NAME_MAX) })
+/** What an owner is: one of the three, or nothing. */
+const typed = (v: unknown): Pick<OwnerRef, 'type'> => (v === 'human' || v === 'soul' || v === 'agent' ? { type: v } : {})
+const owner = (o: OwnerRef): OwnerRef => ({ id: str(o?.id, ID_MAX), name: str(o?.name, NAME_MAX), ...typed(o?.type) })
 
 function owners(v: unknown): Record<string, OwnerRef> {
   const src = rec(v)
@@ -117,7 +119,7 @@ function channel(c: ChannelSummary): ChannelSummary {
   const o = c?.owner
   const out: ChannelSummary = {
     id: str(c?.id, ID_MAX), name: str(c?.name, NAME_MAX), title: str(c?.title, TITLE_MAX),
-    owner: o?.kind === 'agent' ? { kind: 'agent', id: str(o.id, ID_MAX), name: str(o.name, NAME_MAX) } : { kind: 'user' },
+    owner: o?.kind === 'agent' ? { kind: 'agent', id: str(o.id, ID_MAX), name: str(o.name, NAME_MAX), ...typed(o.type) } : { kind: 'user' },
     members: count(c?.members), seenByUser: count(c?.seenByUser), createdAt: str(c?.createdAt, 32),
   }
   const deskId = optStr(c?.desk, ID_MAX)

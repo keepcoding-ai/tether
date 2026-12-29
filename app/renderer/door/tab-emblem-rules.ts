@@ -34,13 +34,14 @@ export function normalizeEmblem(emblem: TabEmblem | undefined): TabEmblem | unde
     ...(hue === undefined ? {} : { hue }),
     tooltip: typeof emblem.tooltip === 'string' ? emblem.tooltip.trim() : '',
     ...(label === '' ? {} : { label }),
+    ...(emblem.round === true ? { round: true as const } : {}),
     ...(emblem.variant === 'struck' ? { variant: 'struck' as const } : {}),
     ...(typeof emblem.onActivate === 'function' ? { onActivate: emblem.onActivate } : {}),
   }
 }
 
 function sameEmblem(a: TabEmblem, b: TabEmblem): boolean {
-  return a.icon === b.icon && a.hue === b.hue && a.tooltip === b.tooltip && a.label === b.label && a.variant === b.variant && a.onActivate === b.onActivate
+  return a.icon === b.icon && a.hue === b.hue && a.tooltip === b.tooltip && a.label === b.label && a.round === b.round && a.variant === b.variant && a.onActivate === b.onActivate
 }
 
 const byExt = <V>(m: Map<string, V>): Array<[string, V]> => [...m].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -224,7 +225,7 @@ export function emblemNode(emblem: TabEmblem, icons: MakeIcon, ext?: string): HT
   const click = emblem.onActivate
   const el = document.createElement(click ? 'button' : 'span')
   if (el instanceof HTMLButtonElement) el.type = 'button'
-  el.className = `ext-emblem${emblem.hue === undefined ? '' : ' hued'}${emblem.label ? ' letter' : ''}${emblem.variant === 'struck' ? ' struck' : ''}`
+  el.className = `ext-emblem${emblem.hue === undefined ? '' : ' hued'}${emblem.label ? ' letter' : ''}${emblem.round ? ' aid-round' : ''}${emblem.variant === 'struck' ? ' struck' : ''}`
   if (ext !== undefined) el.dataset.ext = ext
   if (emblem.hue !== undefined) el.style.setProperty('--emblem-hue', String(emblem.hue))
   if (emblem.tooltip) { el.title = emblem.tooltip; el.setAttribute('aria-label', emblem.tooltip) }

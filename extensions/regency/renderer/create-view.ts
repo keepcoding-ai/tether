@@ -731,7 +731,7 @@ export class CreateCard {
       if (c.owner) {
         const own = el('span', 'rg-own')
         own.title = `Dono da mesa: ${c.owner}`
-        own.append(c.ownerId ? markOf(identityOf({ kind: '', name: c.owner, seed: c.ownerId }), { crown: true }) : glyph('crown-simple', 'Dono da mesa'), el('span', '', c.owner))
+        own.append(c.ownerId ? markOf(identityOf({ kind: '', name: c.owner, seed: c.ownerId, type: c.ownerType }), { crown: true }) : glyph('crown-simple', 'Dono da mesa'), el('span', '', c.owner))
         content.push(own)
       }
       if (!c.isNew) {

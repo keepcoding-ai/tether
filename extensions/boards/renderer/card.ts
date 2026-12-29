@@ -1,6 +1,7 @@
 // The card of one issue on the board, as data and then as DOM. The data (`cardView`) is pure: what waits for the person, the task
 // under way, the owner, up to two tags and the day. Two cards with the same signature are the same card, so the reconcile leaves
 // the node as it is. No requests: the pane gives the click.
+import { identityOf, markOf } from '../../../app/renderer/agent-identity.ts'
 import { icon } from '../../../app/renderer/icons.ts'
 import type { Summary } from '../../issues/schema.ts'
 import { issueNo, issueSpoken, issueTitled, milestoneCount, planStateCount } from '../../issues/words.ts'
@@ -132,11 +133,11 @@ export function buildPlan(p: CardPlan): HTMLElement | undefined {
   return box
 }
 
-/** An agent owner is its identity, one piece (it stops the click, so the card does not open); else plain words. */
+/** An owner is its identity, one piece (an agent's stops the click, so the card does not open); with nobody, plain words. */
 export function buildWho(v: Who, links: OwnerLinks | undefined): HTMLElement {
-  if (links && v.ownerId && v.face && (v.ownerLink === 'link' || v.ownerLink === 'gone')) return agentPiece(v.ownerId, v.face, v.ownerLink, links)
+  if (links && v.ownerId && v.face && v.ownerLink && v.ownerLink !== 'person') return agentPiece(v.ownerId, v.face, v.ownerLink, links)
   const who = el('span', 'bd-who')
-  if (v.ownerLink === 'person') who.append(icon('robot'))
+  if (v.ownerLink === 'person') who.append(markOf(identityOf({ kind: '', name: v.owner, seed: 'user' })))
   who.append(el('span', '', v.owner))
   return who
 }

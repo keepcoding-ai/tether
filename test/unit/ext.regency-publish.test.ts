@@ -125,6 +125,18 @@ describe('the app publishes the Regency entry', () => {
     assert.equal(c.pending(), 0, 'disposed: no timer left (the app\'s debounce and lease, tetherd\'s one lease timer)')
   })
 
+  test('what an owner is goes with it, of a desk, a pane and a channel; anything but the three is left out', () => {
+    const channels = ['soul', 'boss'].map((type, i) => ({
+      id: `c${i}`, name: 'obra', title: 'Obra', owner: { kind: 'agent', id: 'being-lia', name: 'Lia', type }, members: 1, seenByUser: 0, createdAt: '2026-11-27T13:05:00.000Z',
+    })) as unknown as RegencyInput['channels']
+    const tree = publishedTreeOf(entry('A', {
+      owners: { desk: { 'desk-1': { id: 'being-lia', name: 'Lia', type: 'soul' } }, pane: { a1: { id: 'a9', name: 'ana' }, n1: { id: 'a9', name: 'ana', type: 'boss' as never } } }, channels,
+    }))
+    assert.deepEqual(tree.owners, { desk: { 'desk-1': { id: 'being-lia', name: 'Lia', type: 'soul' } }, pane: { a1: { id: 'a9', name: 'ana' }, n1: { id: 'a9', name: 'ana' } } })
+    assert.deepEqual(tree.channels.map((c) => c.owner), [{ kind: 'agent', id: 'being-lia', name: 'Lia', type: 'soul' }, { kind: 'agent', id: 'being-lia', name: 'Lia' }])
+    assert.equal(regencyModelOf(tree).tree[0]!.ownerType, 'soul', 'it reaches the row')
+  })
+
   // RR3.4d: the seal's lines (what an agent is doing) go, capped; the portal keeps the same ceilings.
   test('the seal lines are published, at most SEAL_LINES_MAX, each cut at SEAL_LINE_MAX; no line, no field', () => {
     assert.deepEqual([SEAL_LINES_MAX, SEAL_LINE_MAX], [REMOTE_SEAL_LINES_MAX, REMOTE_SEAL_LINE_MAX], 'the portal and tetherd cap alike')

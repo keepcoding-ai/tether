@@ -128,9 +128,9 @@ export function createDecisions(acts: EffortActs): Decisions {
     edit.type = 'button'
     edit.setAttribute('aria-label', `Editar a decisão: ${d.question}`)
     edit.addEventListener('click', () => { openEdit({ decision: d.id, rev, question: d.question, options: d.options }, edit) })
-    // The agent that asked wears its mark, the name stays as text (the person has none).
+    // Who asked wears its mark, the name stays as text.
     const asked = el('span', 'ef-mut ef-ep-dec-by')
-    if (d.askedBy && d.askedBy !== 'user') asked.append(agentMark(d.askedBy, d.askedByName || d.askedBy))
+    if (d.askedBy) asked.append(agentMark(d.askedBy, d.askedByName || d.askedBy))
     asked.append(`perguntada por ${d.askedByName || d.askedBy}`)
     head.append(mark, el('span', 'ef-ep-dec-k', 'Decisão sua'), asked, edit)
     b.append(head, el('p', 'ef-ep-dec-q', d.question))

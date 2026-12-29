@@ -5,8 +5,9 @@ import { describe, test } from 'node:test'
 import type { ContextMenuItem, ContextMenuRow, TetherUi } from '../../app/renderer/ext-api.ts'
 import { identityOf } from '../../app/renderer/agent-identity-rules.ts'
 import { agentPiece, DrawnOwners, ownerLinks, whoOf, type OwnerLinks } from '../../extensions/boards/renderer/agent-piece.ts'
-import { buildCard, cardSig, cardView } from '../../extensions/boards/renderer/card.ts'
+import { buildCard, buildWho, cardSig, cardView } from '../../extensions/boards/renderer/card.ts'
 import { reconcile } from '../../extensions/boards/renderer/dom.ts'
+import { shareBeings } from '../../extensions/for-agents/renderer/owner-name.ts'
 import type { Summary } from '../../extensions/issues/schema.ts'
 import { FakeElement, page } from './support/channel-dom.ts'
 
@@ -94,6 +95,25 @@ describe('the composition', () => {
     assert.deepEqual(parts(piece), ['aid-letter', 'ch-agent'])
     assert.equal(piece.children[0]!.textContent, 'A')
     assert.equal(piece.getAttribute('aria-label'), 'Antigo')
+  })
+  test('a being that is there: its circle and its name, no engine, not gone and nothing to click', () => {
+    const marks: Record<string, unknown> = { 'being-ana': { name: 'Ana Luz', type: 'soul' } }
+    const objects = { get: (_kind: string, id: string) => marks[id], onDidChange: () => ({ dispose() {} }) }
+    const shared = shareBeings({ objects } as unknown as Parameters<typeof shareBeings>[0])
+    try {
+      const { links, log } = rig({ known: false })
+      const who = whoOf('being-ana', 'Antigo', links)
+      assert.equal(who.ownerLink, 'being')
+      assert.equal(who.owner, 'Ana Luz')
+      const card = buildWho(who, links) as unknown as FakeElement
+      assert.equal(card.tagName, 'SPAN')
+      assert.deepEqual(parts(card), ['aid-letter', 'ch-agent'])
+      assert.ok(card.children[0]!.classList.contains('aid-round'))
+      assert.equal(card.classList.contains('gone'), false)
+      click(card)
+      assert.deepEqual(log, [])
+      assert.equal(whoOf('being-bia', 'Bia', links).ownerLink, 'gone', 'a removed being is gone')
+    } finally { for (const d of shared) d.dispose() }
   })
   test('no owner, the person, or no links: no face', () => {
     const links: OwnerLinks = { get: () => ({ alive: true }), focus: () => true }

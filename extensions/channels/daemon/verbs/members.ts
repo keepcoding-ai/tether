@@ -3,6 +3,7 @@
 import { roleIn, USER } from '../../rules.ts'
 import { beingIsThere, userAt } from '../beings.ts'
 import { slotIsLive } from '../../../../app/shared/agent-info.ts'
+import { isBeingId } from '../../../../src/daemon/beings/id.ts'
 import { CANAL_PROP, idOf, whoRow, optFlag, ownerRow, ok, refOf, resolveChannel, wantString, type VerbDef } from './common.ts'
 
 export const membersVerb: VerbDef = {
@@ -20,7 +21,7 @@ export const membersVerb: VerbDef = {
       const alive = person || beingIsThere(deps.api, seat) || slot !== undefined && slotIsLive(slot)
       const user = userAt(deps.api, seat)
       return {
-        ...(user?.identity ?? { type: person ? 'human' as const : 'agent' as const, ...whoRow(deps, seat) }),
+        ...(user?.identity ?? { type: person ? 'human' as const : isBeingId(seat) ? 'soul' as const : 'agent' as const, ...whoRow(deps, seat) }),
         role: roleIn(seat, ch) ?? 'member', ...(user?.owner !== undefined ? { owner: user.owner } : {}), muted: m.muted !== undefined,
         since: m.since, by: m.by === 'self' || m.by === 'desk' ? m.by : idOf(deps, m.by), alive, path: person ? 'screen' : alive ? deps.api.delivery.routeOf(seat) : 'away',
       }

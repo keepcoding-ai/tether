@@ -2,6 +2,7 @@
 // refusals in plain language. No DOM and no daemon, so a unit test reads them. Words on the screen are Portuguese (P12: dono,
 // membro, moderador, calado).
 import { hueOf } from '../../../app/renderer/agent-hue.ts'
+import { whoIs, type UserType } from '../../../app/renderer/agent-identity-rules.ts'
 import { AGENT_NAME_TEXT, agentNameMenu, goRows } from '../../../app/renderer/agent-name-menu.ts'
 import type { DialogSpec } from '../../../app/shared/dialog.ts'
 import { PANE_STATE_TEXT, paneStateOf, type PaneState, type PaneStateFacts } from '../../../app/shared/pane-state.ts'
@@ -152,6 +153,8 @@ export interface AgentChoice {
   slotId: string; kind: string; name: string; deskId?: string; deskTitle?: string; alive: boolean
   /** `false`: a live agent no pane shows (it runs outside any desk, drawer or pad). */
   placed?: false
+  /** What it is, when it is not an agent. */
+  type?: UserType
 }
 
 export function agentLabel(a: Pick<AgentChoice, 'kind' | 'name'>): string {
@@ -217,7 +220,7 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
     return {
       ...(state ? { state } : {}),
       value: a.slotId, label: agentLabel(a), engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.slotId),
-      ...(m.length > 0 ? { detail: m.join(' · ') } : {}), group: groupOf(a), ...emblemField(a.slotId, emblemOf),
+      ...(m.length > 0 ? { detail: m.join(' · ') } : {}), group: groupOf(a), ...emblemField(a.slotId, emblemOf), ...(a.type ? { type: a.type } : {}),
     }
   }
   // Groups keep their fixed order (the desk's rank); inside each group the rows are alphabetical (stable by pane id).
@@ -262,7 +265,7 @@ export function giveItems(agents: readonly AgentChoice[], members: ReadonlySet<s
     const detail = [...(where ? [where] : []), ...(r.detail ? [r.detail] : [])].join(' · ')
     return { ...r, group: GIVE_GROUP.others, ...(detail ? { detail } : {}) }
   })
-  const self: PickItem<string> = { value: GIVE_SELF, label: 'Você', letter: 'V', hue: hueOf(GIVE_SELF), detail: 'a pessoa retoma o canal' }
+  const self: PickItem<string> = { value: GIVE_SELF, label: 'Você', letter: 'V', hue: hueOf(GIVE_SELF), type: 'human', detail: 'a pessoa retoma o canal' }
   return [...(ownerId === undefined ? [] : [self]), ...inside, ...outside]
 }
 
@@ -276,11 +279,11 @@ export function memberItems(members: readonly MemberInfo[], ownerId: string | un
   return ordered.map(m => memberItem(m, ownerId, emblemOf, kindOf, stateOf))
 }
 
-/** One member as a picker row: the identity (letter, hue, emblem, engine), what it is in the channel and the state of its pane. */
-export function memberItem(m: Pick<MemberInfo, 'id' | 'name' | 'muted' | 'by' | 'deafened'>, ownerId: string | undefined, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string> {
+/** One member as a picker row: the identity (what it is, letter, hue, emblem, engine), what it is in the channel and the state of its pane. */
+export function memberItem(m: Pick<MemberInfo, 'id' | 'type' | 'name' | 'muted' | 'by' | 'deafened'>, ownerId: string | undefined, emblemOf?: EmblemReader, kindOf?: KindReader, stateOf?: StateReader): PickItem<string> {
   return {
     ...stateField(m.id, stateOf),
-    value: m.id, label: m.name, letter: m.name.charAt(0).toUpperCase() || '?', hue: hueOf(m.id),
+    value: m.id, label: m.name, type: whoIs(m.id, m.type), letter: m.name.charAt(0).toUpperCase() || '?', hue: hueOf(m.id),
     detail: [...(m.id === ownerId ? ['dono'] : []), ...(m.muted ? ['calado'] : []), ...(m.deafened ? ['ensurdecido'] : []), ...(m.by === 'desk' ? ['da mesa'] : [])].join(' · '),
     ...emblemField(m.id, emblemOf), ...engineField(m.id, kindOf),
   }

@@ -8,8 +8,8 @@ import { OBJECT_KEYS, type BeingMark, type OwnerId } from '../rules.ts'
 type Objects = Pick<TetherUi, 'objects'>
 
 let shared: Objects['objects'] | undefined
-const listeners = new Set<() => void>()
-const tell = (): void => { for (const l of [...listeners]) l() }
+const listeners = new Set<(id?: OwnerId) => void>()
+const tell = (id?: OwnerId): void => { for (const l of [...listeners]) l(id) }
 
 const markOf = (objects: Objects['objects'], id: OwnerId): BeingMark | undefined => (isBeingId(id) ? objects.get<BeingMark>('pane', id, OBJECT_KEYS.being) : undefined)
 const nameIn = (mark: BeingMark | undefined, id: OwnerId): string | undefined => (mark?.name === id ? undefined : mark?.name)
@@ -26,8 +26,8 @@ export function beingIdentity(id: OwnerId): { name?: string; type?: BeingMark['t
   return { ...(name !== undefined ? { name } : {}), ...(mark.type ? { type: mark.type } : {}) }
 }
 
-/** Fires when what `beingIdentity` answers may have changed. */
-export function onDidChangeBeings(listener: () => void): Disposable {
+/** Fires when what `beingIdentity` answers may have changed: for the being `id`, or for any (undefined). */
+export function onDidChangeBeings(listener: (id?: OwnerId) => void): Disposable {
   listeners.add(listener)
   return { dispose: () => { listeners.delete(listener) } }
 }
@@ -37,7 +37,7 @@ export function shareBeings({ objects }: Objects): Disposable[] {
   shared = objects
   tell()
   return [
-    objects.onDidChange((e) => { if (e.kind === 'pane' && e.key === OBJECT_KEYS.being) tell() }),
+    objects.onDidChange((e) => { if (e.kind === 'pane' && e.key === OBJECT_KEYS.being) tell(e.id) }),
     { dispose: () => { if (shared === objects) { shared = undefined; tell() } } },
   ]
 }

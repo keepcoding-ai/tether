@@ -904,6 +904,17 @@ describe('the mark of an agent that is not live', () => {
   })
 })
 
+describe('the mark of a soul and of the person', () => {
+  test('a circle and the name', async () => {
+    const { agentMark, personMark } = await import('../../extensions/issues/renderer/prop-bar.ts')
+    const soul = agentMark('being-ana', 'Ana') as unknown as FNode
+    assert.equal(soul.querySelectorAll('.aid-letter')[0]!.classList.contains('aid-round'), true)
+    const me = personMark('Guga') as unknown as FNode
+    assert.equal(me.querySelectorAll('.aid-person')[0]!.classList.contains('aid-round'), true)
+    assert.equal(me.querySelectorAll('.aid-name')[0]!.textContent, 'Guga')
+  })
+})
+
 describe('the room of the signs and the state word (issues.css)', () => {
   const css = readFileSync(new URL('../../extensions/issues/renderer/issues.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const card = ':is([data-st="open"], [data-st="taken"], [data-st="delivered"]) > .is-ti'

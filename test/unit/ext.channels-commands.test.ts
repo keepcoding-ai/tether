@@ -262,6 +262,9 @@ test('agent rows carry the engine: the join list from the pane\'s kind, the memb
   const rows = memberItems([m('a', 'Atrium'), m('c', 'conferente')], 'a', 'remove', undefined, id => (id === 'a' ? 'soul' : undefined))
   assert.equal(rows[0]!.engine, 'soul')
   assert.equal('engine' in rows[1]!, false)
+  // What each one is: declared, or told by the id.
+  const kinds = memberItems([m('a', 'A'), m('being-b', 'B'), { ...m('being-c', 'C'), type: 'agent' }], undefined, 'remove')
+  assert.deepEqual(kinds.map(i => i.type), ['agent', 'soul', 'agent'])
 })
 
 test('agent rows carry the emblem the reader gives, and none when it gives none', () => {
@@ -428,6 +431,7 @@ test('giveItems: Você, then "No canal" (members, no owner), then "Outros agente
     ['s3', 'Outros agentes', 'Nesta mesa · obra'],
     ['s4', 'Outros agentes', 'parado'],
   ])
+  assert.deepEqual(items.map(i => i.type), ['human', undefined, undefined, undefined], 'her row is the person')
   assert.equal(giveItems(agents, new Set(['s1']), undefined, 'desk-1')[0]!.value, 's1', 'no owner agent: no Você row, members lead')
 })
 

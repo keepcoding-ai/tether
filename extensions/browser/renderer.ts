@@ -73,6 +73,7 @@ import { EMPTY_DESK_ADDRESS_HINT, EMPTY_DESK_ADDRESS_LABEL, EMPTY_DESK_NEW_TAB, 
 import { BAD_ADDRESS, EDIT_ADDRESS, EDIT_ADDRESS_HINT, NEW_TAB, PERSON_TITLE } from './rules.ts'
 import { BACK, CRASH_BROWSER, CRASH_GONE, CRASH_HUNG, CRASH_PAUSED, CRED_NOT_KEPT, debugOn, displayUrl, EMPTY_HELP, EMPTY_TITLE, FORWARD, LOADING, NOT_LOADED, OFF_ACTION, offHelpFor, ownerChip, ownerHue, PROFILE_ACTION, PROFILE_OPEN, SETTINGS_ENTRY, PROFILE_OPTION, PROFILE_OPTION_HINT, PROFILE_OPTION_LABEL, READ_ONLY_ADDRESS, RELOAD, REOPEN, serveModeOf, shortName, type ServeMode, TAB_FACTS, TAB_INFO_BUTTON, TAB_INFO_NONE, TAB_INFO_TITLE, type TabFactId } from './rules.ts'
 import { withInput } from '../command-input.ts'
+import { beingIdentity } from '../for-agents/renderer/owner-name.ts'
 import { FILE_REACH_REQUEST, type FileReach, newTabAct, type OpenedTab, openFileAct, type OpenFileDeps, pageStateAct } from './agent-acts.ts'
 import { browserEmbeds, type NewTabOutcome } from './renderer/embed.ts'
 import { ownerLabelOf, webTab } from './renderer/web-tab.ts'
@@ -131,7 +132,7 @@ export function activate(ui: TetherUi): IDisposable[] {
   const ownerIdentity = (slotId: string | undefined): Identity | undefined => {
     if (!slotId || isPersonOwned(slotId)) return undefined
     const pane = ui.agents.get(slotId)
-    return identityOf({ kind: pane?.kind ?? '', name: pane?.name ?? agentName(slotId), seed: slotId, emblem: ui.panes.personEmblem(slotId) })
+    return identityOf({ kind: pane?.kind ?? '', name: pane?.name ?? agentName(slotId), seed: slotId, emblem: ui.panes.personEmblem(slotId), type: beingIdentity(slotId)?.type })
   }
   /** Who has each tab (main's views, kept as they come). */
   const controls = new Map<string, ControlView>()
@@ -890,8 +891,8 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.ownerEl.addEventListener('click', () => {
         if (this.turnAsk) { this.toggleTurn(); return }
         const o = this.saved?.ownerSlotId
-        // Her own tab's pill leads nowhere: there is no agent.
-        if (o && !isPersonOwned(o)) ui.agents.focus(o)
+        // Her own tab's pill leads nowhere, nor does a being's: there is no pane.
+        if (o && !isPersonOwned(o) && !isBeingOwned(o)) ui.agents.focus(o)
       })
       this.infoBtn.type = 'button'
       this.infoBtn.dataset.role = 'info'
@@ -1417,7 +1418,7 @@ export function activate(ui: TetherUi): IDisposable[] {
     /** Redraws the owner's pair only when what it shows changed (the pill repaints on every state change of the tab). */
     private paintOwnerId(ident: Identity | undefined): void {
       const m = ident?.mark
-      const key = ident ? `${ident.kind}|${m!.type === 'emblem' ? `e${m!.emblem.name}${m!.emblem.color}${m!.emblem.icon}` : `l${m!.letter}${m!.hue}`}` : ''
+      const key = ident ? `${ident.type}|${ident.kind}|${m!.type === 'emblem' ? `e${m!.emblem.name}${m!.emblem.color}${m!.emblem.icon}` : `l${m!.letter}${m!.hue}`}` : ''
       if (key === this.ownerIdKey) return
       this.ownerIdKey = key
       if (ident) this.ownerId.replaceChildren(identityMark(ident)); else this.ownerId.replaceChildren()
@@ -1433,9 +1434,10 @@ export function activate(ui: TetherUi): IDisposable[] {
       this.ownerEl.dataset.chip = slotId ? c.text : ''
       this.ownerEl.dataset.ended = c.ended ? 'true' : 'false'
       this.ownerEl.dataset.person = this.own() ? 'true' : 'false'
+      this.ownerEl.dataset.being = isBeingOwned(slotId) ? 'true' : 'false'
       this.ownerEl.style.setProperty('--br-hue', String(slotId ? ownerHue(slotId) : 0))
       const toggle = view.owner.toggle
-      this.ownerEl.title = toggle ? toggle.title : this.own() ? PERSON_TITLE : agent ? `Ver o agente: ${agent.name}` : ''
+      this.ownerEl.title = toggle ? toggle.title : this.own() ? PERSON_TITLE : agent && !isBeingOwned(slotId) ? `Ver o agente: ${agent.name}` : ''
       if (toggle) this.ownerEl.setAttribute('aria-expanded', String(!view.ask?.collapsed)); else this.ownerEl.removeAttribute('aria-expanded')
       this.paintOwnerId(this.own() ? undefined : ownerIdentity(slotId))
       this.ownerText.textContent = view.owner.text

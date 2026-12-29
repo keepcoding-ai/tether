@@ -79,6 +79,7 @@
 
 /* An emblem with a letter in place of the glyph (TabEmblem.label: the owner's initial), and one whose owner ended ('struck'). */
 :is(.tether-tab, .pf-r-head) .ext-emblem.letter { width: 16px; height: 16px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1; }
+:is(.tether-tab, .pf-r-head, .qv-head) .ext-emblem.aid-round.aid-round { border-radius: 50%; }
 :is(.tether-tab, .pf-r-head) .ext-emblem.struck { color: var(--fg-dim); background: transparent; box-shadow: none; outline: 1px dashed var(--fg-dim); outline-offset: -1px; opacity: .8; }
 
 /* The thin line under a tab an owner commands (TetherUi.panes.setTabLine), in the owner's hue. */
