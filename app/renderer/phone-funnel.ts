@@ -7,7 +7,7 @@ import { icon, type IconName } from './icons.ts'
 import { isNarrow } from './narrow.ts'
 import { phoneDrawer } from './phone-drawer.ts'
 import {
-  type AgentFacts, type ChannelFacts, chatFacets, chatItems, type ChatItem, type Cuts, type DeskFacts, DESK_FACETS, deskItems, ASLEEP, STATE, STEP,
+  type AgentFacts, type ChannelFacts, chatFacets, chatItems, type ChatItem, type Cuts, type DeskFacts, DESK_FACETS, deskItems, ASLEEP, moveTargets, MOVE_FACETS, STATE, STEP,
   type FunnelBlocks, type FunnelFacet, type FunnelItem, type FunnelLabel, type FunnelView, funnelView, pinId, togglePin, withCut, withoutCut,
 } from './phone-funnel-rules.ts'
 
@@ -16,6 +16,8 @@ export type { AgentFacts, ChannelFacts, DeskFacts, FunnelLabel } from './phone-f
 /** The keys the drawer says while one of the two is open (phoneDrawer.key). */
 export const DESKS_KEY = 'desks'
 export const CHATS_KEY = 'chats'
+/** Not DESKS_KEY: "Mesas" in the bar is not what is open while a desk is being picked. */
+const PICK_DESK_KEY = 'pick-desk'
 
 export interface FunnelDesk extends DeskFacts {
   /** CSS value. main.ts: `deskTokensOf(d, special).fill`. */
@@ -147,6 +149,10 @@ interface Funnel<T extends FunnelItem> {
   which: Which
   key: string
   title: string
+  /** The title goes without the number of items. */
+  uncounted?: boolean
+  /** Its cuts start empty and die with it: the kept ones of `which` are neither read nor written. */
+  ownCuts?: boolean
   placeholder: string
   /** The words of the link to who sleeps in a cut. */
   asleep: string
@@ -154,7 +160,10 @@ interface Funnel<T extends FunnelItem> {
   lead(item: T): Node
   /** The name's own mark (a star). */
   starred?(item: T): boolean
-  go(item: T): void
+  /** After the drawer closed. */
+  go?(item: T): void
+  /** The drawer closed, whatever the way: with the item tapped, or none. Before `go`. */
+  closed?(item: T | undefined): void
   menu?(item: T, x: number, y: number): void
   /** The last row of the first screen. */
   add?: { label: string; run(): void }
@@ -173,6 +182,8 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
 
   let { items, facets } = f.read()
   let pins = loadPins()[f.which]
+  let cuts: Cuts = f.ownCuts ? {} : kept[f.which]
+  let chosen: T | undefined
   let limit = STEP
   let drawn = ''
   let stale = false
@@ -182,7 +193,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
   const life = new AbortController()
 
   const draw = (): void => {
-    const view = funnelView(items, facets, { cuts: kept[f.which], query: field.value, pins, limit })
+    const view = funnelView(items, facets, { cuts, query: field.value, pins, limit })
     const now = JSON.stringify(view)
     if (now === drawn) return
     drawn = now
@@ -205,7 +216,8 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
   }
   /** The person's own gesture: from the top, at once. */
   const cut = (next: Cuts): void => {
-    kept[f.which] = next
+    cuts = next
+    if (!f.ownCuts) kept[f.which] = next
     limit = STEP
     field.value = ''
     draw()
@@ -216,7 +228,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
   const row = (x: T): HTMLElement => {
     const text = el('span', 'fun-text', el('span', 'fun-name', x.name), ...(x.sub ? [el('span', 'fun-sub', x.sub)] : []))
     if (f.starred?.(x)) text.firstElementChild!.prepend(icon('star-fill'))
-    const b = button('fun-row', `row:${x.id}`, () => { phoneDrawer.close(); f.go(x) }, el('span', 'fun-lead', f.lead(x)), text)
+    const b = button('fun-row', `row:${x.id}`, () => { chosen = x; phoneDrawer.close(); f.go?.(x) }, el('span', 'fun-lead', f.lead(x)), text)
     if (x.count > 0) b.append(el('span', x.waiting ? 'cnt' : 'fun-new', x.count > 99 ? '99+' : String(x.count)))
     if (f.menu) b.addEventListener('contextmenu', ev => { ev.preventDefault(); ev.stopPropagation(); f.menu!(x, ev.clientX, ev.clientY) })
     return b
@@ -224,7 +236,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
   const group = (g: FunnelBlocks): HTMLElement[] => [heading(g.title), el('div', 'fun-blocks', ...g.blocks.map(b => {
     const id = pinId(b.facet, b.id)
     // Not `disabled`: an empty block keeps its place and can still be pinned.
-    const e = button(`fun-block${b.hot ? ' hot' : ''}${b.pinned ? ' pinned' : ''}`, `block:${id}`, () => { if (b.count > 0) cut(withCut(kept[f.which], b.facet, b.id)) },
+    const e = button(`fun-block${b.hot ? ' hot' : ''}${b.pinned ? ' pinned' : ''}`, `block:${id}`, () => { if (b.count > 0) cut(withCut(cuts, b.facet, b.id)) },
       el('b', '', String(b.count)), el('span', '', ...(b.color ? [dot(b.color)] : []), b.label))
     if (b.count === 0) e.setAttribute('aria-disabled', 'true')
     e.setAttribute('aria-label', `${b.label}: ${b.count}${b.pinned ? ', fixado' : ''}`)
@@ -256,7 +268,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
     }
     const few = v.rows.length === v.total
     const chips = v.chips.map(c => {
-      const b = button('fun-chip', `chip:${c.facet}`, () => { cut(withoutCut(kept[f.which], c.facet)) }, el('span', '', c.label), '✕')
+      const b = button('fun-chip', `chip:${c.facet}`, () => { cut(withoutCut(cuts, c.facet)) }, el('span', '', c.label), '✕')
       b.setAttribute('aria-label', `Tirar ${c.label}`)
       return b
     })
@@ -266,7 +278,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
       ...v.rows.map(row),
       ...(v.groups.length > 0 ? [heading(`Ainda são ${v.total}. Corte de novo:`, true), ...v.groups.flatMap(group)] : []),
       ...(v.more ? [button('fun-link', 'more', () => { limit += STEP; draw() }, `Mostrar mais ${Math.min(STEP, v.total - v.rows.length)}`)] : []),
-      ...(v.asleep > 0 ? [button('fun-link', 'asleep', () => { cut(withCut(kept[f.which], STATE, ASLEEP)) }, `${f.asleep} neste recorte: ${v.asleep}`)] : []),
+      ...(v.asleep > 0 ? [button('fun-link', 'asleep', () => { cut(withCut(cuts, STATE, ASLEEP)) }, `${f.asleep} neste recorte: ${v.asleep}`)] : []),
     ]
   }
 
@@ -282,7 +294,7 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
   const watching = host.watch(later)
   draw()
   phoneDrawer.open(f.key, {
-    title: `${f.title} · ${items.length}`, body, foot: field, tall: true,
+    title: f.uncounted ? f.title : `${f.title} · ${items.length}`, body, foot: field, tall: true,
     onClose: () => {
       watching.dispose()
       life.abort()
@@ -290,9 +302,12 @@ function openFunnel<T extends FunnelItem>(f: Funnel<T>, host: FunnelHost): void 
       clearTimeout(release)
       // A frame asked for after this would draw what nobody sees.
       pressed = true
+      f.closed?.(chosen)
     },
   })
 }
+
+const deskLead = (d: FunnelDesk | undefined): Node => (d?.icon ? icon(d.icon) : dot(d?.color))
 
 /** "Mesas". Opening it again is up to the bar (`phoneDrawer.key === DESKS_KEY`). */
 export function openDesksFunnel(host: FunnelHost): void {
@@ -304,11 +319,32 @@ export function openDesksFunnel(host: FunnelHost): void {
       looks = new Map(desks.map(d => [d.id, d]))
       return { items: deskItems(desks, host.visitedDesks()), facets: DESK_FACETS }
     },
-    lead: x => { const d = looks.get(x.id); return d?.icon ? icon(d.icon) : dot(d?.color) },
+    lead: x => deskLead(looks.get(x.id)),
     go: x => { host.goToDesk(x.id) },
     ...(host.deskMenu ? { menu: (x: FunnelItem, px: number, py: number) => { const kind = looks.get(x.id)?.kind; if (kind === 'mine' || kind === 'agent') host.deskMenu!(x.id, px, py) } } : {}),
     ...(host.createDesk ? { add: { label: 'Nova mesa', run: () => { host.createDesk!() } } } : {}),
   }, host)
+}
+
+/**
+ * Picks a desk to move something to, out of the desks of the row but `from`: the id of the one tapped, or undefined when the
+ * drawer closes any other way (or the window is not narrow). It shares the pinned blocks of "Mesas", not its cuts.
+ */
+export function pickDeskInFunnel(host: FunnelHost, o: { title: string; from: string }): Promise<string | undefined> {
+  if (!isNarrow()) return Promise.resolve(undefined)
+  return new Promise(resolve => {
+    let looks = new Map<string, FunnelDesk>()
+    openFunnel<FunnelItem>({
+      which: 'desks', key: PICK_DESK_KEY, title: o.title, uncounted: true, ownCuts: true, placeholder: 'Buscar mesa pelo nome', asleep: 'Hibernadas',
+      read: () => {
+        const desks = moveTargets(host.desks(), o.from)
+        looks = new Map(desks.map(d => [d.id, d]))
+        return { items: deskItems(desks, host.visitedDesks()), facets: MOVE_FACETS }
+      },
+      lead: x => deskLead(looks.get(x.id)),
+      closed: x => { resolve(x?.id) },
+    }, host)
+  })
 }
 
 /** "Conversas": the channels and the agents together. */

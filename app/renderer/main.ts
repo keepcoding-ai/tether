@@ -158,7 +158,7 @@ import { applyFollow } from './afar-follow.ts'
 import { faceAfar, SHELL_FACE, shellFace } from './afar-face.ts'
 import { offeredRows, offers } from './afar-offer.ts'
 import { byTouch, isNarrow, Narrow, type NarrowDesk } from './narrow.ts'
-import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel } from './phone-funnel.ts'
+import { chatWaiting, deskWaiting, type FunnelDesk, type FunnelHost, openChatsFunnel, openDesksFunnel, pickDeskInFunnel } from './phone-funnel.ts'
 import { afarPins, windowPins } from './phone-pins.ts'
 import { PcActs } from './afar-acts.ts'
 import { seenName } from '../../src/remote/app-acts.ts'
@@ -3900,15 +3900,21 @@ async function openMove(slotId: string, mode?: MoveMode, target?: string): Promi
   if (op) await runMove(op, slotId)
 }
 
-/** Afar: "Mover…" picks the desk; the place in it is the PC's to give. */
+/** Afar: "Mover…" picks the desk (narrow: in the funnel of "Mesas"); the place in it is the PC's to give. */
 async function moveOnPc(paneId: string): Promise<void> {
   const from = pcDeskOf(paneId)
   if (from === undefined) return
-  const items = desks.desks.filter(d => d.id !== from).map((d): PickItem<string> => ({ value: d.id, label: d.name, icon: d.asleep ? 'moon' : 'cards', group: d.asleep ? 'Mesas hibernadas' : 'Mesas' }))
-  const to = await door.pickList<string>({ title: `Mover ${findPanel(paneId)?.api.title ?? 'a guia'} para`, placeholder: 'Buscar mesa…', items: items.sort((a, b) => Number(a.icon === 'moon') - Number(b.icon === 'moon')), emptyText: 'Nenhuma outra mesa.' })
+  const title = `Mover ${findPanel(paneId)?.api.title ?? 'a guia'} para`
+  const to = isNarrow() ? await pickDeskInFunnel(funnelHost(), { title, from }) : await pickDeskInList(title, from)
   if (to === undefined) return
   if (!(await settledContent(paneId))) { showToast({ text: 'Esta guia tem algo escrito que ainda não foi salvo: ela fica onde está.' }); return }
   await pc!.act({ act: 'panes.move', deskId: from, paneId, to }, 'A guia não foi movida.')
+}
+
+/** The desks a pane of `from` can go to, in one list: the sleeping ones last. */
+function pickDeskInList(title: string, from: string): Promise<string | undefined> {
+  const items = desks.desks.filter(d => d.id !== from).map((d): PickItem<string> => ({ value: d.id, label: d.name, icon: d.asleep ? 'moon' : 'cards', group: d.asleep ? 'Mesas hibernadas' : 'Mesas' }))
+  return door.pickList<string>({ title, placeholder: 'Buscar mesa…', items: items.sort((a, b) => Number(a.icon === 'moon') - Number(b.icon === 'moon')), emptyText: 'Nenhuma outra mesa.' })
 }
 
 /**

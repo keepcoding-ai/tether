@@ -171,6 +171,15 @@ export const DESK_FACETS: readonly FunnelFacet[] = [
   { id: 'kind', title: 'Tipo', options: [{ id: 'mine', label: 'Minhas' }, { id: 'agent', label: 'De agentes' }, { id: 'browser', label: 'Navegador' }, { id: 'drawer', label: 'Gavetas' }] },
 ]
 
+/** The kinds a pane can be moved to: the desks of the row, the person's and the agents'. */
+const MOVE_KINDS: readonly string[] = ['mine', 'agent'] satisfies FunnelDeskKind[]
+/** DESK_FACETS without the kinds a move never offers. */
+export const MOVE_FACETS: readonly FunnelFacet[] = DESK_FACETS.map(f => (f.id === 'kind' ? { ...f, options: f.options.filter(o => MOVE_KINDS.includes(o.id)) } : f))
+
+/** Where a pane of the desk `from` can go. */
+export const moveTargets = <T extends DeskFacts>(desks: readonly T[], from: string): T[] =>
+  desks.filter(d => d.id !== from && d.kind !== undefined && MOVE_KINDS.includes(d.kind))
+
 /** `visited`: the desks this device was in, most recent first. */
 export function deskItems(desks: readonly DeskFacts[], visited: readonly string[]): FunnelItem[] {
   const seen = new Map(visited.map((id, i) => [id, i]))
