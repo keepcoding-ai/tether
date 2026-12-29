@@ -55,7 +55,7 @@ describe('M-1: the attack, with the portal at its real limits', () => {
   test('the revocation that follows reaches the relay: its live ticket is denied there and no notice comes back', async () => {
     const live = b.registry.get(id)!.tickets[0]!
     await revoke(b, id)
-    await until(() => b.relay.house?.deny.has(fromHex(live.ticketId)) || undefined, 5_000, 'the ticket denied at the relay')
+    await until(() => b.relay.house?.deny.has(fromHex(live.ticketId), Math.floor(Date.now() / 1000)) || undefined, 5_000, 'the ticket denied at the relay')
     assert.equal(b.audits().filter((a) => a.act === 'relay.notice').length, 0)
     assert.deepEqual(b.notices.filter((n) => /lista de bloqueio/.test(n)), [])
   })
@@ -105,7 +105,7 @@ describe('M-1: the ceilings hold even with the rhythm off', () => {
       assert.equal(relayDeny(b), 3)
       const live = d.tickets[0]!
       await revoke(b, id)
-      await until(() => b.relay.house?.deny.has(fromHex(live.ticketId)) || undefined, 5_000, 'the revocation at the relay')
+      await until(() => b.relay.house?.deny.has(fromHex(live.ticketId), Math.floor(Date.now() / 1000)) || undefined, 5_000, 'the revocation at the relay')
       assert.equal(relayDeny(b), 4)
     } finally { await b.stop() }
   })

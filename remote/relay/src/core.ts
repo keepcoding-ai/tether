@@ -755,7 +755,7 @@ export class RelayCore {
           this.#log('device.refused', { reasons: 'house-online' })
           return
         }
-        if (house.deny.has(v.ticketId)) { this.#log('device.refused', { reasons: 'not-denied' }); return }
+        if (house.deny.has(v.ticketId, this.#clock.wallS())) { this.#log('device.refused', { reasons: 'not-denied' }); return }
         peer.ticketId = v.ticketId
         if (!this.#openRoute(peer, house, ROUTE_KIND.admit, v.ticketId)) this.#log('limit.routes', {})
       })
@@ -1189,14 +1189,15 @@ export class RelayCore {
   }
 
   #deny(house: HouseEntry, f: Frame<'H_DENY'>): void {
-    const r = house.deny.apply(f, this.#clock.wallS())
+    const nowS = this.#clock.wallS()
+    const r = house.deny.apply(f, nowS)
     if (!r.ok) {
       this.#log('limit.deny', { size: house.deny.size })
       return this.#send(house.peer, encodeOuter({ type: 'R_NOTICE', code: r.notice }))
     }
     // A denied ticket with a live route loses it now: the revoked device does not keep the relay (6.1).
     for (const device of [...house.routes.values()]) {
-      if (device.ticketId && house.deny.has(device.ticketId)) this.#drop(device, WS_CLOSE.normal)
+      if (device.ticketId && house.deny.has(device.ticketId, nowS)) this.#drop(device, WS_CLOSE.normal)
     }
   }
 

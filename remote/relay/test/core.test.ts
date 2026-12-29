@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { DENY_MAX, encodeOuter, randomBytes, toHex, type OuterFrame } from '../../../src/remote/index.ts'
+import { CLOCK_SKEW_S, DENY_MAX, encodeOuter, randomBytes, toHex, type OuterFrame } from '../../../src/remote/index.ts'
 import { RelayCore, type Clock, type Peer, type Timers } from '../src/core.ts'
 import { RELAY_LIMITS, type RelayLimits } from '../src/limits.ts'
 import { benchLimits, FRAMES_PER_SECOND_MEASURED, framesPerSecond } from '../bench/limits.ts'
@@ -593,11 +593,13 @@ describe('relay core: ceilings, idleness and shutdown', () => {
 
 class FakeTime implements Clock, Timers {
   now = 1_000_000
+  /** Moves the wall clock alone, in seconds. */
+  wallAheadS = 0
   #seq = 0
   readonly #queue = new Map<number, { at: number; fn: () => void }>()
   mono(): number { return this.now }
   /** Certificates and tickets are signed against the real wall clock. */
-  wallS(): number { return Math.floor(Date.now() / 1000) }
+  wallS(): number { return Math.floor(Date.now() / 1000) + this.wallAheadS }
   set(fn: () => void, ms: number): unknown {
     const id = ++this.#seq
     this.#queue.set(id, { at: this.now + ms, fn })
@@ -1178,6 +1180,23 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     core.message(H.peer, denyOne(), true)
     assert.equal(notices(H.conn), 1, 'a token came back after a second')
     assert.equal(H.conn.closedWith, undefined)
+    core.shutdown()
+  })
+
+  test('a denial ends at its deadline with no other H_DENY; a revocation with a long exp still refuses then', async () => {
+    const t = timed()
+    const { core } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const [short, revoked] = [await makeDevice(h, AUD), await makeDevice(h, AUD)]
+    const now = t.time.wallS()
+    const entries = [{ ticketId: short.ticketId, exp: now + 600 }, { ticketId: revoked.ticketId, exp: now + 86_400 }]
+    core.message(H.peer, encodeOuter({ type: 'H_DENY', entries, overflow: false }), true)
+    const refused = async (d: Device): Promise<string[]> => (await attempt(t, 'device', nR => deviceAdmit(d, nR, AUD))).frames
+    assert.deepEqual(await refused(short), ['0105'], 'inside the deadline')
+    t.time.wallAheadS = 600 + CLOCK_SKEW_S + 1
+    assert.equal((await device(core, short)).reply, 'R_OK')
+    assert.deepEqual(await refused(revoked), ['0105'])
     core.shutdown()
   })
 
