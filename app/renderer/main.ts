@@ -203,6 +203,7 @@ import { ConfigurationRegistry, readExtensionsSettings, withSetting, writeExtens
 import { MenuId, type MenuItem as RegistryMenuItem } from '../shared/vscode-menu-registry.ts'
 import { appMenuRows, coreMenuRegistry, menuItemOf, type AppMenuItem } from './app-menu.ts'
 import { phoneMenu } from './menu-phone.ts'
+import { hostPopup, type HostedPopup } from './phone-popup.ts'
 import { attachSubmenus, followPointer } from './menu-submenus.ts'
 import { bindMenuControl, stepControl, type MenuControl, type MenuControlView } from './menu-control.ts'
 import { compareFolders, deriveFolders, EMPTY_WORKSPACE, folderOf, isEmptyChange, moveFolder, openFolder as openWorkspaceFolder, pathKey, pinnedInOrder, readWorkspace, togglePin, unpinFolder, workspaceCommands, type PaneSource, type ProjectFolder, type WorkspaceState } from './workspace.ts'
@@ -7916,6 +7917,9 @@ function setupThemeMenu(): void {
   })
 }
 
+/** The connection popover while it is in the phone's drawer; undefined from 700 px up. */
+let connHosted: HostedPopup | undefined
+
 /** The connection icon's popover: shows on hover, and stays open on click until a click outside or Esc. */
 function setupConnectionPopover(): void {
   const wrap = $('conn-wrap')
@@ -7927,12 +7931,15 @@ function setupConnectionPopover(): void {
     renderConnection()
     wrap.classList.toggle('pinned', open)
     btn.setAttribute('aria-expanded', String(open))
-    if (open) statusBar?.close()
+    if (!open) { connHosted?.close(); return }
+    statusBar?.close()
+    connHosted = hostPopup($('conn-pop'), { title: 'Conexão', key: 'connection', opener: btn, closed: () => { connHosted = undefined; wrap.classList.remove('pinned'); btn.setAttribute('aria-expanded', 'false') } })
   })
-  document.addEventListener('click', ev => { if (!wrap.contains(ev.target as Node)) { wrap.classList.remove('pinned'); btn.setAttribute('aria-expanded', 'false') } })
+  // In the drawer, the click outside and Esc are the drawer's.
+  document.addEventListener('click', ev => { if (!connHosted && !wrap.contains(ev.target as Node)) { wrap.classList.remove('pinned'); btn.setAttribute('aria-expanded', 'false') } })
   btn.setAttribute('aria-controls', 'conn-pop')
   document.addEventListener('keydown', ev => {
-    if (ev.key !== 'Escape' || !wrap.classList.contains('pinned')) return
+    if (ev.key !== 'Escape' || connHosted || !wrap.classList.contains('pinned')) return
     const inside = wrap.contains(document.activeElement) && document.activeElement !== btn
     wrap.classList.remove('pinned'); btn.setAttribute('aria-expanded', 'false')
     if (inside) btn.focus() // the focus was on a button inside the popover, which is about to disappear
@@ -7958,6 +7965,7 @@ function addSearchSource(source: SearchSource): () => void {
 }
 
 function closeToolbarPopups(): void {
+  connHosted?.close()
   statusBar?.close()
   bell?.close()
   $('conn-wrap').classList.remove('pinned')
@@ -7996,7 +8004,7 @@ function setupUi(): void {
     openSlot: slotId => openSlot(slotId, true, true),
     openUpdate: () => { if (settingsRevealer) settingsRevealer(UPDATE_CHANNEL_KEY); else void commands.run('settings.show', 'menu') },
     showSettings: key => { if (settingsRevealer) settingsRevealer(key); else void commands.run('settings.show', 'menu') },
-    closeOthers: () => { statusBar?.close(); $('conn-wrap').classList.remove('pinned'); closeThemeMenu() },
+    closeOthers: () => { connHosted?.close(); statusBar?.close(); $('conn-wrap').classList.remove('pinned'); closeThemeMenu() },
   })
   // A ⚡: to its drawer, and the same click back to the desk the person came from (toggleTarget). The arrow: the drawers' menu.
   const drawerArrow = $('btn-drawer-menu')
