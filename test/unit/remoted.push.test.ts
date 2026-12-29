@@ -194,7 +194,7 @@ describe('the house tells a device whose app is closed', () => {
   }
 
   before(async () => {
-    bench = await startHouseBench({ origin: ORIGIN, attention, reads, push: { send: f.send }, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, attention, reads, push: { send: f.send } })
     await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     b = await browser()
   })
@@ -317,7 +317,7 @@ describe('the house: 404/410 from the push service', () => {
   test('the subscription goes from the house and the registry', async () => {
     const attention = new AttentionView()
     const f = fakeSender(() => 410)
-    const bench = await startHouseBench({ origin: ORIGIN, attention, push: { send: f.send }, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000 } })
+    const bench = await startHouseBench({ origin: ORIGIN, attention, push: { send: f.send } })
     try {
       await registerAndUnlock(bench.fresh, bench.device.kD.pub)
       const b = await browser()

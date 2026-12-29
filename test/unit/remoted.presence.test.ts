@@ -7,13 +7,18 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { b64url, toHex, utf8 } from '../../src/remote/bytes.ts'
-import { assertionChallenge, CLOSE, PRESENCE, registrationChallenge, relyingParty, RES_STATUS } from '../../src/remote/index.ts'
+import { ABS_LOCK_MS, assertionChallenge, CLOSE, EVT, IDLE_LOCK_BY_LOCK_MS, IDLE_LOCK_MS, OP_CODES, PRESENCE, registrationChallenge, relyingParty, RES_STATUS } from '../../src/remote/index.ts'
 import { deviceView, parseRegistry, serializeRegistry, type DeviceEntry } from '../../extensions/remote/rules.ts'
-import { act, actId, challenge, ORIGIN, present, RP_ID, SoftAuthenticator } from './remoted.authenticator.ts'
+import { DevicePresence, PRESENCE_CLOCK } from '../../src/remoted/uv.ts'
+import { pipeReads } from '../../src/remoted/reads.ts'
+import type { PipeWrites } from '../../src/remoted/writes.ts'
+import { AttentionView } from '../../src/remoted/attention.ts'
+import type { SlotState } from '../../src/daemon/protocol.ts'
+import { act, actId, challenge, ORIGIN, present, registerAndUnlock, RP_ID, SoftAuthenticator } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { until, type DeviceSession, type TestDevice } from './remoted.helpers.ts'
 
-const OP = { info: 0x0001, renew: 0x0002, challenge: 0x0003, assert: 0x0004, register: 0x0005, lock: 0x0007, list: 0x0100, watch: 0x0101, revoke: 0x0601 }
+const OP = { info: 0x0001, renew: 0x0002, challenge: 0x0003, assert: 0x0004, register: 0x0005, lock: 0x0007, ways: OP_CODES['uv.ways'], list: 0x0100, watch: 0x0101, revoke: 0x0601 }
 
 const lastAudit = (bench: HouseBench, act: string) => bench.audits().filter((l) => l.act === act).at(-1)
 
@@ -30,7 +35,7 @@ describe('presence in the portal', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, askDelayMs: 30,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     auth = await SoftAuthenticator.make()
     id = toHex(bench.device.result!.deviceId)
@@ -180,35 +185,45 @@ describe('presence in the portal', () => {
     s.leg.close()
   })
 
-  test('refusals by the counter do not lock out; five invalid proofs close the sessions and lock the device out for 5 min', async () => {
+  test('refusals by the counter do not count, nor proofs with no live challenge; five bad ones lock what was open and make the lock wait, and no session closes', async () => {
     const s = await connect()
+    const c = await challenge(s, 'unlock')
+    const late = await auth.assert(c.challenge, c.uvCtr, { signCount: 6 })
+    await challenge(s, 'unlock') // replaced: the proof of the first one comes late
+    for (let i = 0; i < 6; i++) {
+      assert.equal((await s.request(OP.assert, {}, { actId: actId(), uvProof: late })).status, RES_STATUS.presenceRequired)
+      assert.equal(lastAudit(bench, 'uv.assert')?.result, 'refused:challenge')
+    }
     for (let i = 0; i < 4; i++) assert.equal((await present(s, auth, 'unlock', { signCount: 3 })).status, RES_STATUS.presenceRequired)
     for (let i = 0; i < 4; i++) assert.equal((await present(s, auth, 'unlock', { signCount: 7, origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
-    assert.equal(lastAudit(bench, 'uv.lockout'), undefined, 'four counter refusals and four invalid proofs: no lockout')
+    assert.equal(lastAudit(bench, 'uv.lockout'), undefined, 'six late proofs, four counter refusals and four invalid proofs: no lockout')
     assert.equal((await present(s, auth, 'unlock', { signCount: 7 })).status, RES_STATUS.ok, 'a valid proof starts the count again')
     const other = await connect()
     for (let i = 0; i < 4; i++) assert.equal((await present(s, auth, 'unlock', { signCount: 8, origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
     assert.equal((await present(s, auth, 'unlock', { signCount: 8, origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
-    await until(() => (s.closed && other.closed) || undefined, 5_000, 'every session of the device closed')
-    assert.deepEqual([s.closed!.code, other.closed!.code], [CLOSE.limit, CLOSE.limit])
     assert.deepEqual([lastAudit(bench, 'uv.lockout')?.result, lastAudit(bench, 'uv.lockout')?.deviceId], ['locked', id])
-    const back = await connect()
-    assert.equal(back.info!.presence, PRESENCE.locked, 'the lockout dropped the unlock')
-    assert.equal((await back.request(OP.challenge, { purpose: 'unlock' })).status, RES_STATUS.limit, 'locked out')
-    back.leg.close()
+    for (const x of [s, other]) assert.equal((await x.request(OP.info)).body.presence, PRESENCE.locked, 'the unlock dropped, and the session answers')
+    const { retryAt } = ((await s.request(OP.ways)).body as { lock: { retryAt?: number } }).lock
+    const left = retryAt! * 1000 - Date.now()
+    assert.ok(left > 25_000 && left <= 31_000, `${left}`)
+    assert.equal((await present(other, auth, 'unlock', { signCount: 9 })).status, RES_STATUS.limit, 'a good proof meets the wait, after its challenge was given')
+    assert.equal(lastAudit(bench, 'uv.assert')?.result, 'refused:locked-out')
+    assert.deepEqual([s.closed, other.closed], [undefined, undefined])
+    s.leg.close()
+    other.leg.close()
   })
 })
 
 // Test 56 of fio-spec 9.2 (E-11): only a gesture resets the idle clock. A PWA that follows who waits and reads in the
-// background for 16 min, by the portal's clock, is locked at IDLE_LOCK; the session family stays, and a proof unlocks.
+// background for 16 min, by the portal's clock (an idle time of 15 min for every way), is locked at it; the session family stays, and a proof unlocks.
 describe('idle by background reads (fio-spec 9.2 test 56)', () => {
   let bench: HouseBench
   let offsetMs = 0
   const STEP_MS = 30_000 // under HB_TIMEOUT: every step carries a record, so the session lives while the clock runs
   before(async () => {
     bench = await startHouseBench({
-      origin: ORIGIN, now: () => Date.now() + offsetMs,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      origin: ORIGIN, now: () => Date.now() + offsetMs, presenceClock: { idleMs: IDLE_LOCK_MS },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
   })
   after(async () => { await bench?.stop() })
@@ -251,7 +266,7 @@ describe('a credential keeps its relying party; another origin of the PWA voids 
   let id: string
   const OTHER = 'https://other.example'
   before(async () => {
-    bench = await startHouseBench({ origin: ORIGIN, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, limits: { hsPerTicketPerMin: 1_000 } })
     auth = await SoftAuthenticator.make()
     id = toHex(bench.device.result!.deviceId)
     const fresh = bench.fresh
@@ -342,5 +357,203 @@ describe('the registry keeps the credential (extensions/remote/rules.ts)', () =>
     assert.equal(deviceView(entry({ credential: kept }), relyingParty('https://other.example')).stale, true, 'it had one: locked, not a reader')
     assert.equal(deviceView(entry({ credential: kept }), relyingParty(ORIGIN)).stale, undefined)
     assert.equal(deviceView(entry(), relyingParty(ORIGIN)).stale, undefined, 'it never had one')
+  })
+})
+
+describe('the lock by lack of use (DevicePresence)', () => {
+  const T = 1_000_000_000
+  const BOTH = ['lock', 'code'] as const
+  const state = (p: DevicePresence, now: number, ways: readonly ('lock' | 'code')[] = BOTH): unknown[] => [p.presence(now), p.idleLocked(now, ways)]
+  const open = [PRESENCE.unlocked, false], idle = [PRESENCE.locked, true], shut = [PRESENCE.locked, false]
+  /** Opened by `by` at T and locked by lack of use. */
+  const idled = (by: 'lock' | 'code'): { p: DevicePresence; at: number } => {
+    const p = new DevicePresence(), at = T + (by === 'lock' ? IDLE_LOCK_BY_LOCK_MS : IDLE_LOCK_MS)
+    p.unlock(T, by)
+    assert.deepEqual(state(p, at), idle)
+    return { p, at }
+  }
+
+  test('8 h when the device\'s own lock opened it, 15 min when a code did; the last unlock decides, and a gesture renews its own time', () => {
+    assert.deepEqual({ ...PRESENCE_CLOCK }, { idleMs: 15 * 60_000, idleLockMs: 8 * 3600_000, absMs: 12 * 3600_000 })
+    for (const [by, ms] of [['lock', 8 * 3600_000], ['code', 15 * 60_000]] as const) {
+      const p = new DevicePresence()
+      p.unlock(T, by)
+      assert.deepEqual(state(p, T + ms - 1), open, by)
+      p.gesture(T + ms - 1)
+      assert.deepEqual(state(p, T + ms), open, by)
+    }
+    const p = new DevicePresence()
+    p.unlock(T, 'lock')
+    p.unlock(T + 1, 'code')
+    assert.deepEqual(state(p, T + 1 + IDLE_LOCK_MS), idle, 'a code over the lock: 15 min')
+    p.unlock(T, 'code')
+    p.elevate(T + 1, 'lock')
+    assert.deepEqual(state(p, T + 1 + IDLE_LOCK_MS), open, 'the lock over a code: 8 h')
+    assert.equal(p.elevUntilS(T + 1 + IDLE_LOCK_MS + 1000), 0, 'the window stays at 15 min')
+  })
+
+  test('the ceiling of 12 h holds for both, and is no lack of use, nor is what comes past it', () => {
+    for (const by of BOTH) {
+      const p = new DevicePresence()
+      p.unlock(T, by)
+      for (let t = T; t < T + ABS_LOCK_MS; t += IDLE_LOCK_MS / 2) p.gesture(t)
+      assert.deepEqual(state(p, T + ABS_LOCK_MS - 1), open)
+      assert.deepEqual(state(p, T + ABS_LOCK_MS), shut, by)
+      const q = idled(by).p
+      assert.deepEqual(state(q, T + ABS_LOCK_MS - 1), idle)
+      assert.deepEqual(state(q, T + ABS_LOCK_MS), shut, 'the reason ends with the 12 h of that unlock')
+      const r = new DevicePresence()
+      r.unlock(T, by)
+      assert.deepEqual(state(r, T + ABS_LOCK_MS + 1), shut, 'both passed before anybody asked')
+    }
+  })
+
+  test('no reason when it never opened, was locked, or was locked out, before or after the lack of use', () => {
+    assert.deepEqual(state(new DevicePresence(), T), shut)
+    const p = new DevicePresence()
+    p.unlock(T, 'lock')
+    p.lock()
+    assert.deepEqual(state(p, T + 1), shut)
+    p.unlock(T, 'lock')
+    p.lock()
+    assert.deepEqual(state(p, T + IDLE_LOCK_BY_LOCK_MS), shut, 'locked by the person, however long after')
+    const a = idled('lock')
+    a.p.lock()
+    assert.deepEqual(state(a.p, a.at), shut)
+    for (const way of BOTH) {
+      const b = idled('lock')
+      for (let i = 0; i < 4; i++) assert.equal(b.p.invalid(way, b.at), 'invalid')
+      assert.equal(b.p.invalid(way, b.at), 'locked-out')
+      assert.deepEqual(state(b.p, b.at), shut)
+    }
+    const c = idled('code')
+    c.p.unlock(c.at, 'code')
+    assert.deepEqual(state(c.p, c.at), open)
+    c.p.lock()
+    assert.deepEqual(state(c.p, c.at), shut)
+  })
+
+  test('no reason once the way that opened it is taken away, even if it comes back; another way says nothing', () => {
+    for (const by of BOTH) {
+      const other = by === 'lock' ? 'code' : 'lock'
+      const { p, at } = idled(by)
+      assert.equal(p.keep([by], at), false)
+      assert.deepEqual(state(p, at), idle, 'the other way went')
+      assert.deepEqual(state(p, at, [other]), shut, 'not a way of the device now')
+      assert.equal(p.keep([other], at), false)
+      assert.deepEqual(state(p, at), shut)
+      const q = new DevicePresence()
+      q.unlock(T, by)
+      assert.equal(q.keep([other], T + 1), true)
+      assert.deepEqual(state(q, T + 1), shut)
+      const r = new DevicePresence()
+      r.unlock(T, by)
+      r.keep([other], at) // the lack of use is only seen here
+      assert.deepEqual(state(r, at), shut)
+    }
+  })
+})
+
+describe('what a locked device is told, through a real House', () => {
+  const PAGE = OP_CODES['channels.page'], SAY = OP_CODES['channels.say']
+  const STEP_MS = 21_000 // over the idle time of this bench, under HB_TIMEOUT
+  let offsetMs = 0
+  let room = true
+  let bench: HouseBench
+  let auth: SoftAuthenticator
+  let s: DeviceSession
+  let id: string
+  const asked: string[] = []
+  const attention = new AttentionView()
+  const writes: PipeWrites = {
+    get room() { return room }, inflight: 0, late: 0,
+    write: () => { const answer = Promise.resolve({ line: { seq: 1 } }); return { answer, settled: answer.then((result) => ({ ok: true as const, result })) } },
+  }
+  const why = async (op = OP.list, on = s): Promise<unknown[]> => { const r = await on.request(op, op === PAGE ? { channel: 'c_1' } : {}); return [r.status, r.body] }
+  const IDLE = [RES_STATUS.locked, { error: 'idle-lock' }], BARE = [RES_STATUS.locked, {}]
+  const pass = async (ms = STEP_MS): Promise<void> => {
+    for (let left = ms; left > 0; left -= STEP_MS) { offsetMs += Math.min(left, STEP_MS); await new Promise((r) => setTimeout(r, 150)) }
+  }
+  const unlock = async (): Promise<void> => { assert.equal((await present(s, auth)).status, RES_STATUS.ok) }
+  before(async () => {
+    bench = await startHouseBench({
+      origin: ORIGIN, now: () => Date.now() + offsetMs, presenceClock: { idleMs: 20_000, absMs: 100_000 }, attention, writes,
+      reads: pipeReads(async (b) => { asked.push(b.name); return { result: { channels: [], lines: [] } } }), limits: { hsPerTicketPerMin: 1_000 },
+    })
+    s = bench.fresh
+    id = toHex(bench.device.result!.deviceId)
+  })
+  after(async () => { await bench?.stop() })
+
+  test('never unlocked: no reason; idle: `idle-lock`, to every session of the device, until the person locks it', async () => {
+    assert.deepEqual(await why(), BARE)
+    auth = await registerAndUnlock(s, bench.device.kD.pub)
+    await pass()
+    assert.deepEqual(await why(), IDLE)
+    assert.deepEqual(await why(OP.list, await bench.connect()), IDLE)
+    assert.equal((await s.request(OP.lock, {}, { actId: actId() })).status, RES_STATUS.ok)
+    assert.deepEqual(await why(), BARE)
+  })
+
+  test('idle, it gets no event and no answer of a read; unlocked, it gets them', async () => {
+    await unlock()
+    assert.equal((await s.request(OP.watch)).status, RES_STATUS.ok)
+    const changes = (): number => s.events.filter((e) => e.evt === EVT.attentionChanged.code).length
+    const waits = (slotId: string): void => attention.state({ slotId, attention: 'waiting' } as SlotState)
+    await pass()
+    const from = s.events.length, reads = asked.length
+    waits('s-1')
+    for (const op of [OP.list, OP.watch, PAGE]) assert.deepEqual(await why(op), IDLE)
+    await new Promise((r) => setTimeout(r, 400))
+    assert.deepEqual([s.events.length, asked.length], [from, reads], 'nothing told, and tetherd not even asked')
+    await unlock()
+    const seen = changes()
+    waits('s-2')
+    await until(() => changes() > seen || undefined, 3_000, 'the event after the unlock')
+    assert.equal((await why())[0], RES_STATUS.ok)
+    assert.equal((await why(PAGE))[0], RES_STATUS.ok)
+    assert.equal(asked.length, reads + 1)
+  })
+
+  test('a request that waited while the time ran out is told the same as it starts', async () => {
+    await unlock()
+    const say = (): Promise<{ status: number; body: Record<string, unknown> }> => s.request(SAY, { channel: 'c_1', text: 'oi' }, { actId: actId() })
+    for (const locks of [false, true]) {
+      room = false
+      const waited = say()
+      await s.request(OP.info)
+      if (locks) await s.request(OP.lock, {}, { actId: actId() })
+      else await pass()
+      room = true
+      const r = await waited
+      assert.deepEqual([r.status, r.body], locks ? BARE : IDLE)
+      await unlock()
+    }
+  })
+
+  test('no reason after five wrong proofs, the ceiling, the way taken away, nor in a new portal', async () => {
+    await pass()
+    assert.deepEqual(await why(), IDLE)
+    for (let i = 0; i < 5; i++) assert.equal((await present(s, auth, 'unlock', { origin: 'https://evil.example' })).status, RES_STATUS.presenceRequired)
+    assert.deepEqual(await why(), BARE, 'locked out')
+    await pass(2 * STEP_MS) // the wait of the lock
+    await unlock()
+    await pass()
+    assert.deepEqual(await why(), IDLE)
+    await pass(4 * STEP_MS)
+    assert.deepEqual(await why(), BARE, 'past the ceiling of that unlock')
+    await unlock()
+    await pass()
+    assert.deepEqual(await why(), IDLE)
+    const ways = (w: ('lock' | 'code')[]): void => { bench.registry.get(id)!.ways = w; bench.tell(id) }
+    ways(['code'])
+    ways(['lock'])
+    assert.deepEqual(await why(), BARE, 'its way went and came back')
+    await unlock()
+    await pass()
+    assert.deepEqual(await why(), IDLE)
+    await bench.restart()
+    s = await bench.connect()
+    assert.deepEqual(await why(), BARE)
   })
 })

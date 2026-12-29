@@ -99,6 +99,42 @@ describe('pipeActs: the act path of the portal', () => {
     assert.equal(logs.some((l) => /slotId|restart/.test(l)), false, 'the log carries no argument')
   })
 
+  test('`room` says whether an act sent now would pass the ceilings: in flight, and late', async () => {
+    const hold: ((v: Record<string, unknown>) => void)[] = []
+    const acts = pipeActs(() => new Promise((res) => { hold.push(res) }), { max: 1, timeoutMs: 30, lateMax: 2 })
+    const send = () => { const f = acts.act({ t: 'restart', slotId: 's' }); f.answer.catch(() => {}); return f }
+    assert.equal(acts.room, true)
+    const a = send()
+    assert.equal(acts.room, false, 'one in flight')
+    await assert.rejects(a.answer)
+    assert.equal(acts.room, true, 'one late, below the ceiling')
+    await assert.rejects(send().answer)
+    assert.deepEqual([acts.inflight, acts.late, acts.room], [0, 2, false], 'the late ones fill it')
+    hold.shift()!({})
+    await a.settled
+    await until(() => acts.room || undefined, 1_000, 'one came back')
+  })
+
+  test('over `readMax` a read of this path waits its turn; the wait ends by the same time as a read, with `timeout`', async () => {
+    const sent: { name: unknown; answer: () => void }[] = []
+    const acts = pipeActs((m) => new Promise((res) => { sent.push({ name: (m as { name?: unknown }).name, answer: () => res({ ok: true }) }) }), { readMax: 1, readTimeoutMs: 2_000 })
+    const got = ['a', 'b', 'c'].map(() => acts.read({ t: 'proc-list' }))
+    for (let i = 0; i < 3; i++) {
+      await until(() => sent.length === i + 1 || undefined, 1_000, `${i + 1} sent`)
+      await new Promise((r) => setTimeout(r, 10))
+      assert.equal(sent.length, i + 1, 'one at a time')
+      sent[i]!.answer()
+      await got[i]
+    }
+    let asked = 0
+    const stuck = pipeActs(() => { asked++; return new Promise(() => {}) }, { readMax: 1, readTimeoutMs: 40 })
+    const one = stuck.read({ t: 'proc-list' })
+    const two = stuck.read({ t: 'proc-list' })
+    const three = stuck.read({ t: 'proc-list' })
+    for (const r of await Promise.allSettled([one, two, three])) assert.ok(r.status === 'rejected' && r.reason instanceof ActError && r.reason.why === 'timeout')
+    assert.ok(asked >= 1 && asked <= 3)
+  })
+
   test("tetherd's refusal keeps its code; any other failure is `failed`", async () => {
     const r = pipeActs(async () => { throw new DaemonError('unknown-slot', `slot desconhecido: ${MARKER}`) }).act({ t: 'stop', slotId: 's', why: 'end' })
     await assert.rejects(r.answer, (e: unknown) => e instanceof ActError && e.why === 'refused' && e.code === 'unknown-slot')
@@ -168,7 +204,7 @@ describe('the management acts through a real House', () => {
 
   before(async () => {
     acts = pipeActs((m) => b.request(m as Sent), { timeoutMs: 300 })
-    bench = await startHouseBench({ origin: ORIGIN, acts, actTimeoutMs: 300, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, acts, actTimeoutMs: 300, limits: { hsPerTicketPerMin: 1_000 } })
     allScopes.push(...bench.registry.get(deviceId())!.scopes)
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh

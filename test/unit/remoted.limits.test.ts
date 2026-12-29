@@ -1,18 +1,18 @@
 // The limits of the portal in one place (src/remoted/limits.ts; fio-spec 5.8; plano §2 "DoS na casa pelo relay"): the
-// values that existed stay what they were, the house keeps none of its own, and a device that goes over its rate is
-// answered `limit`, leaves a line and, if it insists, loses the session.
+// values that existed stay what they were, the house keeps none of its own, and a paired device's requests have no rate: many of them are
+// ordered (src/remoted/queue.ts), never refused nor cut.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  CERT_ROLE_TICKET, CLOSE, decodeOuter, encodeOuter, generateRoleKey, issueKeyCert, MAX_INNER, RES_STATUS, ROUTE_KIND, ROUTES_PER_HOUSE,
+  CERT_ROLE_TICKET, decodeOuter, encodeOuter, generateRoleKey, issueKeyCert, MAX_INNER, RES_STATUS, ROUTE_KIND, ROUTES_PER_HOUSE,
   SESSIONS_PER_DEVICE,
 } from '../../src/remote/index.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
 import { House } from '../../src/remoted/house.ts'
-import { DeviceLimiter, LIMITS } from '../../src/remoted/limits.ts'
+import { LIMITS } from '../../src/remoted/limits.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
 import { until } from './remoted.helpers.ts'
 
@@ -23,10 +23,20 @@ const actId = (): Uint8Array<ArrayBuffer> => crypto.getRandomValues(new Uint8Arr
 describe('the limits that already existed keep their values and live in one place', () => {
   test('values of spec 5.8 and of the portal, unchanged', () => {
     assert.deepEqual(
-      { r: LIMITS.routesPerHouse, d: LIMITS.sessionsPerDevice, s: LIMITS.sessionsMax, h: LIMITS.hsPerTicketPerMin, p: LIMITS.hsPendingMax, deny: LIMITS.hsRateDenyS, i: LIMITS.inflightMax, q: LIMITS.routeQueueMax },
-      { r: ROUTES_PER_HOUSE, d: SESSIONS_PER_DEVICE, s: 32, h: 6, p: 32, deny: 600, i: 16, q: 32 },
+      { r: LIMITS.routesPerHouse, d: LIMITS.sessionsPerDevice, s: LIMITS.sessionsMax, h: LIMITS.hsPerTicketPerMin, p: LIMITS.hsPendingMax, deny: LIMITS.hsRateDenyS, q: LIMITS.routeQueueMax },
+      { r: ROUTES_PER_HOUSE, d: SESSIONS_PER_DEVICE, s: 32, h: 6, p: 32, deny: 600, q: 32 },
     )
     assert.ok(Object.isFrozen(LIMITS))
+  })
+
+  test('no limit is a rate of what a paired device asks, nor a count of refusals that ends its session', () => {
+    assert.deepEqual(Object.keys(LIMITS).filter((k) => /^(req|gesture|speech|typing|fileChunk).*PerMin$|strike|inflight/i.test(k)), [])
+  })
+
+  test('the waits of wrong proofs are per device and way, and short; the house has none', () => {
+    assert.deepEqual([LIMITS.uvWrongMax, LIMITS.uvWaitMs, LIMITS.uvWaitMaxMs, LIMITS.codeGuessWarn, LIMITS.codeWrongWindowMs], [5, 30_000, 5 * 60_000, 10, 24 * 3600_000])
+    assert.ok(LIMITS.codeWrongKept <= 1000, 'the file refuses more')
+    assert.deepEqual(Object.keys(LIMITS).filter((k) => /PerHouse$|^codeBlock/.test(k) && /code/i.test(k)), [])
   })
 
   test('the house declares no limit of its own', () => {
@@ -78,91 +88,49 @@ describe('the frames waiting in the portal have a ceiling in bytes, per route an
   })
 })
 
-describe('the rate of one device', () => {
-  const lim = { reqPerDevicePerMin: 3, gesturesPerDevicePerMin: 2, strikesMax: 3 }
-
-  test('over the ceiling → limit, a third strike → close; a refused request does not use the window; a minute later it is fresh', () => {
-    const l = new DeviceLimiter(lim)
-    assert.deepEqual([0, 1, 2].map((t) => l.request(t)), ['ok', 'ok', 'ok'])
-    assert.deepEqual([3, 4, 5].map((t) => l.request(t)), ['limit', 'limit', 'close'])
-    assert.equal(l.request(60_002), 'ok', 'the first window ended; the strikes slide too')
-  })
-
-  test('gestures have their own, lower ceiling', () => {
-    const l = new DeviceLimiter(lim)
-    assert.deepEqual([0, 1, 2].map((t) => l.gesture(t)), ['ok', 'ok', 'limit'])
-    assert.equal(l.request(3), 'ok', 'a gesture over its rate does not use the request window')
-  })
-
-  test('memory does not grow with the flood: a thousand refused requests keep the lists at their ceilings', () => {
-    const l = new DeviceLimiter(lim)
-    for (let t = 0; t < 1000; t++) l.request(t)
-    assert.equal(l.request(1001), 'close')
-  })
-
-  test('the defaults are the ones of limits.ts', () => {
-    assert.ok(LIMITS.reqPerDevicePerMin > LIMITS.gesturesPerDevicePerMin)
-    assert.ok(LIMITS.strikesMax >= 2)
-  })
-})
-
-describe('a device over its rate, on a house in this process: limit, a line, then the session ends', () => {
+describe('a paired device that asks a lot, on a house in this process: all answered, no line of a limit, the session stays', () => {
   let bench: HouseBench
   after(async () => { await bench?.stop() })
 
-  test('requests: the ones over the ceiling answer 0x07 and leave `limit.req`; the one that insists closes the session with CLOSE(0x07)', async () => {
-    bench = await startHouseBench({ limits: { reqPerDevicePerMin: 4, gesturesPerDevicePerMin: 2, strikesMax: 3 } })
+  test('three hundred requests and fifty gestures at once, twice over', async () => {
+    bench = await startHouseBench()
     const s = await bench.connect()
-    const statuses: number[] = []
-    for (let i = 0; i < 6; i++) statuses.push((await s.request(OP.info)).status)
-    assert.deepEqual(statuses, [0, 0, 0, 0, RES_STATUS.limit, RES_STATUS.limit])
-    // The third strike has no answer: the session goes.
-    void s.request(OP.info).catch(() => undefined) // never answered: the session ends instead
-    await until(() => s.closed || undefined, 5_000, 'the session closed by the house')
-    assert.equal(s.closed!.code, CLOSE.limit)
-    const lines = bench.audits().filter((a) => a.act === 'limit.req')
-    assert.deepEqual(lines.map((a) => a.result), ['limit', 'limit', 'close'])
-    assert.ok(lines.every((a) => a.deviceId && a.target === 'session.info'))
-    assert.ok(bench.audits().some((a) => a.act === 'session.end' && a.deviceId === lines[0]!.deviceId), 'the end of the session is recorded')
+    for (let round = 0; round < 2; round++) {
+      const all = await Promise.all([
+        ...Array.from({ length: 300 }, () => s.request(OP.info)),
+        ...Array.from({ length: 50 }, () => s.request(OP.lock, {}, { actId: actId() })),
+      ])
+      assert.ok(all.every((r) => r.status === RES_STATUS.ok))
+    }
+    assert.equal(s.closed, undefined)
+    assert.deepEqual(bench.audits().filter((a) => a.act.startsWith('limit') || a.result.startsWith('limit') || a.result === 'close'), [])
+    assert.equal(bench.audits().filter((a) => a.act === 'session.lock' && a.result === 'ok').length, 100, 'each gesture has its line')
   })
 
-  test('the counters outlive the session: the same device, reconnecting at once, is closed again at its first request', async () => {
+  test('the frames waiting on a route have a ceiling before a session, never in one', async () => {
     const s = await bench.connect()
-    void s.request(OP.info).catch(() => undefined)
-    await until(() => s.closed || undefined, 5_000, 'the second session closed by the house')
-    assert.equal(s.closed!.code, CLOSE.limit)
-  })
+    const route = s.leg.route!
+    // All in one go, before the first is decrypted: as many frames as an admission's ceiling, eight times over.
+    const got = Promise.all(Array.from({ length: 8 * LIMITS.routeQueueMax }, () => s.request(OP.info)))
+    assert.ok((await got).every((r) => r.status === RES_STATUS.ok))
+    assert.equal(s.leg.route, route)
+    assert.equal(s.closed, undefined)
 
-  // B-1 of the RR3 gate: the ceiling of requests in flight came before the rate, so a device holding its slow reads open
-  // was answered `limit` for every further REQ without it counting, and "insisting closes the session" never came.
-  test('in flight: a request over the ceiling still counts in the rate, and insisting closes the session', async () => {
-    await bench.stop()
-    const held: Array<() => void> = []
-    const reads = { read: () => new Promise<unknown>((res) => { held.push(() => res({ channels: [] })) }) }
-    bench = await startHouseBench({ reads, limits: { reqPerDevicePerMin: 4, gesturesPerDevicePerMin: 2, strikesMax: 3, inflightMax: 2 } })
-    const s = await bench.connect()
-    // Two reads that tetherd does not answer fill the session's ceiling (a page each: the marks are shared by the portal).
-    const open = [s.request(0x0201, { channel: 'c_1' }), s.request(0x0201, { channel: 'c_2' })].map((p) => p.catch(() => undefined))
-    await until(() => held.length === 2 || undefined, 5_000, 'both reads at the pipe')
-    const statuses: number[] = []
-    for (let i = 0; i < 4; i++) statuses.push((await s.request(OP.info)).status)
-    assert.deepEqual(statuses, [RES_STATUS.limit, RES_STATUS.limit, RES_STATUS.limit, RES_STATUS.limit], 'two over the flight, then two over the rate')
-    void s.request(OP.info).catch(() => undefined)
-    await until(() => s.closed || undefined, 5_000, 'the session closed by the rate')
-    assert.equal(s.closed!.code, CLOSE.limit)
-    assert.deepEqual(bench.audits().filter((a) => a.act === 'limit.req').map((a) => a.result), ['limit', 'limit', 'close'])
-    for (const h of held.splice(0)) h()
-    await Promise.allSettled(open)
-  })
-
-  test('gestures: a lower ceiling of their own, recorded with the operation they were', async () => {
-    await bench.stop()
-    bench = await startHouseBench({ limits: { reqPerDevicePerMin: 100, gesturesPerDevicePerMin: 2, strikesMax: 5 } })
-    const s = await bench.connect()
-    const st: number[] = []
-    for (let i = 0; i < 3; i++) st.push((await s.request(OP.lock, {}, { actId: actId() })).status)
-    assert.deepEqual(st, [RES_STATUS.ok, RES_STATUS.ok, RES_STATUS.limit], 'session.lock, then limit')
-    const line = bench.audits().find((a) => a.act === 'limit.gesture')
-    assert.deepEqual({ target: line?.target, result: line?.result }, { target: 'session.lock', result: 'limit' })
+    const sent: number[] = []
+    const kH = (await generateRoleKey('house')).key
+    const kT = (await generateRoleKey('ticket')).key
+    const nowS = Math.floor(Date.now() / 1000)
+    const certT = await issueKeyCert(kH, { role: CERT_ROLE_TICKET, pub: kT.pub, notBefore: nowS - 60, notAfter: nowS + 86_400 })
+    const house = new House({
+      keys: { kH, kT, certT }, aud: 'localhost:9', houseName: 'Casa de teste', attention: new AttentionView(),
+      send: (b) => { const f = decodeOuter('house', 'end', b); if (f.type === 'ROUTE_CLOSE') sent.push(f.routeId) },
+      ask: async () => {}, note: () => {}, notice: () => {}, log: () => {}, now: Date.now,
+    })
+    await house.init([], [])
+    house.linkUp()
+    house.onFrame(encodeOuter({ type: 'ROUTE_OPEN', routeId: 1, kind: ROUTE_KIND.admit, hint: crypto.getRandomValues(new Uint8Array(16)) }))
+    for (let i = 0; i <= LIMITS.routeQueueMax; i++) house.onFrame(encodeOuter({ type: 'ROUTE_DATA', routeId: 1, inner: new Uint8Array(8) }))
+    assert.deepEqual(sent, [1], 'an unknown device keeps its ceiling')
+    await house.shutdown()
   })
 })

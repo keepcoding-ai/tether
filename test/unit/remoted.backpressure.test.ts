@@ -1,10 +1,10 @@
-// Backpressure on the house's ONE socket to the relay (RR3 debt B-7; limits.ts `relaySoftBytes`, `relayHardBytes`), with a
-// socket that says what it holds unsent (its `bufferedAmount`). Proved here:
-// - under the first step everything goes as before;
-// - between the steps, what can be remade waits and coalesces: a terminal's stream writes nothing (its own ceilings turn a
-//   flood into a new screen) and the `*.changed` events stay in their feeds; the answers to requests still go, in order;
-// - over the second step, the photos of a tab are not produced (`peek.browser.shot` and `.part` answer `slow-down`, the
-//   pipe is asked nothing, the audit says the refusal) while the answers still go; the link is never dropped for it;
+// Backpressure on the house's ONE socket to the relay (RR3 debt B-7; limits.ts `relaySoftBytes`), with a socket that says
+// what it holds unsent (its `bufferedAmount`). Proved here:
+// - under the step everything goes as before;
+// - over it, what can be remade waits and coalesces: a terminal's stream writes nothing (its own ceilings turn a flood into
+//   a new screen), the `*.changed` events stay in their feeds, and the reads that are not the attention's (a photo of a tab
+//   among them) wait in line (src/remoted/queue.ts); the session's own answers, the acts' and the attention's still go;
+// - however far over it, nothing is refused and the link is never dropped;
 // - once the socket drains, the streams resume at once and the last state of the events goes, once.
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
@@ -17,17 +17,15 @@ import type { PipeReads } from '../../src/remoted/reads.ts'
 import { TerminalPeek } from '../../src/remoted/terminal.ts'
 import { ORIGIN, registerAndUnlock } from './remoted.authenticator.ts'
 import { startHouseBench, type HouseBench } from './remoted.house-bench.ts'
-import { until, type DeviceSession } from './remoted.helpers.ts'
+import { until, type DeviceReply, type DeviceSession } from './remoted.helpers.ts'
 import { FakeClock, FakePanes, Screen, terminals, type DeviceTerm } from './remoted.peek-bench.ts'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const SOFT = LIMITS.relaySoftBytes
-const HARD = LIMITS.relayHardBytes
 
-describe('the steps of the backpressure', () => {
-  test('named, the second above the first, both under the relay\'s queue of the house socket', () => {
-    assert.ok(SOFT > 0 && SOFT < HARD, `${SOFT} < ${HARD}`)
-    assert.ok(HARD < LIMITS.houseQueueBytesMax)
+describe('the step of the backpressure', () => {
+  test('under the relay\'s queue of the house socket', () => {
+    assert.ok(SOFT > 0 && SOFT < LIMITS.houseQueueBytesMax)
   })
 })
 
@@ -124,12 +122,14 @@ describe('the house under backpressure (a socket that says its bufferedAmount)',
   let skew = 0
   const shot = (paneId: string) => { skew += SHOT_GAP_MS + 100; return s.request(SHOT, { deskId: 'desk-1', paneId }) }
   const part = () => s.request(PART, { shot: '0123456789abcdef', offset: SHOT_CHUNK_BYTES })
+  /** Asked while the socket was full, answered once it drained. */
+  const waiting: Promise<DeviceReply>[] = []
   const changes = (): number => s.events.filter((e) => e.evt === EVT.attentionChanged.code).length
 
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, peek: panes, attention, reads, buffered: () => buffered, now: () => Date.now() + skew,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 },
+      limits: { hsPerTicketPerMin: 1_000 },
     })
     panes.sink = { output: (id, text) => bench.house.slotOutput(id, text), resized: (id, c, r) => bench.house.slotResized(id, c, r) }
     await registerAndUnlock(bench.fresh, bench.device.kD.pub)
@@ -144,7 +144,7 @@ describe('the house under backpressure (a socket that says its bufferedAmount)',
   })
   after(async () => { await bench?.stop() })
 
-  test('under the first step: the stream, the events and the photos go as before', async () => {
+  test('under the step: the stream, the events and the photos go as before', async () => {
     panes.write('s1', 'livre\r\n')
     await until(() => term(stream).text.endsWith('livre\r\n') || undefined, 5_000, 'live output')
     const before = changes()
@@ -156,7 +156,7 @@ describe('the house under backpressure (a socket that says its bufferedAmount)',
     assert.equal((await part()).status, RES_STATUS.notFound)
   })
 
-  test('between the steps: the stream and the events wait; the answers go; the photos still go', async () => {
+  test('over it: the stream, the events and a photo wait; the answers and the attention\'s reads go', async () => {
     buffered = SOFT
     await sleep(250) // ticks see the socket full
     const before = changes()
@@ -170,29 +170,30 @@ describe('the house under backpressure (a socket that says its bufferedAmount)',
     assert.equal(term(stream).text, drawn, 'no frame of the stream')
     assert.equal(changes(), before, 'no attention.changed')
     assert.equal((await s.request(OP_CODES['session.info'])).status, RES_STATUS.ok, 'an answer goes')
+    assert.equal((await s.request(OP_CODES['attention.list'])).status, RES_STATUS.ok, 'so does who waits for her')
     calls.length = 0
-    await shot('web:t2')
-    assert.deepEqual(calls, ['peek.browser.shot'], 'the first step refuses no request')
+    waiting.push(shot('web:t2'))
+    await sleep(250)
+    assert.deepEqual(calls, [], 'the pipe was asked nothing')
     assert.equal(bench.relay.linkUp, true)
   })
 
-  test('over the second step: no photo is produced (slow-down, the pipe asked nothing, the audit says it); the answers go; the link stays', async () => {
-    buffered = HARD
+  test('four times over it: still nothing is refused nor audited as such, and the link stays', async () => {
+    buffered = 4 * SOFT
     const audits = bench.audits().length
-    calls.length = 0
-    const sh = await shot('web:t3')
-    assert.deepEqual([sh.status, sh.body.error], [RES_STATUS.limit, 'slow-down'])
-    const pt = await part()
-    assert.deepEqual([pt.status, pt.body.error], [RES_STATUS.limit, 'slow-down'])
-    assert.deepEqual(calls, [], 'the pipe was asked nothing')
-    assert.deepEqual(bench.audits().slice(audits).filter((a) => a.act === 'peek.browser.shot').map((a) => [a.result, a.target]), [['refused:slow-down', 'web:t3']])
-    assert.equal((await s.request(OP_CODES['session.info'])).status, RES_STATUS.ok, 'an answer goes')
+    waiting.push(part())
+    let answered = 0
+    for (const w of waiting) void w.then(() => { answered++ })
     await sleep(250)
+    assert.equal(answered, 0, 'neither answered nor refused')
+    assert.deepEqual(calls, [])
+    assert.deepEqual(bench.audits().slice(audits), [])
+    assert.equal((await s.request(OP_CODES['session.info'])).status, RES_STATUS.ok, 'an answer goes')
     assert.equal(term(stream).closed, undefined, 'the stream is not ended')
     assert.equal(bench.relay.linkUp, true, 'the house never drops its own link for it')
   })
 
-  test('drained: the held output in order, and ONE attention.changed with the last state', async () => {
+  test('drained: the held output in order, ONE attention.changed with the last state, and the photo that waited', async () => {
     const before = changes()
     buffered = 0
     await until(() => term(stream).text.endsWith('preso-1 preso-2 ') || undefined, 5_000, 'the held output')
@@ -201,6 +202,9 @@ describe('the house under backpressure (a socket that says its bufferedAmount)',
     assert.equal(changes(), before + 1, 'coalesced: one event')
     const last = s.events.filter((e) => e.evt === EVT.attentionChanged.code).at(-1)!
     assert.deepEqual((last.body.items as { id: string }[]).map((i) => i.id).sort(), ['s_1', 's_2', 's_3'])
+    const [photo, chunk] = await Promise.all(waiting)
+    assert.deepEqual(calls, ['peek.browser.shot'], 'the photo reached the pipe')
+    for (const w of [photo!, chunk!]) assert.notEqual(w.status, RES_STATUS.limit)
     calls.length = 0
     await shot('web:t4')
     assert.deepEqual(calls, ['peek.browser.shot'], 'the photos again')

@@ -70,16 +70,45 @@ describe('pipeReads: the one place of the portal that sends ext-request', () => 
     assert.equal(calls, 0, 'nothing reached the pipe')
   })
 
-  test('the ceilings: reads in flight for the whole portal, and the time a read may take (its slot held until tetherd answers)', async () => {
+  test('over the ceiling a read waits its turn, first come first sent: never refused, and tetherd never gets more than `max` at once', async () => {
+    const sent: { ch: unknown; answer: () => void }[] = []
+    const reads = pipeReads((b) => new Promise((res) => { sent.push({ ch: b.args.channel, answer: () => res({ result: b.args.channel }) }) }), { max: 2, timeoutMs: 5_000 })
+    const got = [1, 2, 3, 4, 5].map((channel) => reads.read('channels.page', { channel }))
+    assert.deepEqual(sent.map((s) => s.ch), [1, 2])
+    sent[1]!.answer()
+    await until(() => sent.length === 3 || undefined, 1_000, 'the third goes')
+    const late = reads.read('channels.page', { channel: 6 })
+    await new Promise((r) => setTimeout(r, 20))
+    assert.deepEqual(sent.map((s) => s.ch), [1, 2, 3], 'two at once, the newcomer behind those who wait')
+    for (const [i, n] of [[0, 4], [2, 5], [3, 6]] as const) { sent[i]!.answer(); await until(() => sent.length === n || undefined, 1_000, `${n} sent`) }
+    sent[4]!.answer(); sent[5]!.answer()
+    assert.deepEqual(await Promise.all([...got, late]), [1, 2, 3, 4, 5, 6])
+    assert.deepEqual(sent.map((s) => s.ch), [1, 2, 3, 4, 5, 6])
+  })
+
+  test('the deadline of a read counts from when it was sent, not from when it began to wait', async () => {
+    const sent: (() => void)[] = []
+    const reads = pipeReads(() => new Promise((res) => { sent.push(() => res({ result: 'ok' })) }), { max: 1, timeoutMs: 300 })
+    const a = reads.read('channels.marks', {})
+    const b = reads.read('channels.marks', {})
+    await new Promise((r) => setTimeout(r, 200))
+    sent[0]!()
+    await a
+    await new Promise((r) => setTimeout(r, 200))
+    sent[1]!()
+    assert.equal(await b, 'ok', '400 ms after it was asked, 200 after it was sent')
+  })
+
+  test('the time a read may take (its slot held until tetherd answers); a wait whose slot never frees ends by the same time, never sent', async () => {
     const hold: (() => void)[] = []
     const request: ExtRequestFn = () => new Promise((res) => { hold.push(() => res({ result: {} })) })
     const reads = pipeReads(request, { max: 2, timeoutMs: 50 })
     const a = reads.read('channels.marks', {})
     const b = reads.read('regency.tree', {})
-    await assert.rejects(reads.read('channels.marks', {}), (e: unknown) => e instanceof ReadError && e.why === 'limit')
     await assert.rejects(a, (e: unknown) => e instanceof ReadError && e.why === 'timeout')
     await assert.rejects(b, (e: unknown) => e instanceof ReadError && e.why === 'timeout')
-    await assert.rejects(reads.read('channels.marks', {}), (e: unknown) => e instanceof ReadError && e.why === 'limit', 'given up, still held: tetherd has not answered')
+    await assert.rejects(reads.read('channels.marks', {}), (e: unknown) => e instanceof ReadError && e.why === 'timeout', 'given up, still held: tetherd has not answered')
+    assert.equal(hold.length, 2, 'the one that waited never reached the pipe')
     for (const h of hold.splice(0)) h()
     await new Promise((r) => setImmediate(r))
     const c = reads.read('channels.marks', {})

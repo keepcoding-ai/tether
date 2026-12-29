@@ -80,7 +80,8 @@ export async function verifyHouseAuth(o: { auth: Frame<'H_AUTH'>; r: Uint8Array;
 
 /**
  * `ticketId → exp` of one house at the relay. H_DENY is additive; a frame that would take the list above DENY_MAX is
- * refused whole, with R_NOTICE 0x02; an entry is pruned once `now > exp + CLOCK_SKEW`.
+ * refused whole, with R_NOTICE 0x02; an entry stops refusing, and is pruned by the next frame, once
+ * `now > exp + CLOCK_SKEW`.
  */
 export class DenyList {
   readonly #entries = new Map<string, number>()
@@ -108,7 +109,11 @@ export class DenyList {
     return { ok: true }
   }
 
-  has(ticketId: Uint8Array): boolean { return this.#entries.has(toHex(ticketId)) }
+  /** Whether `ticketId` is refused at `nowS`: its deadline is checked here, for the list may see no other frame. */
+  has(ticketId: Uint8Array, nowS: number): boolean {
+    const exp = this.#entries.get(toHex(ticketId))
+    return exp !== undefined && nowS <= exp + CLOCK_SKEW_S
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -177,7 +182,7 @@ export async function verifyDeviceAdmit(o: {
   check('aud', t !== undefined && t.aud === o.aud)
   check('window', t !== undefined && certLiveAt({ notBefore: t.notBefore, notAfter: t.exp }, o.nowS))
   check('duration', t !== undefined && t.exp - t.notBefore <= ADMIT_TTL_S)
-  check('not-denied', t !== undefined && !(o.deny?.has(t.ticketId) ?? false))
+  check('not-denied', t !== undefined && !(o.deny?.has(t.ticketId, o.nowS) ?? false))
   const pop = tryPopBody(o.aud, t?.houseId ?? new Uint8Array(32), t?.ticketId ?? new Uint8Array(16), o.nR, o.admit.nD)
   const sigA = await verifyLabeled(t?.pubA ?? dummyKey, 'relay-pop', pop ?? new Uint8Array(0), o.admit.sigA)
   check('sig-a', sigA && pop !== undefined && t !== undefined)

@@ -3,8 +3,8 @@
 // through. The device never names an extension or a request; the arguments are built by the house from the strict body
 // of the op's line, never copied whole. What tetherd answers goes back as unknown JSON, to the op's projector.
 //
-// Ceilings: at most `max` reads in flight for the whole portal (all devices), each answered within `timeoutMs`; a read
-// over the first is refused before it reaches the pipe, one over the second is given up (tetherd may still answer it; the
+// Ceilings: at most `max` reads in flight for the whole portal (all devices), each answered within `timeoutMs` of being
+// sent; a read over the first waits its turn (Slots), one over the second is given up (tetherd may still answer it; the
 // answer is dropped).
 import { EXT_READS, type ExtReadOp } from './gate.ts'
 
@@ -12,6 +12,42 @@ import { EXT_READS, type ExtReadOp } from './gate.ts'
 export const PIPE_READS_MAX = 8
 /** How long a read may take before the device is answered `failed`. */
 export const PIPE_READ_TIMEOUT_MS = 10_000
+
+/**
+ * A few places taken at once, the rest in line: first come, first served, a freed place going straight to the oldest that
+ * waits. The line has no ceiling of its own: the house starts at most 16 reads at a time (./queue.ts READ_WINDOW), so no more
+ * than that ever wait here. A wait has an end: `false` after `waitMs` with no place.
+ */
+export class Slots {
+  readonly #max: number
+  #taken = 0
+  readonly #line: (() => void)[] = []
+
+  constructor(max: number) { this.#max = max }
+
+  /** A place now, without waiting. While anyone waits every place is taken, so nobody is passed. */
+  tryTake(): boolean {
+    if (this.#taken >= this.#max) return false
+    this.#taken++
+    return true
+  }
+
+  /** A place in turn. True: it is the caller's until `free`. */
+  take(waitMs: number): Promise<boolean> {
+    if (this.tryTake()) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const mine = (): void => { clearTimeout(timer); resolve(true) }
+      const timer = setTimeout(() => { this.#line.splice(this.#line.indexOf(mine), 1); resolve(false) }, waitMs)
+      this.#line.push(mine)
+    })
+  }
+
+  free(): void {
+    const next = this.#line.shift()
+    if (next) next()
+    else this.#taken--
+  }
+}
 
 /** Why a read did not come back: over the ceiling, too slow, tetherd refused it with a code (`unknown-channel`…), or the pipe failed. */
 export class ReadError extends Error {
@@ -88,17 +124,16 @@ export class SharedRead<T> {
 export function pipeReads(request: ExtRequestFn, o: { max?: number; timeoutMs?: number } = {}): PipeReads {
   const max = o.max ?? PIPE_READS_MAX
   const timeoutMs = o.timeoutMs ?? PIPE_READ_TIMEOUT_MS
-  let inflight = 0
+  const slots = new Slots(max)
   return {
     async read(op, args) {
       const pair = Object.hasOwn(EXT_READS, op) ? EXT_READS[op] : undefined
       if (!pair) throw new ReadError('refused', 'no-pair')
-      if (inflight >= max) throw new ReadError('limit')
-      inflight++
+      if (!slots.tryTake() && !(await slots.take(timeoutMs))) throw new ReadError('timeout')
       let timer: ReturnType<typeof setTimeout> | undefined
       // The slot is held until tetherd answers, not until the device is: a read given up still costs tetherd until then.
       const asked = request({ t: 'ext-request', ext: pair.ext, name: pair.name, args })
-      const release = (): void => { inflight-- }
+      const release = (): void => { slots.free() }
       asked.then(release, release)
       try {
         const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ReadError('timeout')), timeoutMs) })

@@ -10,7 +10,7 @@
 // - every way a peek ends lets the pane go at tetherd: the device closes, the session ends, the device locks, loses its
 //   scope, is revoked, stops drawing, the pane ends, tetherd does not answer;
 // - keys are numbered in the terminal session: a repeat types nothing, a gap is refused, a reconnection goes on counting;
-//   their bytes have a ceiling per minute; the audit says how many, the log nothing, neither ever the keys nor the output.
+//   a paste of any size is taken; the audit says how many, the log nothing, neither ever the keys nor the output.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { describe, test } from 'node:test'
@@ -267,23 +267,66 @@ describe('several devices and the house\'s ceiling', () => {
     assert.ok(owners.some((o, i) => b.peek.load(o, streams[i]!)!.state === 'sync'))
   })
 
-  test('a device looks at few terminals, the house at few; the same terminal session opened again replaces its stream', async () => {
-    const b = bench({ peekPerHouse: 3 })
+  test('over its few streams the device\'s own one used longest ago gives its place, told `replaced`; an open or a key is a use', async () => {
+    const b = bench()
     for (const s of ['s1', 's2', 's3', 's4']) b.panes.pane(s)
+    const o: Owner = { deviceId: 'd1' }
+    const again: Owner = { deviceId: 'd1' } // another session of the same device
+    const other = await b.open({ deviceId: 'd2' }, 's1')
+    const one = await b.open(o, 's1')
+    b.clock.advance(10)
+    const two = await b.open(o, 's2')
+    b.clock.advance(10)
+    assert.equal(b.peek.input(o, one.stream, 1, 'x', 1).ok, true)
+    const three = await b.open(again, 's3')
+    assert.equal(three.r.ok, true)
+    assert.deepEqual([two.screen.closed, one.screen.closed, other.screen.closed], ['replaced', undefined, undefined], 'the first was typed in after the second was opened')
+    assert.deepEqual([b.peek.streams, b.panes.detaches], [3, ['s2']], 'its pane is let go')
+    b.clock.advance(10)
+    assert.equal((await b.open(o, 's4')).r.ok, true)
+    assert.deepEqual([one.screen.closed, three.screen.closed], ['replaced', undefined])
+    assert.deepEqual(b.audits.filter((a) => a.act === 'peek.terminal.end').map((a) => [a.result, a.slotId, a.deviceId]), [['replaced', 's2', 'd1'], ['replaced', 's1', 'd1']])
+  })
+
+  test('an open still waiting for tetherd counts as one of the device\'s: the one that gives its place is answered, and leaves no observer', async () => {
+    const b = bench({ peekPerDevice: 1 })
+    b.panes.pane('s2')
+    const attach = b.panes.attach.bind(b.panes)
+    b.panes.attach = (slotId, done) => { if (slotId !== 's1') attach(slotId, done) } // s1's attach is never answered
+    const o: Owner = { deviceId: 'd1' }
+    const first = b.peek.open(o, 's1', term())
+    assert.equal((await b.open(o, 's2')).r.ok, true)
+    assert.deepEqual(await first, { ok: false, why: 'too-many' })
+    assert.deepEqual([b.peek.streams, b.panes.detaches], [1, ['s1']])
+  })
+
+  test('at the house\'s ceiling a device gives up one of its own, or is refused: another device\'s stream is never cut', async () => {
+    const b = bench({ peekPerHouse: 2 })
+    for (const s of ['s1', 's2', 's3']) b.panes.pane(s)
+    const a = await b.open({ deviceId: 'd1' }, 's1')
+    const mine: Owner = { deviceId: 'd2' }
+    const c = await b.open(mine, 's2')
+    assert.deepEqual((await b.open({ deviceId: 'd3' }, 's3')).r, { ok: false, why: 'too-many' }, 'it has none to give')
+    assert.deepEqual([a.screen.closed, c.screen.closed], [undefined, undefined])
+    assert.equal((await b.open(mine, 's3')).r.ok, true)
+    assert.deepEqual([a.screen.closed, c.screen.closed, b.peek.streams], [undefined, 'replaced', 2])
+  })
+
+  test('the same terminal session opened again replaces its stream, and a terminal session is of one pane', async () => {
+    const b = bench()
+    for (const s of ['s1', 's2']) b.panes.pane(s)
     const o: Owner = { deviceId: 'd1' }
     const again: Owner = { deviceId: 'd1' } // another session of the same device
     const t1 = term()
     const first = await b.open(o, 's1', t1)
     assert.equal((await b.open(o, 's2')).r.ok, true)
-    assert.deepEqual((await b.open(again, 's3')).r, { ok: false, why: 'too-many' }, 'two per device, all its sessions together')
     const second = await b.open(again, 's1', t1)
     assert.equal(second.r.ok, true, 'opening the same terminal session again is not one more')
     assert.equal(first.screen.closed, 'replaced')
     assert.equal(b.peek.load(o, first.stream), undefined)
     assert.equal(b.peek.streams, 2)
-    assert.equal((await b.open({ deviceId: 'd2' }, 's3')).r.ok, true)
-    assert.deepEqual((await b.open({ deviceId: 'd3' }, 's4')).r, { ok: false, why: 'too-many' }, 'three for the house')
-    assert.deepEqual((await b.open(again, 's2', t1)).r, { ok: false, why: 'bad-request' }, 'a terminal session is of one pane')
+    assert.deepEqual((await b.open(again, 's2', t1)).r, { ok: false, why: 'bad-request' })
+    assert.equal(b.peek.streams, 2, 'and a malformed open ends nothing')
   })
 })
 
@@ -507,17 +550,15 @@ describe('the person\'s keys', () => {
     assert.equal(b.peek.input(after, other.stream, 1, 'x', 1).ok, true)
   })
 
-  test('the bytes of keys have a ceiling per minute per device; a refused message is not taken and may come again', async () => {
-    const b = bench({ typingBytesPerDevicePerMin: 10 })
+  test('a paste of any size is taken: the bytes of keys have no rate', async () => {
+    const b = bench()
     b.panes.pane('s1')
     const o: Owner = { deviceId: 'd1' }
     const { stream } = await b.open(o, 's1')
     assert.equal(b.peek.input(o, stream, 1, '123456', 6).ok, true)
-    assert.deepEqual(b.peek.input(o, stream, 2, '12345', 5), { ok: false, why: 'slow-down', slotId: 's1' })
-    assert.equal(b.panes.typed.length, 1)
-    b.clock.advance(60_000)
-    assert.equal(b.peek.input(o, stream, 2, '12345', 5).ok, true)
-    assert.equal(b.panes.typed.length, 2)
+    const part = 'x'.repeat(4096)
+    for (let seq = 2; seq <= 100; seq++) assert.deepEqual(b.peek.input(o, stream, seq, part, 4096), { ok: true, seq, slotId: 's1', repeat: false })
+    assert.equal(b.panes.typed.length, 100)
   })
 
   test('keys only into a stream that is open and whose owner may still see', async () => {

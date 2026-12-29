@@ -10,7 +10,8 @@
 import { ascii, randomBytes, toHex, b64url } from '../../../src/remote/bytes.ts'
 import { importTotpKey, matchTotp, otpauthUri, TOTP, typedTotp } from '../../../src/remote/totp.ts'
 import { DoorError } from '../../../src/daemon/door/port.ts'
-import type { CodeKeyState } from '../../../src/remoted/codes.ts'
+import { guessingBegins, type CodeKeyState } from '../../../src/remoted/codes.ts'
+import { LIMITS } from '../../../src/remoted/limits.ts'
 import type { PortalAsk } from '../../../src/remoted/ipc.ts'
 import { isDeviceTries, isHouseTries, NO_TRIES, parseTotpFile, TOTP_NONE, triesWithout, type TotpKeyFile } from '../../../src/remoted/totpfile.ts'
 
@@ -20,10 +21,9 @@ export const CODE_CONFIRM_TRIES = 5
 
 /**
  * What the status says of the key, never the key: `none`, the person never confirmed one; `removed`, there was one (or its
- * file cannot be used); `on`. `pendingUntil`: a new one waits for its first code until then, whatever the state.
- * `blockedUntil`: too many wrong codes from afar. Both Unix ms.
+ * file cannot be used); `on`. `pendingUntil` (Unix ms): a new one waits for its first code until then, whatever the state.
  */
-export interface CodeStatus { state: 'none' | 'removed' | 'on'; madeAt?: string; blockedUntil?: number; pendingUntil?: number }
+export interface CodeStatus { state: 'none' | 'removed' | 'on'; madeAt?: string; pendingUntil?: number }
 /** The answer of `code.new`: the URI IS the key, for the QR of the screen that asked, this once. */
 export interface CodeMade { uri: string; expiresAt: number }
 export type CodeConfirmed = { confirmed: true } | { confirmed: false; why: 'wrong' | 'over'; triesLeft: number }
@@ -82,7 +82,7 @@ export class CodeStore {
     const pending = p ? { pendingUntil: p.expiresAt } : {}
     const f = this.#file
     if (!f) return { state: this.#had ? 'removed' : 'none', ...pending }
-    return { state: 'on', madeAt: f.madeAt, ...(f.tries.house.until > this.#d.now() ? { blockedUntil: f.tries.house.until } : {}), ...pending }
+    return { state: 'on', madeAt: f.madeAt, ...pending }
   }
 
   /** `code.new`: a key that waits for its first code, beside the one in use. Another that waited is over. */
@@ -144,14 +144,17 @@ export class CodeStore {
     await this.#save({ ...f, lastStep: a.step, tries: { ...f.tries, devices } })
   }
 
-  async wrong(a: Extract<PortalAsk, { ask: 'code-wrong' }>): Promise<void> {
+  /** `code-wrong`: the tries as the portal counted them. True: this device began to guess (src/remoted/codes.ts guessingBegins). */
+  async wrong(a: Extract<PortalAsk, { ask: 'code-wrong' }>): Promise<boolean> {
     const f = this.#inUse(a.keyId)
     if (!isDeviceTries(a.tries) || !isHouseTries(a.house)) throw new Error('tries malformed')
+    const guessing = guessingBegins(f.tries.house.at, a.house.at, a.deviceId, LIMITS.codeGuessWarn)
     const devices = Object.fromEntries(Object.entries({ ...f.tries.devices, [a.deviceId]: { wrong: a.tries.wrong, until: a.tries.until } }).filter(([id]) => this.#d.known(id)))
     await this.#save({ ...f, tries: { devices, house: { at: a.house.at.map((x) => ({ t: x.t, device: x.device })), until: a.house.until, level: a.house.level, ...(a.house.by ? { by: a.house.by } : {}) } } })
+    return guessing
   }
 
-  /** A device was revoked: its guesses go, and the block it caused (the portal does the same in its memory). */
+  /** A device was revoked: its guesses go (the portal does the same in its memory). */
   async forget(deviceId: string): Promise<void> {
     if (this.#file) await this.#save({ ...this.#file, tries: triesWithout(this.#file.tries, deviceId) })
   }

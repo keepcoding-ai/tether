@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { DENY_MAX, encodeOuter, randomBytes, toHex, type OuterFrame } from '../../../src/remote/index.ts'
+import { CLOCK_SKEW_S, DENY_MAX, encodeOuter, randomBytes, toHex, type OuterFrame } from '../../../src/remote/index.ts'
 import { RelayCore, type Clock, type Peer, type Timers } from '../src/core.ts'
 import { RELAY_LIMITS, type RelayLimits } from '../src/limits.ts'
 import { benchLimits, FRAMES_PER_SECOND_MEASURED, framesPerSecond } from '../bench/limits.ts'
@@ -578,7 +578,7 @@ describe('relay core: ceilings, idleness and shutdown', () => {
     core.shutdown()
     assert.deepEqual(core.stats(), {
       peers: 0, houses: 0, routes: 0, listens: 0, ips: 0, rateIps: 0, pending: 0, buffered: 0, queued: 0, peakBuffered: 0, banned: 0,
-      accounts: 0, violations: 0, pairFailIps: 0, deniedTickets: 0,
+      accounts: 0, violations: 0, pairFailIps: 0,
     })
     assert.equal(H.conn.closedWith, 1001)
     assert.equal(d.conn.closedWith, 1001)
@@ -593,11 +593,13 @@ describe('relay core: ceilings, idleness and shutdown', () => {
 
 class FakeTime implements Clock, Timers {
   now = 1_000_000
+  /** Moves the wall clock alone, in seconds. */
+  wallAheadS = 0
   #seq = 0
   readonly #queue = new Map<number, { at: number; fn: () => void }>()
   mono(): number { return this.now }
   /** Certificates and tickets are signed against the real wall clock. */
-  wallS(): number { return Math.floor(Date.now() / 1000) }
+  wallS(): number { return Math.floor(Date.now() / 1000) + this.wallAheadS }
   set(fn: () => void, ms: number): unknown {
     const id = ++this.#seq
     this.#queue.set(id, { at: this.now + ms, fn })
@@ -970,89 +972,157 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     core.shutdown()
   })
 
-  test('T8-4: a device that overflows d2h 10 times in a minute: the house stays online and uncharged; the ticket is refused like an offline house', async () => {
-    const TICKET_MS = 20_000
-    const t = timed({ routeFramesBurst: 4, routeFramesPerSecond: 1, ticketDenyMs: TICKET_MS, idleMs: 600_000 })
+  test('an admitted device that sends 5 000 frames in a burst is never closed: every frame goes in order, its reading pauses and resumes, and it is admitted again at once', async () => {
+    const t = timed()
     const { core, logs } = t
     const h = await makeHome()
     const H = await house(core, h)
-    let last: Device | undefined
-    for (let i = 0; i < 10; i++) {
-      t.time.advance(4_800)
-      const dev = await makeDevice(h, AUD)
-      last = dev
-      const d = await device(core, dev)
-      assert.equal(d.reply, 'R_OK')
-      for (let k = 0; k < 10 && d.conn.closedWith === undefined; k++) core.message(d.peer, data(Uint8Array.of(0x20, k)), true)
-      assert.equal(d.conn.closedWith, 'terminate', `flood ${i}: the route goes`)
-      const again = await attempt(t, 'device', nR => deviceAdmit(dev, nR, AUD))
-      const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
-      assert.deepEqual(again, offline, `flood ${i}: the ticket is refused as the ticket of an offline house`)
-    }
-    assert.equal(H.conn.closedWith, undefined, 'the house stays online')
-    assert.equal(core.isBanned(toHex(h.houseId)), false)
-    assert.equal(core.stats().violations, 0, 'the uplink of a device is never a violation of its house')
-    // A refusal lasts TICKET_MS and a flood came every 6 s: the last three are still in force, the older ones forgotten.
-    assert.ok(core.stats().deniedTickets >= 3 && core.stats().deniedTickets <= 4, `denied ${core.stats().deniedTickets}`)
-    assert.ok(logs.some(l => l.includes('"ticket-flood"')))
-    t.time.advance(TICKET_MS + 1)
-    assert.equal((await device(core, last!)).reply, 'R_OK', 'the refusal of a ticket ends')
-    assert.deepEqual([RELAY_LIMITS.ticketDenyMs, RELAY_LIMITS.floodsPerIp], [600_000, 5])
-    core.shutdown()
-  })
-
-  test('T8-4, T8R-5: floodsPerIp d2h overflows from one IP to one house: its next D_ADMIT there is refused with no check; another IP, or another house from that IP, is admitted', async () => {
-    // Each route's own bucket is half the house's: both devices overflow their own before the house runs dry.
-    const t = timed({ routeFramesBurst: 4, routeFramesPerSecond: 1, floodsPerIp: 2 })
-    const { core, logs } = t
-    const h = await makeHome()
-    await house(core, h)
-    const neighbour = await makeHome()
-    await house(core, neighbour)
+    const dev = await makeDevice(h, AUD)
     const ip = nextIp()
-    for (let i = 0; i < 2; i++) {
-      const d = await device(core, await makeDevice(h, AUD), { ip })
-      for (let k = 0; k < 4 && d.conn.closedWith === undefined; k++) core.message(d.peer, data(Uint8Array.of(0x20, k)), true)
-      assert.equal(d.conn.closedWith, 'terminate')
+    const d = await device(core, dev, { ip })
+    const N = 5_000
+    const bucket = RELAY_LIMITS.routeFramesBurst * RELAY_LIMITS.deviceFlowPercent / 100
+    for (let i = 0; i < N; i++) {
+      assert.equal(d.conn.paused, i > bucket, `frame ${i}`)
+      core.message(d.peer, data(Uint8Array.of(0x20, i >> 8, i & 255)), true)
     }
-    const fresh = await makeDevice(h, AUD)
-    const capped = await attempt(t, 'device', nR => deviceAdmit(fresh, nR, AUD), ip)
-    const offline = await attempt(t, 'device', async nR => deviceAdmit(await makeDevice(await makeHome(), AUD), nR, AUD))
-    assert.deepEqual(capped, offline)
-    assert.ok(logs.some(l => l.includes('"limit.flood"')))
-    assert.equal((await device(core, fresh)).reply, 'R_OK', 'the same ticket from another IP')
-    assert.equal((await device(core, await makeDevice(neighbour, AUD), { ip })).reply, 'R_OK', 'behind the same CGNAT, another house is reached')
+    const got = H.conn.frames('house').filter((f): f is Frame<'ROUTE_DATA'> => f.type === 'ROUTE_DATA')
+    assert.deepEqual(got.map(f => f.inner[1]! << 8 | f.inner[2]!), Array.from({ length: N }, (_, i) => i))
+    assert.deepEqual([d.conn.closedWith, d.conn.pauses], [undefined, 1])
+    // 3 000 frames of debt at 500 a second: six seconds, and one timer all along.
+    t.time.advance(5_900)
+    assert.equal(d.conn.paused, true, 'still in debt')
+    t.time.advance(300)
+    assert.deepEqual([d.conn.paused, d.conn.resumes, d.conn.closedWith], [false, 1, undefined])
+    assert.ok(logs.some(l => l.includes('"route.pause"') && l.includes('"scope":"route"')))
+    assert.equal((await device(core, dev, { ip })).reply, 'R_OK', 'the same ticket from the same IP')
+    assert.equal(core.stats().violations, 0)
+    assert.equal(H.conn.closedWith, undefined)
     core.shutdown()
   })
 
-  test('T8R-3: devices that drain the house bucket without overflowing their own: another device keeps its route and its ticket', async () => {
+  test('a paused device is not idle while paused, its timer goes with the socket, and a close reaches it', async () => {
+    const t = timed({ routeFramesBurst: 4, routeFramesPerSecond: 1, deviceFlowPercent: 50, idleMs: 3_000 })
+    const { core } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const dev = await makeDevice(h, AUD)
+    const [d, gone] = [await device(core, dev), await device(core, await makeDevice(h, AUD))]
+    for (let i = 0; i < 7; i++) core.message(d.peer, data(Uint8Array.of(0x20, i)), true) // 5 of debt at 0,5/s: 12 s
+    for (let i = 0; i < 7; i++) core.message(gone.peer, data(Uint8Array.of(0x20, i)), true)
+    core.closed(gone.peer)
+    const ping = (): void => core.message(H.peer, encodeOuter({ type: 'LINK_PING', echo: randomBytes(8) }), true)
+    for (let i = 0; i < 9; i++) { t.time.advance(1_000); ping() }
+    assert.deepEqual([d.conn.paused, d.conn.closedWith], [true, undefined], 'nine seconds of silence, three times idleMs')
+    for (let i = 0; i < 5; i++) { t.time.advance(1_000); ping() }
+    assert.deepEqual([d.conn.paused, d.conn.closedWith], [false, undefined])
+    assert.deepEqual([gone.conn.pauses, gone.conn.resumes], [1, 0], 'no timer fires for a closed socket')
+    for (let i = 0; i < 6; i++) { t.time.advance(1_000); ping() }
+    assert.equal(d.conn.closedWith, 1001, 'read again, it is idle as any other')
+    const again = await device(core, dev)
+    for (let i = 0; i < 7; i++) core.message(again.peer, data(Uint8Array.of(0x20, i)), true)
+    assert.equal(again.conn.paused, true)
+    core.message(H.peer, denyOne(dev.ticketId), true)
+    assert.equal(again.conn.closedWith, 1000, 'a revocation reaches a paused socket')
+    core.shutdown()
+  })
+
+  test('T8-4, T8R-5: a pair route that overflows is cut; floodsPerIp of them refuse that IP the pairing with that house, never a D_ADMIT', async () => {
+    const t = timed({ routeFramesBurst: 4, routeFramesPerSecond: 1, floodsPerIp: 2, pairMissPerIp: 1_000 })
+    const { core, logs } = t
+    const [h, neighbour] = [await makeHome(), await makeHome()]
+    const [H, N] = [await house(core, h), await house(core, neighbour)]
+    const ip = nextIp()
+    const pair = (on: Peer, from: string): { conn: FakeConn; peer: Peer } => {
+      const rv = randomBytes(16)
+      core.message(on, listen(rv), true)
+      const conn = new FakeConn()
+      const peer = core.attach(conn, 'device', from)!
+      core.message(peer, dPair(rv), true)
+      return { conn, peer }
+    }
+    for (let i = 0; i < 2; i++) {
+      const p = pair(H.peer, ip)
+      assert.equal(p.conn.last('device')?.type, 'R_OK')
+      for (let k = 0; k < 4 && p.conn.closedWith === undefined; k++) core.message(p.peer, data(Uint8Array.of(0x20, k)), true)
+      assert.deepEqual([p.conn.closedWith, p.conn.pauses], ['terminate', 0])
+      t.time.advance(5_000)
+    }
+    const refused = pair(H.peer, ip)
+    t.time.advance(FAIL_MS)
+    assert.deepEqual([refused.conn.types('device'), refused.conn.closedWith], [['R_HELLO', 'R_FAIL'], 1000], 'the uniform refusal')
+    assert.ok(logs.some(l => l.includes('"limit.flood"')))
+    assert.equal((await device(core, await makeDevice(h, AUD), { ip })).reply, 'R_OK', 'a paired device behind the same IP enters')
+    assert.equal(pair(H.peer, nextIp()).conn.last('device')?.type, 'R_OK', 'another IP pairs')
+    assert.equal(pair(N.peer, ip).conn.last('device')?.type, 'R_OK', 'and that IP pairs with another house')
+    assert.equal(core.stats().violations, 0)
+    assert.equal(RELAY_LIMITS.floodsPerIp, 5)
+    core.shutdown()
+  })
+
+  test('T8R-3: the house bucket runs dry with several devices: the frame goes, the writer and who spent the most are paused, nobody falls', async () => {
     const t = timed({ routeFramesBurst: 10, routeFramesPerSecond: 1, deviceFlowPercent: 60 })
     const { core, logs } = t
     const h = await makeHome()
     const H = await house(core, h)
-    const [a, b] = [await device(core, await makeDevice(h, AUD)), await device(core, await makeDevice(h, AUD))]
-    const honestDev = await makeDevice(h, AUD)
-    const c = await device(core, honestDev)
-    // Each thief stays inside its own bucket (6 of the house's 10); together they leave the house none.
+    const [a, b, c] = [await device(core, await makeDevice(h, AUD)), await device(core, await makeDevice(h, AUD)), await device(core, await makeDevice(h, AUD))]
+    // Each stays inside its own bucket (6 of the house's 10); together they leave the house none.
     for (let i = 0; i < 6; i++) core.message(a.peer, data(Uint8Array.of(0x20, i)), true)
     for (let i = 0; i < 4; i++) core.message(b.peer, data(Uint8Array.of(0x20, i)), true)
-    assert.equal(a.conn.closedWith, undefined)
-    assert.equal(b.conn.closedWith, undefined)
+    assert.deepEqual([a.conn.paused, b.conn.paused], [false, false])
     core.message(c.peer, data(Uint8Array.of(0x20, 0x99)), true)
-    assert.equal(c.conn.closedWith, undefined, 'the device that found the house bucket dry keeps its route')
-    assert.equal(a.conn.closedWith, 'terminate', 'the route that spent the most in this second goes')
-    assert.equal(core.stats().deniedTickets, 0, 'and no ticket is refused')
+    const last = H.conn.last('house') as Frame<'ROUTE_DATA'>
+    assert.deepEqual([last.type, last.inner[1]], ['ROUTE_DATA', 0x99], 'the frame in hand goes')
+    assert.deepEqual([a.conn.paused, b.conn.paused, c.conn.paused], [true, false, true])
     assert.ok(logs.some(l => l.includes('"scope":"house"')))
-    assert.equal((await device(core, honestDev)).reply, 'R_OK', 'the other device still enters')
-    // Its own bucket overflowing is still the device's fault: route, ticket and IP.
-    t.time.advance(20_000)
-    const d = await device(core, await makeDevice(h, AUD))
-    for (let i = 0; i < 8 && d.conn.closedWith === undefined; i++) core.message(d.peer, data(Uint8Array.of(0x20, i)), true)
-    assert.equal(d.conn.closedWith, 'terminate')
-    assert.equal(core.stats().deniedTickets, 1)
-    assert.equal(H.conn.closedWith, undefined)
+    t.time.advance(3_000)
+    assert.deepEqual([a.conn.paused, c.conn.paused], [false, false])
+    assert.deepEqual([a, b, c, H].map(x => x.conn.closedWith), [undefined, undefined, undefined, undefined])
     assert.equal(core.stats().violations, 0)
     assert.equal(RELAY_LIMITS.deviceFlowPercent, 50)
+    core.shutdown()
+  })
+
+  test('T8R-3: a pair route that spent the most when the house bucket runs dry is dropped; the admitted writer is paused', async () => {
+    const t = timed({ routeFramesBurst: 10, routeFramesPerSecond: 1, deviceFlowPercent: 60 })
+    const { core } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const d = await device(core, await makeDevice(h, AUD))
+    const rv = randomBytes(16)
+    core.message(H.peer, listen(rv), true)
+    const conn = new FakeConn()
+    const stranger = core.attach(conn, 'device', nextIp())!
+    core.message(stranger, dPair(rv), true)
+    for (let i = 0; i < 6; i++) core.message(stranger, data(Uint8Array.of(0x20, i)), true)
+    for (let i = 0; i < 5; i++) core.message(d.peer, data(Uint8Array.of(0x20, i)), true)
+    assert.equal(conn.closedWith, 'terminate')
+    assert.deepEqual([d.conn.paused, d.conn.closedWith], [true, undefined])
+    core.shutdown()
+  })
+
+  test('a house slow to read: from half of its ceiling its admitted devices are paused, under a quarter they are read again', async () => {
+    const t = timed()
+    const { core } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const [a, b] = [await device(core, await makeDevice(h, AUD)), await device(core, await makeDevice(h, AUD))]
+    const ceiling = Math.min(RELAY_LIMITS.houseQueueBytes, RELAY_LIMITS.houseBufferedBytes)
+    const frame = data(Uint8Array.of(0x20, 1))
+    H.conn.bufferedBytes = ceiling / 2 - 1
+    core.message(a.peer, frame, true)
+    assert.equal(a.conn.paused, false)
+    H.conn.bufferedBytes = ceiling / 2
+    core.message(a.peer, frame, true)
+    assert.deepEqual([a.conn.paused, b.conn.paused], [true, true], 'the silent one may be halfway through a big frame')
+    const late = await device(core, await makeDevice(h, AUD))
+    assert.deepEqual([late.reply, late.conn.paused], ['R_OK', true], 'one that enters now waits too')
+    H.conn.bufferedBytes = ceiling / 4
+    t.time.advance(1_000)
+    assert.equal(a.conn.paused, true, 'not yet under a quarter')
+    H.conn.bufferedBytes = ceiling / 4 - 1
+    t.time.advance(200)
+    assert.deepEqual([a, b, late].map(x => [x.conn.paused, x.conn.closedWith]), [[false, undefined], [false, undefined], [false, undefined]])
     core.shutdown()
   })
 
@@ -1110,6 +1180,23 @@ describe('relay core: token buckets, violations and the automatic ban', () => {
     core.message(H.peer, denyOne(), true)
     assert.equal(notices(H.conn), 1, 'a token came back after a second')
     assert.equal(H.conn.closedWith, undefined)
+    core.shutdown()
+  })
+
+  test('a denial ends at its deadline with no other H_DENY; a revocation with a long exp still refuses then', async () => {
+    const t = timed()
+    const { core } = t
+    const h = await makeHome()
+    const H = await house(core, h)
+    const [short, revoked] = [await makeDevice(h, AUD), await makeDevice(h, AUD)]
+    const now = t.time.wallS()
+    const entries = [{ ticketId: short.ticketId, exp: now + 600 }, { ticketId: revoked.ticketId, exp: now + 86_400 }]
+    core.message(H.peer, encodeOuter({ type: 'H_DENY', entries, overflow: false }), true)
+    const refused = async (d: Device): Promise<string[]> => (await attempt(t, 'device', nR => deviceAdmit(d, nR, AUD))).frames
+    assert.deepEqual(await refused(short), ['0105'], 'inside the deadline')
+    t.time.wallAheadS = 600 + CLOCK_SKEW_S + 1
+    assert.equal((await device(core, short)).reply, 'R_OK')
+    assert.deepEqual(await refused(revoked), ['0105'])
     core.shutdown()
   })
 

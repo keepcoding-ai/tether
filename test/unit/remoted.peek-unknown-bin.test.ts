@@ -18,7 +18,7 @@ describe('BIN for a stream that is not open', () => {
   const panes = new FakePanes()
 
   before(async () => {
-    bench = await startHouseBench({ origin: ORIGIN, peek: panes, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, peek: panes })
     panes.sink = { output: (id, text) => bench.house.slotOutput(id, text), resized: (id, c, r) => bench.house.slotResized(id, c, r) }
     await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh

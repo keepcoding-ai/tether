@@ -5,7 +5,7 @@
 import { buildHouseAuth, relyingParty, toHex, type RelyingParty } from '../../src/remote/index.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
 import { DEFAULT_SCOPES, House, type HouseDeps } from '../../src/remoted/house.ts'
-import type { PortalAsk, PortalDevice, PortalNote } from '../../src/remoted/ipc.ts'
+import { issueTicket, revokedTickets, ticketAlive, useTicket, type PortalAsk, type PortalDevice, type PortalNote } from '../../src/remoted/ipc.ts'
 import { loadKeys, loadVapidKey } from '../../src/remoted/keyfiles.ts'
 import { PortalPush, type PushSend } from '../../src/remoted/push.ts'
 import type { Limits } from '../../src/remoted/limits.ts'
@@ -128,9 +128,13 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
       case 'renew': {
         const d = registry.get(a.deviceId)
         if (!d || d.state !== 'active') throw new Error('device not active')
-        d.denied = [...(d.denied ?? []), ...d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp }))]
-        d.tickets = [a.ticket]
+        issueTicket(d, a.ticket, Math.floor((o.now ?? Date.now)() / 1000))
         d.usedKeyIds.push(a.ticket.keyId)
+        return
+      }
+      case 'ticket-used': {
+        const d = registry.get(a.deviceId)
+        if (!d || d.state !== 'active' || !useTicket(d, a.ticketId, Math.floor((o.now ?? Date.now)() / 1000))) throw new Error('refused')
         return
       }
       case 'credential': {
@@ -195,7 +199,7 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
     const d = n.note === 'revoke-device' ? registry.get(n.target) : undefined
     if (d && d.state !== 'revoked') {
       d.state = 'revoked'
-      void current?.revoke(d.deviceId, d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp })))
+      void current?.revoke(d.deviceId, revokedTickets(d))
     }
   }
 
@@ -219,7 +223,8 @@ export async function startHouseBench(o: HouseBenchOptions = {}): Promise<HouseB
     })
     feed = new CodeKeyFeed({ read: async () => totpText!, set: (k) => house.codeKey(k), log: o.log ?? (() => {}) })
     await feed.tell(codes.key)
-    await house.init(devices, [])
+    // The deny list as the extension makes it (rules.ts denyList).
+    await house.init(devices, devices.flatMap((d) => (d.state === 'revoked' ? revokedTickets(d) : d.denied ?? [])).filter((t) => ticketAlive(t, Math.floor((o.now ?? Date.now)() / 1000))))
     current = house
     pushNow = house
     const auths = relay.houseAuths

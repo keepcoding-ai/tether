@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { b64url, fromB64url, OP_CODES, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
 import { FILE_CHUNK_BYTES, FILE_MAX_BYTES, uploadArgs, type UploadArgs } from '../../src/remote/files.ts'
-import { linePathOf, PortalFiles, UPLOAD_DIR, UPLOADS_PER_DEVICE_MAX } from '../../src/remoted/files.ts'
+import { FILE_READS_MAX, linePathOf, PortalFiles, UPLOAD_DIR, UPLOADS_MAX, UPLOADS_PER_DEVICE_MAX } from '../../src/remoted/files.ts'
 import { pipeReads, type ExtRequestFn } from '../../src/remoted/reads.ts'
 import { pipeWrites } from '../../src/remoted/writes.ts'
 import { actId, ORIGIN, registerAndUnlock } from './remoted.authenticator.ts'
@@ -38,6 +38,12 @@ async function bench(): Promise<{ home: string; files: PortalFiles; folder: (id:
   return { home, files: new PortalFiles({ home, now: Date.now, log: () => {} }), folder: (id) => join(home, 'channels', id, 'files'), outside }
 }
 
+const act = (): string => toHex(randomBytes(16))
+const args = (o: Partial<Record<string, unknown>> & { data: Uint8Array }): UploadArgs => {
+  const a = uploadArgs({ channel: 'c_1', act: 'ab'.repeat(16), file: 0, name: 'foto.png', size: o.data.length, offset: 0, ...o, data: b64url(o.data) })
+  assert.ok(typeof a !== 'string', String(a))
+  return a
+}
 const tryLink = async (make: () => Promise<void>): Promise<boolean> => { try { await make(); return true } catch { return false } }
 
 describe('a file of a line: inside its channel folder, or not there', () => {
@@ -55,6 +61,14 @@ describe('a file of a line: inside its channel folder, or not there', () => {
     assert.equal(await b.files.chunk('c_1', join(b.folder('c_1'), 'foto.png'), 2 * FILE_CHUNK_BYTES), 'bad-request', 'past the end')
     const svg = await b.files.chunk('c_1', join(b.folder('c_1'), 'desenho.svg'), 0)
     assert.ok(typeof svg !== 'string' && svg.type === 'application/octet-stream', 'an SVG is never an image')
+  })
+
+  test('more chunks asked at once than are read at once: each waits its turn, none is refused', async () => {
+    const b = await bench()
+    const path = join(b.folder('c_1'), 'foto.png')
+    await writeFile(path, PNG)
+    const got = await Promise.all(Array.from({ length: 4 * FILE_READS_MAX }, () => b.files.chunk('c_1', path, 0)))
+    assert.deepEqual(got.filter((c) => typeof c === 'string'), [])
   })
 
   test('`..`, a link out, another channel, a hard link, a staging file, a folder that is a link: not-found', async () => {
@@ -107,12 +121,6 @@ describe('a file of a line: inside its channel folder, or not there', () => {
 })
 
 describe('an upload: in the channel folder only, renamed when whole', () => {
-  const act = (): string => toHex(randomBytes(16))
-  const args = (o: Partial<Record<string, unknown>> & { data: Uint8Array }): UploadArgs => {
-    const a = uploadArgs({ channel: 'c_1', act: 'ab'.repeat(16), file: 0, name: 'foto.png', size: o.data.length, offset: 0, ...o, data: b64url(o.data) })
-    assert.ok(typeof a !== 'string', String(a))
-    return a
-  }
 
   test('chunk by chunk, a repeat changes nothing, a wrong offset answers where it is, whole it is ready', async () => {
     const b = await bench()
@@ -178,11 +186,55 @@ describe('an upload: in the channel folder only, renamed when whole', () => {
     assert.equal(b.files.uploads, 0, 'abandoned')
     assert.deepEqual(readdirSync(staging), [])
     for (let i = 0; i < UPLOADS_PER_DEVICE_MAX; i++) assert.notEqual(await b.files.upload('d1', half(act())), 'busy')
-    assert.equal(await b.files.upload('d1', half(act())), 'busy', 'one device holds two speeches at most')
+    assert.notEqual(await b.files.upload('d1', half(act())), 'busy', 'one more takes the place of its oldest')
+    assert.equal(b.files.uploads, UPLOADS_PER_DEVICE_MAX, 'one device holds two speeches at most')
+    assert.equal(readdirSync(staging).length, UPLOADS_PER_DEVICE_MAX, 'and the file of the one that left is gone')
     assert.notEqual(await b.files.upload('d2', half(act())), 'busy', 'another device still may')
     const again = new PortalFiles({ home: b.home, now: Date.now, log: () => {} })
     await again.sweepDisk()
     assert.deepEqual(readdirSync(staging), [], 'what a previous portal left goes at start')
+  })
+})
+
+describe('at the ceiling of uploads, the oldest idle one of the same device gives its place', () => {
+  const part = (id: string, file = 0): UploadArgs => args({ act: id, file, size: FILE_CHUNK_BYTES + 1, data: randomBytes(FILE_CHUNK_BYTES) })
+  const rest = (id: string, file = 0): UploadArgs => args({ act: id, file, size: FILE_CHUNK_BYTES + 1, offset: FILE_CHUNK_BYTES, data: randomBytes(1) })
+  /** A PortalFiles whose clock moves one step per call, so "oldest" is certain. */
+  const ticking = async (): Promise<PortalFiles> => { const { home } = await bench(); let t = 0; return new PortalFiles({ home, now: () => ++t, log: () => {} }) }
+
+  test('the one touched longest ago goes; one handed to its speech and one of the same speech never do', async () => {
+    const files = await ticking()
+    const ids = Array.from({ length: UPLOADS_PER_DEVICE_MAX }, act)
+    for (const id of ids) await files.upload('d1', part(id))
+    await files.upload('d1', rest(ids[0]!)) // the first is whole and handed to its speech, the second touched again
+    assert.ok(files.forSpeech('d1', ids[0]!, 'c_1', [0]))
+    await files.upload('d1', part(ids[1]!))
+    assert.deepEqual(await files.upload('d1', part(act())), { received: FILE_CHUNK_BYTES, done: false })
+    assert.ok(files.forSpeech('d1', ids[0]!, 'c_1', [0]), 'said: kept')
+    assert.deepEqual(await files.upload('d1', rest(ids[1]!)), { received: FILE_CHUNK_BYTES + 1, done: true }, 'touched after the third: kept')
+    assert.deepEqual(await files.upload('d1', rest(ids[2]!)), { received: 0, done: false }, 'the third gave its place, and starts over if it comes back')
+  })
+
+  test('with every other one said, a file does not push out another of its own speech: `busy`', async () => {
+    const files = await ticking()
+    const mine = act()
+    await files.upload('d1', part(mine, 0))
+    for (let i = 1; i < UPLOADS_PER_DEVICE_MAX; i++) {
+      const id = act()
+      await files.upload('d1', part(id)); await files.upload('d1', rest(id))
+      assert.ok(files.forSpeech('d1', id, 'c_1', [0]))
+    }
+    assert.equal(await files.upload('d1', part(mine, 1)), 'busy')
+    assert.deepEqual(await files.upload('d1', rest(mine, 0)), { received: FILE_CHUNK_BYTES + 1, done: true })
+  })
+
+  test('at the portal\'s ceiling, never another device\'s: a device with none of its own is told `busy`; many at once never pass the ceiling', async () => {
+    const files = await ticking()
+    for (const d of ['d1', 'd2']) await Promise.all(Array.from({ length: UPLOADS_PER_DEVICE_MAX + 3 }, () => files.upload(d, part(act()))))
+    assert.equal(files.uploads, UPLOADS_MAX)
+    assert.equal(await files.upload('d3', part(act())), 'busy')
+    assert.notEqual(await files.upload('d1', part(act())), 'busy')
+    assert.equal(files.uploads, UPLOADS_MAX)
   })
 })
 
@@ -213,7 +265,6 @@ describe('the three file lines through a real House', () => {
     }
     hb = await startHouseBench({
       origin: ORIGIN, reads: pipeReads(reads), writes: pipeWrites(writes), files: new PortalFiles({ home, now: Date.now, log: () => {} }),
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, fileChunksPerDevicePerMin: 12, strikesMax: 50 },
     })
     await registerAndUnlock(hb.fresh, hb.device.kD.pub)
     s = hb.fresh
@@ -264,14 +315,10 @@ describe('the three file lines through a real House', () => {
     assert.deepEqual(cancel, { status: RES_STATUS.ok, body: {} })
   })
 
-  test("a device's bytes of files a minute: past it `slow-down`, and the other requests are not counted there", async () => {
-    let refused = 0
-    for (let i = 0; i < 12; i++) {
-      const r = await s.request(OP.file, { channel: 'c_1', seq: 41, file: 0, offset: 0 })
-      if (r.status === RES_STATUS.limit) { refused++; assert.deepEqual(r.body, { error: 'slow-down' }) }
-    }
-    assert.ok(refused >= 2, `refused ${refused}`)
-    assert.equal((await s.request(0x0001)).status, RES_STATUS.ok, 'session.info still goes')
+  test("a device's chunks have no ceiling a minute: a burst of them is all answered", async () => {
+    const got = await Promise.all(Array.from({ length: 200 }, () => s.request(OP.file, { channel: 'c_1', seq: 41, file: 0, offset: 0 })))
+    assert.ok(got.every((r) => r.status === RES_STATUS.ok), JSON.stringify(got.find((r) => r.status !== RES_STATUS.ok)))
+    assert.equal((await s.request(0x0001)).status, RES_STATUS.ok, 'the session is there')
   })
 })
 
@@ -292,7 +339,6 @@ describe('RR4 B-4: a revocation shuts the door before the sessions are down', ()
     const writes: ExtRequestFn = async (b) => { said.push(structuredClone(b.args)); return { result: { line: { seq: 40 } } } }
     hb = await startHouseBench({
       origin: ORIGIN, reads: pipeReads(async () => ({ result: { lines: [] } })), writes: pipeWrites(writes), files: new PortalFiles({ home, now: Date.now, log: () => {} }),
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, fileChunksPerDevicePerMin: 1_000, strikesMax: 50 },
     })
     await registerAndUnlock(hb.fresh, hb.device.kD.pub)
   })

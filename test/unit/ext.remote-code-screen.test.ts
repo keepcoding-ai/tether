@@ -25,7 +25,7 @@ describe('the section of the code', () => {
   test('a daemon of before: no section, no switches', () => {
     assert.equal(codeSection(status(undefined), NOW), undefined)
     assert.equal(codeSection(undefined, NOW), undefined)
-    assert.equal(waysSection(dev('a', 'PC') as never, undefined, NOW), undefined)
+    assert.equal(waysSection(dev('a', 'PC') as never, undefined), undefined)
   })
   test('none and removed offer to make a key; on, to change or remove it', () => {
     assert.deepEqual(codeSection(status({}), NOW)!.acts.map((a) => a.label), ['Ligar o código…'])
@@ -42,10 +42,9 @@ describe('the section of the code', () => {
     assert.equal(notes(status({ state: 'on', onlyWay }, ds)), '')
     assert.equal(codeSection(status({ state: 'removed', onlyWay }, ds), NOW)!.intent, 'warn')
   })
-  test('blockedUntil and pendingUntil say their hour, and only while they last', () => {
-    assert.match(notes(status({ state: 'on', blockedUntil: at(15, 5) })), /^Parado até 15:05: .*PIN, digital e rosto seguem valendo/)
+  test('pendingUntil says its hour, and only while it lasts', () => {
     assert.match(notes(status({ pendingUntil: at(14, 10) })), /espera até 14:10 e some sozinha/)
-    assert.equal(notes(status({ state: 'on', blockedUntil: NOW - 1, pendingUntil: NOW - 1 })), '')
+    assert.equal(notes(status({ state: 'on', pendingUntil: NOW - 1 })), '')
   })
   test('the hour of another day says the day', () => {
     assert.equal(untilWords(at(14, 5) - 30_000, NOW), 'até 14:05', 'rounded up, never early')
@@ -84,17 +83,17 @@ describe('the ways of a device', () => {
     for (const ways of [['code'], ['lock', 'code']]) assert.deepEqual((['none', 'removed', 'on'] as const).map((c) => st(ways, false, c)), ['reads', 'locked', 'writes'])
   })
   test('a way on that cannot serve yet says why; off, it says nothing', () => {
-    const s = waysSection(dev('a', 'PC') as never, { state: 'none', onlyWay: [] }, NOW)!
+    const s = waysSection(dev('a', 'PC') as never, { state: 'none', onlyWay: [] })!
     assert.match(s.lines[0]!.hint!, /não registrou nenhum ao parear/)
     assert.match(s.lines[1]!.hint!, /falta a chave/)
     assert.match(s.text, /^Só leitura/)
-    const off = waysSection(dev('a', 'PC', { ways: [] }) as never, { state: 'none', onlyWay: [] }, NOW)!
+    const off = waysSection(dev('a', 'PC', { ways: [] }) as never, { state: 'none', onlyWay: [] })!
     assert.deepEqual(off.lines.map((l) => [l.on, l.hint]), [[false, undefined], [false, undefined]])
-    assert.match(waysSection(dev('a', 'PC', { biometrics: true }) as never, { state: 'on', onlyWay: [], blockedUntil: at(16, 0) }, NOW)!.lines[1]!.hint!, /Parado até 16:00/)
+    assert.equal(waysSection(dev('a', 'PC', { biometrics: true }) as never, { state: 'on', onlyWay: [] })!.lines[1]!.hint, undefined)
   })
   test('what it registered no longer serves: locked, with the reason, unless the code serves or that way is off', () => {
     const d = (ways: string[]) => dev('a', 'Brave', { ways, stale: true }) as never
-    const at = (ways: string[], state: CodeStatus['state']) => waysSection(d(ways), { state, onlyWay: [] }, NOW)!
+    const at = (ways: string[], state: CodeStatus['state']) => waysSection(d(ways), { state, onlyWay: [] })!
     for (const state of ['none', 'removed', 'on'] as const) {
       const s = at(['lock'], state)
       assert.deepEqual([s.standing, s.summary], ['locked', 'trancado'])

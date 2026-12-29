@@ -84,7 +84,6 @@ export type PeekInputResult =
   | { ok: true; seq: number; slotId: string; repeat: boolean }
   | { ok: false; why: 'unknown-stream' }
   | { ok: false; why: 'read-only'; slotId: string }
-  | { ok: false; why: 'slow-down'; slotId: string }
   | { ok: false; why: 'out-of-order'; expect: number; slotId: string }
 
 /**
@@ -214,8 +213,6 @@ export class TerminalPeek<O extends object> {
   /** The next stream number of each session: a stream's number means something only inside its session. */
   readonly #nextStream = new WeakMap<O, number>()
   readonly #lanes = new Map<string, Lane>()
-  /** Bytes of keys each device typed in the running minute. */
-  readonly #typed = new Map<string, { fromMs: number; bytes: number }>()
   readonly #encoder = new TextEncoder()
   /** What every queue costs together. */
   #pending = 0
@@ -248,7 +245,8 @@ export class TerminalPeek<O extends object> {
   /**
    * `peek.terminal.open`. `term` is the terminal session's id (the request's actId, hex): opening the same one again
    * replaces its stream and keeps the count of its keys. Resolves when tetherd answered the observer's attach (the first
-   * screen is queued, and goes once `start` says the answer was written), or with the refusal.
+   * screen is queued, and goes once `start` says the answer was written), or with the refusal. Over a ceiling the device's own
+   * stream used longest ago ends (`replaced`) and this one opens; `too-many` is left for the house's ceiling filled by others.
    */
   open(owner: O, slotId: string, term: string): Promise<PeekOpenResult> {
     const deviceId = this.#d.deviceOf(owner)
@@ -256,7 +254,11 @@ export class TerminalPeek<O extends object> {
     // A terminal session is of one pane: its id on another pane is a malformed request, never that pane's keys.
     if (known && known.slotId !== slotId) return Promise.resolve({ ok: false, why: 'bad-request' })
     for (const v of this.#of(deviceId)) if (v.lane.term === term) this.#end(v, 'replaced', true)
-    if (this.#of(deviceId).length >= this.#lim.peekPerDevice || this.#viewers.size >= this.#lim.peekPerHouse) return Promise.resolve({ ok: false, why: 'too-many' })
+    while (this.#of(deviceId).length >= this.#lim.peekPerDevice || this.#viewers.size >= this.#lim.peekPerHouse) {
+      const oldest = this.#oldestOf(deviceId)
+      if (!oldest) return Promise.resolve({ ok: false, why: 'too-many' })
+      this.#end(oldest, 'replaced', true, 'too-many')
+    }
     const now = this.#d.now()
     const lane = known ?? this.#newLane(deviceId, term, slotId, now)
     lane.atMs = now
@@ -317,10 +319,6 @@ export class TerminalPeek<O extends object> {
     if (seq <= lane.last) return { ok: true, seq: lane.last, slotId, repeat: true }
     if (seq !== lane.last + 1 || seq > PEEK_SEQ_MAX) return { ok: false, why: 'out-of-order', expect: lane.last + 1, slotId }
     const now = this.#d.now()
-    let spent = this.#typed.get(v.deviceId)
-    if (!spent || now - spent.fromMs >= 60_000) { spent = { fromMs: now, bytes: 0 }; this.#typed.set(v.deviceId, spent) }
-    if (spent.bytes + bytes > this.#lim.typingBytesPerDevicePerMin) return { ok: false, why: 'slow-down', slotId }
-    spent.bytes += bytes
     this.#d.pipe.input(slotId, data)
     lane.last = seq
     lane.atMs = now
@@ -423,7 +421,6 @@ export class TerminalPeek<O extends object> {
   forgetDevice(deviceId: string): void {
     for (const v of this.#of(deviceId)) this.#end(v, 'gone', false)
     for (const [key, lane] of this.#lanes) if (lane.deviceId === deviceId) { this.#typedAudit(lane); this.#lanes.delete(key) }
-    this.#typed.delete(deviceId)
   }
 
   /** The portal leaves: every stream goes and every pane is let go at tetherd. */
@@ -453,7 +450,6 @@ export class TerminalPeek<O extends object> {
       if (lane.typed > 0 && now - lane.typedSinceMs >= this.#lim.typingAuditEveryMs) this.#typedAudit(lane)
       if (!live.has(lane) && now - lane.atMs >= this.#lim.typingLaneTtlMs) { this.#typedAudit(lane); this.#lanes.delete(key) }
     }
-    for (const [deviceId, spent] of this.#typed) if (now - spent.fromMs >= 60_000) this.#typed.delete(deviceId)
   }
 
   // ---- inside -------------------------------------------------------------------------------------------------------
@@ -462,6 +458,13 @@ export class TerminalPeek<O extends object> {
     const out: Viewer<O>[] = []
     for (const v of this.#viewers) if (v.deviceId === deviceId) out.push(v)
     return out
+  }
+
+  /** The device's stream used longest ago: a lane's `atMs` is its last open or keys. An open still waiting counts. */
+  #oldestOf(deviceId: string): Viewer<O> | undefined {
+    let oldest: Viewer<O> | undefined
+    for (const v of this.#of(deviceId)) if (!oldest || v.lane.atMs < oldest.lane.atMs) oldest = v
+    return oldest
   }
 
   #newLane(deviceId: string, term: string, slotId: string, now: number): Lane {

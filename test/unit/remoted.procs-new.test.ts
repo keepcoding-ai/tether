@@ -104,7 +104,7 @@ describe('"Novo processo" through a real House', () => {
   before(async () => {
     bench = await startHouseBench({
       origin: ORIGIN, reads: pipeReads, acts: pipeActs((m) => request(m as Record<string, unknown>), { timeoutMs: 1_000 }), actTimeoutMs: 1_000,
-      limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000 }, log: (m) => logs.push(m),
+      log: (m) => logs.push(m),
     })
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh

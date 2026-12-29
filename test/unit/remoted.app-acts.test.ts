@@ -120,7 +120,7 @@ describe('the app acts through a real House', () => {
 
   before(async () => {
     const appActs = pipeWrites((m) => request(m as unknown as Sent), { timeoutMs: 300 })
-    bench = await startHouseBench({ origin: ORIGIN, appActs, appActTimeoutMs: 300, limits: { reqPerDevicePerMin: 10_000, gesturesPerDevicePerMin: 10_000, hsPerTicketPerMin: 1_000 } })
+    bench = await startHouseBench({ origin: ORIGIN, appActs, appActTimeoutMs: 300, limits: { hsPerTicketPerMin: 1_000 } })
     auth = await registerAndUnlock(bench.fresh, bench.device.kD.pub)
     s = bench.fresh
   })

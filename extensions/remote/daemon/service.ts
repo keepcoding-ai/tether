@@ -23,7 +23,7 @@ import { KEY_FILES } from '../../../src/remoted/keyfiles.ts'
 import { LIMITS } from '../../../src/remoted/limits.ts'
 import {
   PORTAL_EXIT, webRelyingParty, type FromPortal, type LiveDevice, type PairBegun, type PairView, type PortalAsk, type PortalNote, type PortalStatus,
-  type SessionEnded,
+  type SessionEnded, revokedTickets, useTicket,
 } from '../../../src/remoted/ipc.ts'
 import {
   acceptCurrent, chosenScopes, codeOnly, denyList, deviceView, DEVICES_MAX, digitsOk, findDevice, isCredential, isPushSub, KEEP_DOWN, KEEP_RELAY, KEEP_TERMS, KEEP_UNAVAILABLE, migrateScopes, ORIGIN, originAllowed,
@@ -426,11 +426,7 @@ export class RemoteService {
     if (a.ask === 'code-spent' || a.ask === 'code-wrong') {
       if (!d || d.state !== 'active' || !waysOf(d.ways).includes('code')) throw new Error('the code is off for this device')
       if (a.ask === 'code-spent') return this.#codes.spent(a)
-      const { until, by } = a.house
-      const first = until > this.#now && this.#codes.status().blockedUntil === undefined
-      await this.#codes.wrong(a)
-      const who = first ? this.#devices.find((x) => x.deviceId === by) : undefined
-      if (first) this.#notice(`Muitos códigos errados do autenticador${who ? `, a maioria do aparelho ${this.#named(who)}` : ''}. Nenhum código é aceito até ${this.#when(until)}. Se não foi você, revogue esse aparelho em Aparelhos: o bloqueio sai com ele.`)
+      if (await this.#codes.wrong(a)) this.#notice(`Muitos códigos errados do autenticador no aparelho ${this.#named(d)}: ${LIMITS.codeGuessWarn} em 24 horas. Alguém pode estar tentando adivinhar o código por ele. Se não foi você, revogue esse aparelho em Aparelhos.`)
       return
     }
     if (a.ask === 'sign-count') {
@@ -442,6 +438,12 @@ export class RemoteService {
     }
     // A revocation is written before anything else happens to the device (spec 6.1), so a renewal after it is refused.
     if (!d || d.state !== 'active') throw new Error('device not active')
+    if (a.ask === 'ticket-used') {
+      // Asked again it changes nothing, and is still written: the portal denies only after a write that went.
+      if (!useTicket(d, a.ticketId, Math.floor(this.#now / 1000))) throw new Error('not a live ticket of the device')
+      await this.#saveRegistry()
+      return
+    }
     renewDevice(d, a.ticket, Math.floor(this.#now / 1000), LIMITS.deniedPerDevice, LIMITS.usedKeyIdsPerDevice)
     await this.#saveRegistry()
   }
@@ -476,7 +478,7 @@ export class RemoteService {
     }
   }
 
-  /** Spec 6.1, in order: (1) write `revoked`; (2)+(3) the portal closes its sessions and denies its tickets; (4) the portal drops its state. */
+  /** Spec 6.1, in order: (1) write `revoked`; (2)+(3) the portal closes its sessions and denies its tickets, used or not; (4) the portal drops its state. */
   async #revoke(d: DeviceEntry, by: string): Promise<void> {
     if (d.state === 'revoked') return
     d.state = 'revoked'
@@ -486,7 +488,7 @@ export class RemoteService {
     await this.#saveRegistry()
     this.#audit('device.revoke', `by:${by}`, d.deviceId)
     await this.#codes.forget(d.deviceId).catch((e: Error) => this.#d.log(`remote: the tries of a revoked device were not cleared (${e.message})`))
-    this.#portal?.send({ t: 'revoke', deviceId: d.deviceId, deny: d.tickets.map((t) => ({ ticketId: t.ticketId, exp: t.exp })) })
+    this.#portal?.send({ t: 'revoke', deviceId: d.deviceId, deny: revokedTickets(d) })
   }
 
   /**
