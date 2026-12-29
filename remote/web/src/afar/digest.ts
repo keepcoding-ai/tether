@@ -1,7 +1,7 @@
 // The digest of the house on this device (src/remote/afar/digest.ts): asked once when a session comes, whole the first time and
 // by its marks after, and kept by its events. From it come the marks of the channels and the bell, before and without the lists.
 // A house of before does not know it: then `rooms` says so, and whoever asks reads as it always did.
-import { DigestView, type DigestAgent, type DigestAnswer, type DigestEvent, type DigestRoom } from '../../../../src/remote/afar/digest.ts'
+import { DigestView, roomCalls, type DigestAgent, type DigestAnswer, type DigestEvent, type DigestRoom } from '../../../../src/remote/afar/digest.ts'
 import { Away, Refused, type AfarWire } from './kinds.ts'
 
 export interface HouseDigest {
@@ -17,6 +17,8 @@ export interface HouseDigest {
   rooms(): Promise<ReadonlyMap<string, DigestRoom> | undefined>
   /** The house said, in this session, that nothing in the channel asks the person nor waits for her vote. */
   quiet(channel: string): boolean
+  /** How many agents wait for the person and how many channels call her; a half that did not come is absent. */
+  waiting(): { agents?: number; rooms?: number }
   /** The channels came, or changed. */
   onRooms(listener: () => void): void
   /** Who needs the person came, or changed. `whole`: whoever is not there needs nothing. */
@@ -112,6 +114,15 @@ export function houseDigest(wire: AfarWire): HouseDigest {
       if (!live || none || flight || state !== 'here' || view.rooms.next !== undefined) return false
       const r = view.rooms.rows.get(channel)
       return !r || (r.asks === undefined && r.owed === undefined)
+    },
+    waiting() {
+      const { agents, rooms } = view
+      // With more rows than the first page brought, the house's own total. An agent with a question alone is left to the lists, as the bell does.
+      const count = <T>(rows: Iterable<T>, is: (r: T) => boolean): number => { let n = 0; for (const r of rows) if (is(r)) n++; return n }
+      return {
+        ...(agents.mark === undefined ? {} : { agents: agents.next === undefined ? count(agents.rows.values(), (a) => a.state === 'waiting' && a.asks === undefined) : agents.totals.waiting ?? 0 }),
+        ...(rooms.mark === undefined ? {} : { rooms: rooms.next === undefined ? count(rooms.rows.values(), roomCalls) : rooms.totals.calls ?? 0 }),
+      }
     },
     onRooms(l) { roomsHear.push(l) },
     onAgents(l) { agentsHear.push(l) },

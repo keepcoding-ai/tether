@@ -78,6 +78,26 @@ describe('the digest under window.tether', () => {
     assert.equal(wire.length, cost, 'asked again, and of 50 channels: nothing leaves')
   })
 
+  test('how many wait comes in the first answer, before any list; and it follows the events', async () => {
+    const waiting = api.tether.afar!.waiting!
+    let told = 0
+    let first: unknown
+    waiting.onChange(() => { told++; first ??= { ...waiting.now(), asked: reads() } })
+    assert.deepEqual(waiting.now(), {})
+    for (let i = 100; i < 120; i++) marks.set(`c${i}`, { ...marks.get(`c${i}`)!, asks: 1 })
+    slots.set('s2', { ...slots.get('s2')!, attention: 'done' } as SlotState)
+    api.up(session)
+    while (told === 0) await new Promise((r) => setTimeout(r, 1))
+    assert.deepEqual(first, { agents: 1, rooms: 21, asked: ['digest.read'] })
+    while (told < 2) await new Promise((r) => setTimeout(r, 1))
+    assert.deepEqual(waiting.now(), { agents: 1, rooms: 21 }, 'every page here, the count is the same')
+    slots.set('s3', { ...slots.get('s3')!, attention: 'waiting' } as SlotState); house.news({ t: 'slot', slotId: 's3' })
+    await tick()
+    assert.equal(waiting.now().agents, 2)
+    api.down('caiu')
+    assert.equal(waiting.now().agents, 2, 'with no connection the last said stands')
+  })
+
   test('back after a cut: one request, with what changed; what changes later comes by the event', async () => {
     api.up(session)
     await ext('marks')

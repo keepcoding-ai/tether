@@ -67,6 +67,7 @@ export interface ChannelEmbedActs {
 export interface ChannelEmbedSource extends ChannelEmbedActs {
   list(): readonly ChannelSummary[]
   marksOf(channelId: string): EmbedMarks
+  counted?(): boolean
   /** The directory or the marks changed. */
   onDidChange(listener: () => void): { dispose(): void }
   mount(host: HTMLElement, channelId: string, opts?: EmbedOptions): EmbeddedChannel | undefined
@@ -131,6 +132,8 @@ export interface ChannelEmbedFeed extends ChannelEmbedActs {
   /** The strip of this channel (and only this one) may have changed: one listener per view, told only for its channel. */
   onDidChangeStrip(channelId: string, listener: () => void): { dispose(): void }
   marksOf(channelId: string): EmbedMarks
+  /** From afar: the marks of every channel are here, so a zero is a zero. */
+  counted(): boolean
   /** The list or the marks changed, or the feed turned on or off. A listener lives across publications. */
   onDidChange(listener: () => void): { dispose(): void }
   /** Mounts the channel's view in `host`; `undefined` while the feed is inactive. */
@@ -253,6 +256,7 @@ export function createChannelEmbeds(): ChannelEmbedPublisher {
       }
     },
     marksOf: (channelId) => source?.marksOf(channelId) ?? { ...NO_MARKS },
+    counted: () => source?.counted?.() ?? false,
     onDidChange(listener) {
       listeners.add(listener)
       return { dispose: () => { listeners.delete(listener) } }

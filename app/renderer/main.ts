@@ -1105,6 +1105,11 @@ function goToDeskNarrow(id: string): void {
   else desks.switchTo(id)
 }
 
+/** Afar: how many wait for the person, said by the house before the lists. */
+const ahead = afarStore()?.waiting
+/** tetherd's list of the slots came, once at least. */
+let slotsListed = false
+
 /** What the phone's funnel (phone-funnel.ts) reads and does: read again at each drawing, nothing kept. */
 function funnelHost(): FunnelHost {
   const deskOf = (d: DeskInfo, special: boolean, kind: FunnelDesk['kind'], name?: IconName): FunnelDesk => {
@@ -1137,6 +1142,10 @@ function funnelHost(): FunnelHost {
         }
       })
     },
+    ...(ahead ? { ahead: () => {
+      const { agents, rooms } = ahead.now()
+      return { ...(agents === undefined || slotsListed ? {} : { agents }), ...(rooms === undefined || channelEmbeds.counted() ? {} : { rooms }) }
+    } } : {}),
     agentsWaiting: () => { let n = 0; for (const s of slots.values()) if (s.kind !== 'shell' && paneAttention(s.slotId) === 'waiting') n++; return n },
     channels: () => channelEmbeds.list().filter(c => !c.closed).map(c => {
       const m = channelEmbeds.marksOf(c.id)
@@ -1193,6 +1202,7 @@ function setupNarrow(): Narrow {
     return d && { id: d.id, name: d.name, color: deskTokensOf(d, !common).fill, ...(name ? { icon: name } : {}) }
   }
   channelEmbeds.onDidChange(() => { narrow?.refresh() }) // the number of "Conversas"
+  ahead?.onChange(() => { narrow?.refresh() })
   return new Narrow($('toolbar'), $('workbench'), $('btn-bell'), {
     desk: () => desks.active,
     front,
@@ -4236,6 +4246,7 @@ async function refreshSlots(): Promise<void> {
   slots.clear()
   queue.clear()
   for (const s of reply.slots ?? []) { slots.set(s.slotId, s); agentNames.learn(s); queue.update(s.slotId, s.status === 'queued') }
+  slotsListed = true
   door.slotsListed(reply.slots ?? [])
   if (paneFaces.size > 0) repaintStripBars() // a face's header toggle goes by the pane's agent, known now
   // The names of agents that are gone (one request; a daemon that does not know it answers an error, which is just no history).

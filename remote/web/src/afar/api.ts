@@ -230,7 +230,7 @@ export function afarApi(o: AfarScreenOptions): AfarApi {
   const say = (s: ConnectionState): void => { state = s; for (const l of [...connections]) l(s) }
   const tether: TetherApi = {
     ...nothing, ...device.api, ...house.api!,
-    afar: { ...device.api.afar, ...(o.here ? { device: o.here } : {}) },
+    afar: { ...device.api.afar, waiting: { now: () => digest.waiting(), onChange: (l) => { digest.onAgents(l); digest.onRooms(l) } }, ...(o.here ? { device: o.here } : {}) },
     onFocusSlot: (l) => { toSlot.add(l); return () => { toSlot.delete(l) } },
     onOpenTarget: (l) => { toTarget.add(l); return () => { toTarget.delete(l) } },
     onTetherLink: (l) => { toLink.add(l); return () => { toLink.delete(l) } },

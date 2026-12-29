@@ -61,6 +61,8 @@ export interface FunnelHost {
   agents(): AgentFacts[]
   /** How many of them wait for her (`paneAttention(id) === 'waiting'`), counted over `slots` with no list built: the bar asks at each drawing. */
   agentsWaiting(): number
+  /** From afar, how many wait as the house said before the lists came: each half until its own list is here, then absent. */
+  ahead?(): { agents?: number; rooms?: number }
   /**
    * The open channels: `channelEmbeds.list()` (extensions/channels/renderer/embed.ts) with no `closed`. For each `c`, with
    * `m = channelEmbeds.marksOf(c.id)`:
@@ -102,7 +104,8 @@ export function deskWaiting(host: FunnelHost): number {
 
 /** How many conversations wait for the person: the number of "Conversas" in the bar. */
 export function chatWaiting(host: FunnelHost): number {
-  return host.agentsWaiting() + host.channels().reduce((n, c) => n + (c.calls > 0 ? 1 : 0), 0)
+  const ahead = host.ahead?.()
+  return (ahead?.agents ?? host.agentsWaiting()) + (ahead?.rooms ?? host.channels().reduce((n, c) => n + (c.calls > 0 ? 1 : 0), 0))
 }
 
 // ---------- the pinned blocks, of this device ----------

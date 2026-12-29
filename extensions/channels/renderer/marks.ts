@@ -60,6 +60,8 @@ export interface Marks {
   sums(channelId: string): { unread: number; toMe: number; asks: number; owed: number }
   /** The channel is on screen and its newest page is being read: from afar, its marks are read with it (the same page). */
   opened(channelId: string): void
+  /** From afar: the house's count of every channel came, once at least. Before it a channel with no marks says nothing. */
+  readonly counted: boolean
   /** Open channels with something unseen, and the sums (what the popover and the icon say). */
   totals(): Totals
   /** The pane shows the end of the conversation to the person (active, visible, window in front): up to `seq` is seen. */
@@ -168,13 +170,14 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
 
   /** The house counted what waits since this connection came. */
   let counted = false
+  let everCounted = false
   /** From afar: what waits in every channel, in one answer. A channel read since is not covered; a failure leaves the marks as they were. */
   const count = async (): Promise<void> => {
     if (counted) return
     try {
       const { channels } = await ui.daemon.request<{ channels: CountedRow[] }>('marks')
       if (disposed) return
-      counted = true
+      counted = everCounted = true
       for (const { channel, firstCall, ...c } of channels) {
         if (known.has(channel)) continue
         board.count(channel, { ...c, ...(firstCall ? { first: firstCall } : {}) })
@@ -308,6 +311,7 @@ export function createMarks(ui: TetherUi, deps: MarksDeps): Marks {
 
   return {
     disposables,
+    get counted() { return everCounted },
     of: channelId => board.of(channelId),
     asksOf: channelId => board.asksOf(channelId),
     owedOf: channelId => board.owedOf(channelId),

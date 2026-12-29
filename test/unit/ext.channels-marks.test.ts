@@ -225,7 +225,9 @@ test('from afar the house counts every channel in one answer; only a channel on 
     } as unknown as Parameters<typeof createMarks>[0]
     const marks = createMarks(ui, { list: () => list, refresh: async () => list })
     const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) { await new Promise(r => setImmediate(r)); t.mock.timers.tick(1000) } }
+    assert.equal(marks.counted, false, 'nothing came: a zero is not known to be one')
     await settle()
+    assert.equal(marks.counted, true)
     assert.deepEqual(asked, ['marks'])
     assert.deepEqual([marks.totals(), marks.firstCall('c9')?.text], [{ unread: 540, toMe: 360 }, 'a: b'])
     heard.get('line')!({ channelId: 'c9', line: say(9, 'a1') })
