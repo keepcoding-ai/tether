@@ -6,7 +6,8 @@ import { hueOf } from '../../../app/renderer/agent-hue.ts'
 import { MEMBER_STATE_TAGS, matchesQuery, type MemberStateTag } from '../daemon/members-page.ts'
 import { agentMembers } from './members-ask.ts'
 import { compareNamed } from './names.ts'
-import { JOIN_GROUP, JOIN_MARK } from './texts.ts'
+import { agentLabel, beingGroup, JOIN_GROUP, JOIN_MARK, presenceMark } from './texts.ts'
+import type { UserType } from '../../../app/renderer/agent-identity-rules.ts'
 import type { EmblemReader } from './view-model.ts'
 import type { PaneState } from '../../../app/shared/pane-state.ts'
 
@@ -89,6 +90,7 @@ export interface BoxAgent {
   /** The desk's title, for its heading. */ deskTitle?: string
   /** Its desk sleeps: the agent goes under "Parados", marked "mesa dormindo". */ deskAsleep?: boolean
   /** The channel took it out (`members.removed`): the row says "tirado deste canal". */ removed?: boolean
+  /** Only of a being, which has no pane: what it says it is and whether it is connected now. */ type?: UserType; online?: boolean
 }
 
 /** How the box with every agent groups its rows (G5): the active desk, then the desks in the queue's order. */
@@ -97,11 +99,12 @@ export interface BoxOrder { active?: string; desks?: readonly string[] }
 const stoppedOf = (a: BoxAgent): boolean => a.ended === true || a.deskAsleep === true
 
 /**
- * The group of an agent in the box with every agent, as the join's list had it, in this order: "Nesta mesa · x" (the active desk),
+ * The group of an agent in the box with every agent, as the join's list had it, in this order: the beings by what they are, "Nesta mesa · x" (the active desk),
  * "Mesa · x" (the other desks, in the queue's order), "Gaveta e blocos" (a pane with no desk), "Sem mesa" (a live session no pane
  * shows) and last "Parados" (an ended agent or one of a sleeping desk, still callable). Returns the heading and its rank.
  */
 export function boxGroupOf(a: BoxAgent, order: BoxOrder): { group: string; rank: number } {
+  if (a.online !== undefined) return { group: beingGroup(a.type), rank: a.type === 'soul' ? -3 : -2 }
   if (stoppedOf(a)) return { group: JOIN_GROUP.stopped, rank: 4e9 }
   if (a.noDesk === true) return { group: JOIN_GROUP.noDesk, rank: 3e9 }
   if (a.desk === undefined) return { group: JOIN_GROUP.drawer, rank: 2e9 }
@@ -120,7 +123,7 @@ export function agentsPage(agents: readonly BoxAgent[], q: PickPageQuery, limit 
   const query = q.query.trim()
   const kept = agents.filter(a => matchesQuery(a, query === '' ? undefined : query)
     && (c.desks.length === 0 || (a.desk !== undefined && c.desks.includes(a.desk)))
-    && (c.states.length === 0 || ((t => t !== undefined && c.states.includes(t))(stateTagOfPane(a.state, a.ended === true)))))
+    && (c.states.length === 0 || ((t => t !== undefined && c.states.includes(t))(a.online ? 'live' : stateTagOfPane(a.state, a.ended === true)))))
   // The agents with no desk go last (their group, "Sem mesa", is one run); by name inside each part.
   // With an order, the groups of the join's list, each one run across the pages (a desk off the queue ties by its id).
   const sorted = order
@@ -143,9 +146,10 @@ export function agentBoxItem(a: BoxAgent, emblemOf?: EmblemReader, order?: BoxOr
     const marks = [
       ...(a.removed ? [JOIN_MARK.removed] : []), ...(a.noDesk && !a.ended ? [JOIN_MARK.noDesk] : []),
       ...(a.ended ? [JOIN_MARK.stopped] : []), ...(a.deskAsleep ? [JOIN_MARK.asleep] : []),
+      ...(a.online !== undefined ? [presenceMark(a.online)] : []),
     ]
     return {
-      value: a.id, label: `${a.name} · ${a.kind}`, engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.id),
+      value: a.id, label: agentLabel(a), ...(a.online === undefined ? { engine: a.kind } : {}), ...(a.type ? { type: a.type } : {}), letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.id),
       ...(a.state && !a.ended ? { state: a.state } : {}), ...(marks.length > 0 ? { detail: marks.join(' · ') } : {}),
       group: boxGroupOf(a, order).group, ...(emblem ? { emblem } : {}),
     }

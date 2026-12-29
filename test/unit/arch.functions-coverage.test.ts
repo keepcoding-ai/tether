@@ -160,6 +160,7 @@ const REQUESTS = listed([
   // ----- the core's and the extensions' own requests -----
   ['deliberate: the person\'s answer to what was asked of her; given by an agent it would mean nothing', 'core/ask:items core/ask:answer'],
   ['covered: channels.read', 'channels/history'],
+  ['covered: users.list', 'channels/beings'],
   ['covered: agents.interrupt', 'channels/interrupt'],
   ['deliberate: what the person has seen, and what waits for her eyes', 'channels/asks channels/marks channels/seen issues/seen issues/vision-seen'],
   ['deliberate: plumbing, what follows a desk that changed its id, and whose each desk is', 'issues/desk-rehome issues/desk-owners'],

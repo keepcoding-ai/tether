@@ -435,6 +435,16 @@ test('giveItems: Você, then "No canal" (members, no owner), then "Outros agente
   assert.equal(giveItems(agents, new Set(['s1']), undefined, 'desk-1')[0]!.value, 's1', 'no owner agent: no Você row, members lead')
 })
 
+test('giveItems: a being outside the channel is in its own open group with whether it is connected; a member is with the members', () => {
+  const being = (slotId: string, name: string, online: boolean) => ({ slotId, kind: '', name, alive: true, type: 'soul' as const, online })
+  const items = giveItems([agent('s3', 'fora', 'desk-1'), being('being-nic', 'Nic', false), being('being-kai', 'Kai', true)], new Set(['being-kai']), undefined, 'desk-1')
+  assert.deepEqual(items.map(i => [i.value, i.label, i.group, i.type, i.engine, i.detail]), [
+    ['being-kai', 'Kai', 'No canal', 'soul', undefined, 'no ar'],
+    ['being-nic', 'Nic', 'Almas', 'soul', undefined, 'fora do ar'],
+    ['s3', items[2]!.label, 'Outros agentes', undefined, 'claude', 'Nesta mesa · obra'],
+  ])
+})
+
 test('giveFolds: only "Outros agentes" folds, starts folded, and the choice is kept', () => {
   const mem = new Map<string, string>()
   const store = () => ({ getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v) } })

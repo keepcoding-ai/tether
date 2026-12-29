@@ -39,6 +39,9 @@ export type RequestsApi = Pick<TetherDaemon, 'requests' | 'slots' | 'delivery'> 
 /** Event `seen`: the person's "seen" of a channel advanced. Thin on purpose: the id and the new mark, never text. */
 export interface SeenEvent { channelId: ChannelId; seenByUser: number }
 
+/** A being as the boxes that choose someone list it; `id` is its seat, as a member's. */
+export interface BeingChoice { id: string; type: Identity['type']; name: string; online: boolean }
+
 /** The channel as the pane lists it. */
 export interface ChannelSummary {
   id: ChannelId
@@ -347,6 +350,14 @@ export function registerChannelRequests(
       }
       return { channels: c.store.channels().filter((ch) => a.closed === true || !ch.closed).map((ch) => ({ ...summary(ch), ...waits(ch) })), moderator: { name: c.nameOf(USER) } }
     }],
+
+    // The beings that can be called into a channel, connected or not: what each says it is, and whether it is there now.
+    ['beings', () => ({
+      beings: (api.users?.list() ?? []).flatMap(({ seat, identity }): BeingChoice[] => {
+        const online = api.users!.online(seat)
+        return online === undefined ? [] : [{ id: seat, type: identity.type, name: identity.name, online }]
+      }),
+    })],
 
     // `agents: true`: without the person, in the list, the pages and their total.
     ['members', (c, a) => {

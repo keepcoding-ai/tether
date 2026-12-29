@@ -3,7 +3,7 @@
 // outside the channel; remove, mute, unmute: its members). Remove, mute and close say their consequence in a dialog first.
 // Every act is a request of the moderator to tetherd (`join`, `remove`...); a refusal comes back as a dialog in plain words.
 import type { ContextMenuRow, Disposable, PickItem, PickPageQuery, PickSpec, TetherUi } from '../../../app/renderer/ext-api.ts'
-import type { ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/requests.ts'
+import type { BeingChoice, ChannelSummary, MemberInfo, MembersPageAnswer } from '../daemon/requests.ts'
 import type { LineEvent } from '../daemon/fanout.ts'
 import type { MemberFacts } from '../daemon/members-page.ts'
 import { affects, doneText, failureText, OWNER_BLOCKS_REMOVE, removeBatchDialog, undoPlan, type BatchAct, type BatchFailure } from './batch-rules.ts'
@@ -172,6 +172,14 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     slotId: a.slotId, kind: a.kind, name: a.name, alive: a.alive, ...(a.placed === false ? { placed: false as const } : {}),
     ...(a.deskId !== undefined ? { deskId: a.deskId } : {}), ...(a.deskTitle !== undefined ? { deskTitle: a.deskTitle } : {}),
   }))
+  /** The beings, read when a box opens; none when the daemon does not know the request. */
+  const beings = async (): Promise<BeingChoice[]> => {
+    const all = await ui.daemon.request<{ beings: BeingChoice[] }>('beings', {}).then(r => r.beings, () => [])
+    for (const b of all) beingNames.set(b.id, b.name)
+    return all
+  }
+  /** What the last read said of each being: `ui.agents` knows only the panes. */
+  const beingNames = new Map<string, string>()
   /** An agent the person named: the slot id, or the name its tab shows. */
   const agentId = (ref: string): string => {
     // The person's own seat: she gives herself her voice back and joins again, and an agent of that name is not taken for her.
@@ -265,7 +273,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
       const items = r.items.map(m => noDeskRow(memberItem(m, ownerId, emblemOf, kindOf, () => (m.ended ? undefined : m.state)), looseSet.has(m.id)))
       return { items, ...(r.next !== undefined ? { next: r.next } : {}) }
     }
-    // The agents outside the channel, grouped as the join's list was (the active desk, the other desks, the drawer, "Sem mesa", "Parados"), and who the
+    // The beings and agents outside the channel, grouped as the join's list was (the active desk, the other desks, the drawer, "Sem mesa", "Parados"), and who the
     // channel took out marked: read once per opening (the removed ids are one `members` request, asked at the first page).
     let everyone: BoxAgent[] | undefined
     const deskList = ui.desks.list()
@@ -274,8 +282,10 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
     const deskTitles = new Map(tree.map(d => [d.id, d.name]))
     const agentPage = async (q: PickPageQuery): Promise<{ items: PickItem<string>[]; next?: string }> => {
       if (!everyone) {
-        const removed = new Set(await membersOf(channel.id).then(r => r.removed ?? [], () => [] as string[]))
-        everyone = ui.agents.list().map((a): BoxAgent => {
+        const [out, there] = await Promise.all([membersOf(channel.id).then(r => r.removed ?? [], () => [] as string[]), beings()])
+        const removed = new Set(out)
+        const called = there.map((b): BoxAgent => ({ id: b.id, name: b.name, kind: '', type: b.type, online: b.online, ...(removed.has(b.id) ? { removed: true } : {}) }))
+        everyone = [...called, ...ui.agents.list().map((a): BoxAgent => {
           const f = facts.get(a.slotId)
           const v = f ? paneStateOf(f.facts) : undefined
           const desk = f ? f.desk : a.deskId
@@ -285,7 +295,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
             ...(v ? { state: v.state } : {}), ...(!a.alive || v?.mark === 'ended' ? { ended: true } : {}), ...(a.placed === false && a.alive ? { noDesk: true } : {}),
             ...(f?.facts.deskAsleep || (desk !== undefined && asleepDesks.has(desk)) ? { deskAsleep: true } : {}), ...(removed.has(a.slotId) ? { removed: true } : {}),
           }
-        })
+        })]
       }
       const r = agentsPage(outsideAgents(everyone, inside), q, undefined, order)
       return { items: r.items.map(a => agentBoxItem(a, emblemOf, order)), ...(r.next !== undefined ? { next: r.next } : {}) }
@@ -472,7 +482,7 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
   async function joinAll(channel: ChannelSummary, agentIds: readonly string[], call?: string): Promise<void> {
     const outcomes: JoinOutcome[] = []
     for (const id of agentIds) {
-      const name = ui.agents.nameOf(id)
+      const name = beingNames.get(id) ?? ui.agents.nameOf(id)
       const r = await joinAgent(ui, channel.id, id, call)
       outcomes.push('ok' in r ? { name } : { name, code: r.code, ...(r.reason !== undefined ? { reason: r.reason } : {}) })
     }
@@ -540,7 +550,8 @@ export function createCommands(ui: TetherUi, deps: CommandDeps): Disposable[] {
           const panes = new Map<string, PaneStateFacts>()
           for (const d of ui.desks.tree().desks) for (const p of d.panes) panes.set(p.id, { attention: p.attention, busy: p.busy, asleep: p.asleep, suspended: p.suspended, exited: p.exited })
           const ownerId = a.channel.owner.kind === 'agent' ? a.channel.owner.id : undefined
-          return giveItems(agents(), new Set(a.members.map(m => m.id)), ownerId, ui.desks.activeId(), id => ui.panes.personEmblem(id), { desks, panes })
+          const called = (await beings()).map((b): AgentChoice => ({ slotId: b.id, kind: '', name: b.name, alive: true, type: b.type, online: b.online }))
+          return giveItems([...called, ...agents()], new Set(a.members.map(m => m.id)), ownerId, ui.desks.activeId(), id => ui.panes.personEmblem(id), { desks, panes })
         },
       })
     }

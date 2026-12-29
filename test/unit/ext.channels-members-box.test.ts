@@ -94,3 +94,23 @@ test('the box with every agent groups by desk as the join did, and marks who the
   const p2 = agentsPage(all, { query: '', tags: [], cursor: p1.next! }, 3, order)
   assert.deepEqual([...p1.items, ...p2.items].map(a => a.id), ['a', 'o', 'b', 'g', 'n', 'p'])
 })
+
+test('the beings: a group by what each says it is, ahead of the desks, with whether it is connected; found by name, out when members', () => {
+  const all: BoxAgent[] = [
+    { id: 'a', name: 'aqui', kind: 'claude', desk: 'd1', deskTitle: 'Obra', state: 'idle' },
+    { id: 'being-robo', name: 'Robô', kind: '', type: 'agent', online: true },
+    { id: 'being-nic', name: 'Nic', kind: '', type: 'soul', online: false, removed: true },
+    { id: 'being-kai', name: 'Kai', kind: '', type: 'soul', online: true },
+  ]
+  const order = { active: 'd1', desks: ['d1'] }
+  const rows = agentsPage(all, { query: '', tags: [] }, 50, order).items.map(a => agentBoxItem(a, undefined, order))
+  assert.deepEqual(rows.map(r => [r.value, r.label, r.group, r.type, r.engine, r.detail]), [
+    ['being-kai', 'Kai', 'Almas', 'soul', undefined, 'no ar'],
+    ['being-nic', 'Nic', 'Almas', 'soul', undefined, 'tirado deste canal · fora do ar'],
+    ['being-robo', 'Robô', 'Agentes de fora', 'agent', undefined, 'no ar'],
+    ['a', 'aqui · claude', 'Nesta mesa · Obra', undefined, 'claude', undefined],
+  ])
+  assert.deepEqual(agentsPage(all, { query: 'nic', tags: [] }, 50, order).items.map(a => a.id), ['being-nic'])
+  assert.deepEqual(agentsPage(all, { query: '', tags: ['state:live'] }, 50, order).items.map(a => a.id), ['being-kai', 'being-robo', 'a'])
+  assert.deepEqual(outsideAgents(all, new Set(['being-kai'])).map(a => a.id), ['a', 'being-robo', 'being-nic'])
+})

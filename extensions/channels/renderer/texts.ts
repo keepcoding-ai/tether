@@ -36,9 +36,9 @@ export const PICK = {
   reopen: { title: 'Reabrir que canal?', placeholder: 'Buscar canal', empty: 'Não há canais encerrados para reabrir.' },
   rename: { title: 'Renomear que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para renomear.' },
   give: { title: 'Dar que canal?', placeholder: 'Buscar canal', empty: 'Não há canais abertos para dar.' },
-  agentGive: (channel: string) => ({ title: `Dar #${channel} a quem?`, placeholder: 'Buscar agente', empty: 'Não há guia de agente aberta. Abra um agente numa mesa e ele aparece aqui.' }),
+  agentGive: (channel: string) => ({ title: `Dar #${channel} a quem?`, placeholder: 'Buscar agente ou alma', empty: 'Não há guia de agente aberta. Abra um agente numa mesa e ele aparece aqui.' }),
   agentJoin: (channel: string, noAgents = false) => ({
-    title: `Chamar para #${channel}`, placeholder: 'Buscar agente',
+    title: `Chamar para #${channel}`, placeholder: 'Buscar agente ou alma',
     empty: noAgents ? 'Não há guia de agente aberta. Abra um agente numa mesa e ele aparece aqui.' : 'Nenhum agente fora do canal.',
   }),
   agentRemove: (channel: string) => ({ title: `Tirar de #${channel}`, placeholder: 'Buscar membro', empty: 'Não há ninguém para tirar.' }),
@@ -46,7 +46,7 @@ export const PICK = {
   agentUnmute: (channel: string) => ({ title: `Devolver a voz em #${channel}`, placeholder: 'Buscar membro', empty: 'Não há calados neste canal.' }),
   agentDeafen: (channel: string) => ({ title: `Ensurdecer em #${channel}`, placeholder: 'Buscar membro', empty: 'Ninguém para ensurdecer: todos já estão fora da conversa.' }),
   agentUndeafen: (channel: string) => ({ title: `Devolver a audição em #${channel}`, placeholder: 'Buscar membro', empty: 'Não há ensurdecidos neste canal.' }),
-  agentMembers: (channel: string) => ({ title: `Membros de #${channel}`, placeholder: 'Buscar agente', empty: 'Ninguém com esses filtros.' }),
+  agentMembers: (channel: string) => ({ title: `Membros de #${channel}`, placeholder: 'Buscar agente ou alma', empty: 'Ninguém com esses filtros.' }),
 } as const
 
 /** Which channels a command's first step lists. */
@@ -156,11 +156,18 @@ export interface AgentChoice {
   placed?: false
   /** What it is, when it is not an agent. */
   type?: UserType
+  /** Only of a being, which has no pane: whether it is connected now. */
+  online?: boolean
 }
 
-export function agentLabel(a: Pick<AgentChoice, 'kind' | 'name'>): string {
-  return `${a.name} · ${a.kind}`
+/** An agent of a pane says its engine; a being has none. */
+export function agentLabel(a: Pick<AgentChoice, 'kind' | 'name' | 'online'>): string {
+  return a.online === undefined ? `${a.name} · ${a.kind}` : a.name
 }
+
+/** The heading of the beings in the boxes that choose someone, by what each says it is. */
+export const beingGroup = (type: UserType | undefined): string => (type === 'soul' ? 'Almas' : 'Agentes de fora')
+export const presenceMark = (online: boolean): string => (online ? 'no ar' : 'fora do ar')
 
 /** What the join's list knows besides the agents: who the daemon says was taken out, and the desks (order and sleep). */
 export interface JoinContext {
@@ -190,6 +197,7 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
   const seen: string[] = []
   for (const a of out) if (a.deskId !== undefined && a.deskId !== deskId && !seen.includes(a.deskId)) seen.push(a.deskId)
   const rank = (a: AgentChoice): number => {
+    if (a.online !== undefined) return a.type === 'soul' ? -3 : -2
     if (a.placed === false) return Number.MAX_SAFE_INTEGER + 1
     if (a.deskId === undefined) return Number.MAX_SAFE_INTEGER
     if (a.deskId === deskId) return -1
@@ -197,6 +205,7 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
     return q >= 0 ? q : 10_000 + seen.indexOf(a.deskId)
   }
   const groupOf = (a: AgentChoice): string => {
+    if (a.online !== undefined) return beingGroup(a.type)
     if (stopped(a)) return JOIN_GROUP.stopped
     if (a.placed === false) return JOIN_GROUP.noDesk
     if (a.deskId === undefined) return JOIN_GROUP.drawer
@@ -206,6 +215,7 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
     ...(ctx.removed?.has(a.slotId) ? [JOIN_MARK.removed] : []),
     ...(a.placed === false && a.alive ? [JOIN_MARK.noDesk] : []),
     ...(!a.alive ? [JOIN_MARK.stopped] : []), ...(asleepDesk(a) ? [JOIN_MARK.asleep] : []),
+    ...(a.online !== undefined ? [presenceMark(a.online)] : []),
   ]
   // The state the picker shows at the row's right end: the pane's own facts and its desk's sleep. A stopped agent that is not asleep
   // says "parado" in the detail instead; an agent no pane shows has no facts, so it says nothing.
@@ -220,7 +230,7 @@ export function joinItems(agents: readonly AgentChoice[], inside: ReadonlySet<st
     const state = stateOf(a)
     return {
       ...(state ? { state } : {}),
-      value: a.slotId, label: agentLabel(a), engine: a.kind, letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.slotId),
+      value: a.slotId, label: agentLabel(a), ...(a.online === undefined ? { engine: a.kind } : {}), letter: a.name.charAt(0).toUpperCase() || '?', hue: hueOf(a.slotId),
       ...(m.length > 0 ? { detail: m.join(' · ') } : {}), group: groupOf(a), ...emblemField(a.slotId, emblemOf), ...(a.type ? { type: a.type } : {}),
     }
   }
@@ -256,12 +266,15 @@ export function giveFolds(storage: () => FoldStore | undefined = () => { try { r
 
 /**
  * The give's list: "Você" first (the person takes the channel back; not offered when it is hers already), then the members
- * ("No canal", open) and every other agent pane ("Outros agentes", folded; the desk is said in the row). The owner is not offered.
+ * ("No canal", open), the beings outside it in their own groups, and every other agent pane ("Outros agentes", folded; the desk is
+ * said in the row). The owner is not offered.
  */
 export function giveItems(agents: readonly AgentChoice[], members: ReadonlySet<string>, ownerId: string | undefined, deskId: string | undefined, emblemOf?: EmblemReader, ctx: JoinContext = {}): PickItem<string>[] {
   const rows = joinItems(agents, new Set(ownerId === undefined ? [] : [ownerId]), deskId, emblemOf, ctx)
   const inside = rows.filter(r => members.has(r.value)).map(r => ({ ...r, group: GIVE_GROUP.members }))
+  const beings = new Set(agents.filter(a => a.online !== undefined).map(a => a.slotId))
   const outside = rows.filter(r => !members.has(r.value)).map(r => {
+    if (beings.has(r.value)) return r
     const where = r.group && r.group !== JOIN_GROUP.stopped ? r.group : undefined
     const detail = [...(where ? [where] : []), ...(r.detail ? [r.detail] : [])].join(' · ')
     return { ...r, group: GIVE_GROUP.others, ...(detail ? { detail } : {}) }

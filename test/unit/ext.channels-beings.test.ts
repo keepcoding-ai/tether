@@ -583,6 +583,29 @@ describe('channels: beings as members', () => {
     }
   })
 
+  test('the beings to call: each with what it is and whether it is connected, within the sight of who asks; one away joins', async () => {
+    const { server, registry } = door.beings!
+    server.online = (id) => id === bia.id
+    await registry.setIdentity(caio.id, { type: 'agent', id: 'robo', name: 'Robô' }, () => false)
+    const ask = async (name: string, args: Record<string, unknown> = {}): Promise<any> => {
+      const r = await door.requestHandler('ext-request')!({ t: 'ext-request', id: 1, ext: 'channels', name, args } as never, { client: 'app' } as never)
+      return (r as { result: unknown }).result
+    }
+    assert.deepEqual((await ask('beings')).beings, [
+      { id: ana.id, type: 'soul', name: 'Ana', online: false }, { id: bia.id, type: 'soul', name: 'Bia Luz', online: true },
+      { id: caio.id, type: 'agent', name: 'Robô', online: false }, { id: davi.id, type: 'soul', name: 'Davi', online: false },
+    ])
+    const seen = (seat: string): boolean | undefined => door.reach.run(caio.id, () => door.users.online(seat))
+    assert.deepEqual([seen(caio.id), seen(bia.id), door.users.online(USER), door.users.online('being-ninguem')], [false, undefined, undefined, undefined])
+
+    const channel = (await ask('create', { name: 'obra' })).channel.id as string
+    for (const agent of [bia.id, davi.id]) await ask('join', { channel, agent })
+    const { members } = await ask('members', { channel, agents: true })
+    assert.deepEqual(members.map((m: any) => [m.id, m.type]), [[bia.id, 'soul'], [davi.id, 'soul']])
+    await ask('say', { channel, text: 'enquanto você não estava' })
+    await until('davi is kept the speech', () => speechesTo(davi).some((e) => e.body === 'enquanto você não estava'))
+  })
+
   test('a being taken out of the registry leaves its channels', async () => {
     const id = (await does(bia, 'create', { name: 'noite', members: [caio.id] })).channel.id
     await door.beings!.registry.remove(caio.id)
