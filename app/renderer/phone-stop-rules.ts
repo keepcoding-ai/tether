@@ -60,7 +60,7 @@ export interface Said { text: string; end?: true }
 
 export function interruptSaid(name: string, r: PersonInterrupted | undefined): Said {
   switch (r?.state) {
-    case 'stopped': return { text: `${name} parou.` }
+    case 'stopped': return r.proven ? { text: `${name} parou.` } : { text: `Mandei ${name} parar, mas a tela dele não confirmou.`, end: true }
     case 'not-busy': return { text: `${name} já estava parado.` }
     case 'sent': return { text: `Pedi a ${name} que parasse, mas ainda não vi parar.`, end: true }
     case 'refused':

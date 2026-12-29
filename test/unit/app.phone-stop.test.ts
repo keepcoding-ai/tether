@@ -104,6 +104,7 @@ describe('how far a stop got', () => {
 describe('what is said', () => {
   test('each answer of an interrupt', () => {
     assert.deepEqual(interruptSaid('Ana', { state: 'stopped', proven: true }), { text: 'Ana parou.' })
+    assert.deepEqual(interruptSaid('Ana', { state: 'stopped', proven: false }), { text: 'Mandei Ana parar, mas a tela dele não confirmou.', end: true })
     assert.deepEqual(interruptSaid('Ana', { state: 'not-busy' }), { text: 'Ana já estava parado.' })
     assert.deepEqual(interruptSaid('Ana', { state: 'sent', proven: false }), { text: 'Pedi a Ana que parasse, mas ainda não vi parar.', end: true })
     assert.deepEqual(interruptSaid('Ana', { state: 'refused', reason: 'with-user' }), { text: 'Ana não parou: alguém está digitando nele no computador.' })
