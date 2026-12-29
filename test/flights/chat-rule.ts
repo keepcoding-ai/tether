@@ -12,7 +12,7 @@
 //
 //   node test/flights/chat-rule.ts --show [--hidden] [--soul-up <show-soul.mjs>] [--from <prepared folder>] [--max-calls <n>] [--out <folder>]
 // For the person to try by herself, with a REAL soul: the same house, in a window that only shows once all is ready, with a room where a
-// being of the proof says what to try, a room of hers, a room of the soul and a desk given to it. It stays up until she closes the
+// being of the proof says what to try (it owns the room and muted her: she only reads there), a room of hers, a room of the soul and a desk given to it. It stays up until she closes the
 // window, or this program is interrupted or left with no parent. What it says on the terminal is for who runs it; the rest goes to
 // <out>/prova.log. It builds the app only when app/dist is old. `--hidden`: no window; it asks the soul what she has on Wednesday, prints
 // the answer and how long it took, holds the one of show-soul.mjs against its memory (the dentist), takes photos and ends (it leaves
@@ -35,7 +35,7 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
-import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import type { PaneSnapshot } from '../../extensions/channels/renderer/channel-pane.ts'
 import { limitReason } from '../../app/shared/limit-text.ts'
 import { BeingRegistry } from '../../src/daemon/beings/registry.ts'
@@ -386,10 +386,6 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   writeFileSync(join(work, 'identity-id'), randomUUID())
   const soulHand = await connect(home, soulKey, join('work', 'chat.cursor'), { identity: { type: 'soul', id: readFileSync(join(work, 'identity-id'), 'utf8'), name: SOUL_NAME } })
   const otherHand = await connect(home, otherKey, 'cursor-outra')
-  // Each writes its own card; the person's stays empty, for her to write.
-  const soulBio = 'Cuido da mudança do escritório e aviso quando algo atrasa. Gosto de listas curtas e de caixas bem etiquetadas.'
-  await run(soulHand, 'users.card', { set: { avatar: '📦', bio: soulBio, papel: 'Organizador da mudança' } })
-  await run(otherHand, 'users.card', { set: { avatar: 'O', bio: 'Faço o inventário dos móveis.', papel: 'Inventário' } })
 
   const soulRoom = (await run(soulHand, 'channels.create', { name: 'sala-do-soul' })).channel.id as string
   await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
@@ -436,17 +432,8 @@ async function show(page: Page, ask: Ask, soulKey: string, soulBeing: string, ot
   await photo('1-sala-do-soul')
   if (args.hidden) {
     await askSoul(ask, herRoom)
-    const card = page.locator('dialog[data-dialog="channels.user-card"]')
-    /** Opens the card of a row of the members by its name, and takes its photo once `there` is in it. */
-    const cardPhoto = async (row: string, there: Locator, file: string): Promise<void> => {
-      await page.locator(`.ch-pane[data-channel="${soulRoom}"] ${row} .ch-cardname`).first().click()
-      await there.waitFor()
-      await photo(file)
-      await page.keyboard.press('Escape')
-      await card.waitFor({ state: 'detached' })
-    }
-    await cardPhoto(`.ch-mrow[data-member="${soulBeing}"]`, card.locator('.uc-bio', { hasText: soulBio }), '4-cartao-do-soul')
-    await cardPhoto('.ch-mrow.ch-me', card.locator('.uc-edit', { hasText: 'Editar' }), '5-cartao-dela')
+    await soulIsPlain(page, soulRoom, soulBeing)
+    await photo('4-nome-do-soul')
     return
   }
 
@@ -455,10 +442,29 @@ Pronto. É uma casa de prova, separada do seu tether.
 1. #sala-do-soul, à frente: o dono é o soul. Nos membros, na linha "Você", clique em "Tornar-me dono deste canal".
 2. #sala-sua, na guia ao lado: o canal é seu, e os botões de moderar já aparecem em cada membro. Compare.
 3. Mesa "mesa-do-soul", no alto: na barra de status da guia se lê "${LIMITED}". Passe o mouse para ver o motivo.
-4. Clique no nome do soul para ver o cartão dele, e em "Você" para ver e editar o seu (é o desta casa de prova: o que você escrever ali não vai para o seu tether).
 Escreva numa sala e o soul responde. Feche a janela para terminar (ou Ctrl+C aqui).
 `)
   await windowClosed(page)
+}
+
+/**
+ * A soul's identity in the speeches of a room: the icon, the emblem or letter and the name are one element, which is no button and
+ * opens nothing when clicked.
+ */
+async function soulIsPlain(page: Page, channel: string, being: string): Promise<void> {
+  const whole = page.locator(`.ch-pane[data-channel="${channel}"] .ch-msgs .ch-who > .ch-ident[data-agent="${being}"]`).first()
+  if (!check(await whole.waitFor().then(() => true, () => false), 'o nome do soul não está nas falas como um conjunto só')) return
+  const seen = await whole.evaluate(e => ({
+    parts: ['.ch-em', '.ch-emblem, .aid-letter', '.ch-author'].map(s => e.querySelectorAll(s).length),
+    button: e.closest('button, a, [role="button"], [role="link"]') !== null || e.querySelector('button, a, [role="button"], [role="link"]') !== null,
+    stop: e.tabIndex >= 0, hand: getComputedStyle(e).cursor === 'pointer',
+  }))
+  check(seen.parts.every(n => n === 1), `o conjunto do soul não tem um ícone, um emblema ou letra e um nome: ${seen.parts.join(', ')}`)
+  check(!seen.button && !seen.stop && !seen.hand, `o nome do soul parece clicável: ${JSON.stringify(seen)}`)
+  await whole.locator('.ch-author').click()
+  await sleep(500)
+  const opened = await page.locator('dialog[open], #peek[data-open="true"]').count()
+  check(opened === 0, 'o clique no nome do soul abriu alguma coisa')
 }
 
 /** Asks the soul what it has on Wednesday and prints what it said. `cites`: what the answer must have; without it, any answer does. */
@@ -564,26 +570,37 @@ async function revealOffScreen(page: Page, shown: () => Promise<void>): Promise<
   held(app === undefined, 'o app saiu sozinho')
 }
 
+/** With how many calls left the guide warns her, once. */
+const CALLS_LOW = 20
+
 /** What the guide says in #comece-aqui, a speech for each. `folder`: where the two examples are. */
 const guideSays = (soul: string, folder: string): { text: string; files?: boolean }[] => [
-  { text: `**Esta é uma casa de prova.** Nada daqui vai para o seu tether.
+  { text: `**Aqui ninguém responde: escreva na #sala-sua, à direita.** Esta sala é só para ler.
+
+Esta é uma casa de prova. Nada daqui vai para o seu tether.
 
 O soul daqui se chama ${soul} e é uma cópia do que fala com você na sala #prova, com a memória dele. Ele lembra do que viveu. As salas são novas, e as conversas antigas não aparecem. O que for feito aqui fica na cópia: o soul da #prova não fica sabendo.
 
-Nesta prova ele pode pensar ${MAX_CALLS} vezes, e cada resposta costuma usar de 5 a 8. Eu aviso quanto falta.
+Nesta prova ele pode pensar ${MAX_CALLS} vezes, e cada resposta costuma usar de 5 a 8.${MAX_CALLS > CALLS_LOW ? ` Eu aviso quando restarem ${CALLS_LOW}.` : ''}
 
-Esta sala é só para ler: o soul não está nela. Para terminar, feche a janela.` },
-  { text: `**1. Diga “oi”** na #sala-sua, aqui ao lado. Depois pergunte: “o que eu tenho na quarta?”. Ele lembra.` },
+Para terminar, feche a janela.` },
+  { text: `**1. Diga “oi”** na #sala-sua, à direita. Depois pergunte: “o que eu tenho na quarta?”. Ele lembra.` },
   { text: `**2. Mostre uma imagem e um PDF.** Os dois estão nesta mensagem e também nesta pasta:
 
 \`${folder}\`
 
 Arraste a imagem para a #sala-sua, depois o PDF, e pergunte o que há neles. Pode usar os seus.`, files: true },
   { text: `**3. Peça algo grande.** Por exemplo: “compara as propostas dos fornecedores e me monta uma planilha”. Ele mostra o plano. Responda “pode”, e o arquivo vem na conversa.` },
-  { text: `**4. Fale em duas salas.** A #sala-do-soul está na outra guia deste lado. Escreva nela e na #sala-sua, uma logo depois da outra. Depois diga numa delas: “esta sala pode esperar”.` },
+  { text: `**4. Fale em duas salas.**
+
+1. Clique na #sala-sua, à direita, e escreva: “me conta em poucas linhas como foi a minha semana”. Envie.
+2. Sem esperar a resposta, clique na guia #sala-do-soul, no alto deste lado. Ela cobre este guia; para voltar, clique na guia #comece-aqui.
+3. Na #sala-do-soul, escreva: “me sugere três nomes para um gato”. Envie.
+4. Observe: cada resposta chega na sala em que você perguntou, sem misturar os assuntos.
+5. Na #sala-do-soul, escreva: “esta sala pode esperar, cuida primeiro da #sala-sua”. Envie.
+6. Observe o que ele responde: ele deve dizer que entendeu qual sala vem primeiro.` },
   { text: `**5. Deixe o soul mandar.** A #sala-do-soul é dele. Peça ali: “silencia a Outra”. Depois: “pode me silenciar”. No lugar da caixa de escrever aparecem o motivo e o botão “Tornar-me dono deste canal”. Clique nele para voltar a falar.` },
-  { text: `**6. Veja os cartões.** Clique no nome dele, em qualquer fala, para ver o cartão. Clique no seu nome para escrever o seu.` },
-  { text: `**7. Abra a mesa “mesa-do-soul”**, no alto. Na barra de status da guia se lê “limitada”. Passe o mouse ali para ver o motivo.` },
+  { text: `**6. Abra a mesa “mesa-do-soul”**, no alto. Na barra de status da guia se lê “limitada”. Passe o mouse ali para ver o motivo.` },
 ]
 
 /** The proof with the real soul: all is made and the soul is up before the window shows. */
@@ -607,19 +624,17 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   const soulRoom = (await run(soulHand, 'channels.create', { name: 'sala-do-soul' })).channel.id as string
   await run(soulHand, 'channels.join', { canal: soulRoom, agent: otherBeing })
   await run(soulHand, 'channels.say', { canal: soulRoom, text: 'Oi! Abri esta sala para a gente conversar.' })
-  const { card } = await run(soulHand, 'users.card', {})
-  if (!card || Object.keys(card).length === 0) await run(soulHand, 'users.card', { set: { avatar: '🌱', bio: 'Sou uma cópia do soul da sala #prova, com a memória dele, para você experimentar.' } })
-  const otherHand = await connect(home, otherKey, 'cursor-outra')
-  await run(otherHand, 'users.card', { set: { avatar: 'O', bio: 'Estou na sala do soul só para fazer companhia. Não respondo.' } })
 
   const herRoom = (await ask<{ channel: { id: string } }>('create', { name: 'sala-sua' })).channel.id
   await ask('join', { channel: herRoom, agent: soulBeing })
 
   const startRoom = (await ask<{ channel: { id: string } }>('create', { name: 'comece-aqui' })).channel.id
-  await ask('join', { channel: startRoom, agent: guideBeing })
+  // The guide's from here on: only the owner of a room can take her voice in it.
+  await ask('give', { channel: startRoom, to: guideBeing })
   const guide = await connect(home, guideKey, 'cursor-guia')
   const uploads = readdirSync(soul.files, { withFileTypes: true }).filter(f => f.isFile()).map(f => ({ name: f.name, base64: readFileSync(join(soul.files, f.name)).toString('base64') }))
   for (const { text, files } of guideSays(soul.name, soul.files)) await run(guide, 'channels.say', { canal: startRoom, text, ...(files ? { uploads } : {}) })
+  await run(guide, 'channels.mute', { canal: startRoom, agent: 'user' })
 
   const first = await page.evaluate(() => window.__tether.activeDesk())
   const slotId = (await client!.request({ t: 'create', kind: 'soul', cwd: soulHome, name: 'Agente de prova', start: true })).slot!.slotId
@@ -634,7 +649,9 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   await page.evaluate(d => window.__tether.switchDesk(d), first)
   const open = async (id: string, name: string): Promise<void> => {
     await page.evaluate(([i, n]) => window.__tether.ext.channels.open(i!, n), [id, name] as const)
-    await until(`the box of ${name}`, 30_000, async () => (await page.evaluate(i => window.__tether.ext.channels.view(i), id))?.composer)
+    // Where she may not speak, the reason stands in the place of the box.
+    const barred = page.locator(`.ch-pane[data-channel="${id}"] .ch-composer-slot .ch-barred`)
+    await until(`the box of ${name}`, 30_000, async () => (await page.evaluate(i => window.__tether.ext.channels.view(i), id))?.composer || await barred.count() > 0)
     await sleep(1000)
   }
   /** Leaves the members' column of the room in front open or closed. */
@@ -652,6 +669,8 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   await open(herRoom, 'sala-sua')
   await open(startRoom, 'comece-aqui')
   await members(startRoom, false) // it would push the steps down
+  const startBox = page.locator(`.ch-pane[data-channel="${startRoom}"] .ch-composer-slot`)
+  check(await startBox.locator('.ch-barred').count() === 1 && await startBox.locator('textarea').count() === 0, 'a #comece-aqui ainda aceita escrita')
   /**
    * #comece-aqui at the beginning of the guide: its first speech whole in view or, in a window too low for it, from its top. The pane
    * takes a scroll that comes while its size changes for that change and goes back to the end, so it is put there again until it stays.
@@ -693,9 +712,13 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
     console.log(line)
     void run(guide, 'channels.say', { canal: startRoom, text }).catch(e => console.log(`O guia não conseguiu avisar na sala: ${(e as Error).message}`))
   }
+  let warnedLow = false
   up!.onLine = ({ left, stall }) => {
     if (left === 0) tell('O soul gastou as chamadas desta prova.', 'O soul já pensou todas as vezes que podia nesta prova e não responde mais. Me avise na conversa que eu abro de novo.')
-    else if (left !== undefined) tell(`Restam ${left} chamadas do soul.`, `O soul ainda pode pensar ${left} ${left === 1 ? 'vez' : 'vezes'}.`)
+    else if (left !== undefined && left <= CALLS_LOW && !warnedLow) {
+      warnedLow = true
+      tell(`Restam ${left} chamadas do soul.`, `O soul ainda pode pensar ${left} ${left === 1 ? 'vez' : 'vezes'}.`)
+    }
     if (stall !== undefined) {
       const seconds = String(stall).replace('.', ',')
       tell(`A máquina parou por ${seconds} segundos.`, `O computador parou por ${seconds} segundos. Não foi o soul.`)
@@ -720,19 +743,8 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
 
   console.log('Pronto, sem janela.')
   await photo('1-comece-aqui')
-  const answered = await askSoul(ask, herRoom, basename(soulPath) === 'show-soul.mjs' ? /dentista/i : undefined)
+  await askSoul(ask, herRoom, basename(soulPath) === 'show-soul.mjs' ? /dentista/i : undefined)
   await photo('2-sala-sua')
-  const names = page.locator(`.ch-pane[data-channel="${herRoom}"] .ch-msgs .ch-who .ch-cardname`)
-  const cardPhoto = async (name: Locator, there: string, file: string): Promise<void> => {
-    const dialog = page.locator('dialog[data-dialog="channels.user-card"]')
-    await name.click()
-    await dialog.locator(there).first().waitFor()
-    await photo(file)
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'detached' })
-  }
-  await cardPhoto(names.first(), '.uc-edit', '6-cartao-dela')
-  if (answered) await cardPhoto(names.nth(1), '.uc-bio', '5-cartao-do-soul')
   await open(soulRoom, 'sala-do-soul')
   const pane = page.locator(`.ch-pane[data-channel="${soulRoom}"]`)
   const rows = await pane.locator('.ch-mrow').count()
@@ -740,6 +752,8 @@ async function showReal(page: Page, ask: Ask, soul: { id: string; name: string; 
   const numberIn = (text: string): number => Number(/\d+/.exec(text)?.[0] ?? NaN)
   check(rows > 0 && numberIn(bar) === rows && numberIn(head) === rows, `#sala-do-soul: a lista tem ${rows} linhas, o cabeçalho diz "${bar}" e a lista diz "${head.replace(/\s+/g, ' ')}"`)
   await photo('3-sala-do-soul')
+  await soulIsPlain(page, soulRoom, soulBeing)
+  await photo('5-nome-do-soul')
 }
 
 /** Waits for the person to close the window, and for the app to leave by itself. */
