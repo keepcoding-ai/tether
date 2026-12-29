@@ -7,7 +7,7 @@ import type { AskAction, AskField, AskWireItem } from '../../../app/shared/ask-r
 import { paneShows, type PaneShows } from '../../../app/shared/pane-shows.ts'
 import type { ProcAuthor } from '../../daemon/procs.ts'
 import type { DeskMap, DeskMapFrame, DeskMapPane, ObjectKind, SlotState } from '../../daemon/protocol.ts'
-import { arr, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said } from '../clean.ts'
+import { arr, declaredType, folderLabel, ID_RE, int, iso, oneOf, opt, rec, said } from '../clean.ts'
 import type { EvtLine, OpRule } from '../scopes.ts'
 import { all, device, never, op, pageOf, pending, type Asks } from './kinds.ts'
 
@@ -145,6 +145,7 @@ export interface HouseSlot {
   drawer?: string
   noDesk?: true
   held?: { ext: string; by: string }
+  limited?: SlotState['limited']
   want?: 'run' | 'asleep' | 'ended'
   emblem?: string
   hue?: number
@@ -168,6 +169,7 @@ export function houseSlot(slot: SlotState, home: string | undefined): HouseSlot 
   const owedTo = id(owed.slotId), owedValue = oneOf(owed.value, ATTENTION), heldBy = id(held.by), heldExt = id(held.ext)
   const every = int(r.intervalMs, 1), rondaFrom = iso(r.createdAt), rondaNext = iso(r.nextAt)
   const deskId = id(desk.id)
+  const limited = rec(slot.limited), limitedBy = oneOf(limited.by, ['pane', 'desk'] as const), limitedOwner = id(limited.owner)
   return opt<HouseSlot>({
     slotId, kind: slot.kind, cwd: folderLabel(slot.folder ?? slot.cwd, home),
     status: status === 'exited' && slot.binding && !slot.binding.confirmed ? 'unconfirmed' : status,
@@ -187,6 +189,7 @@ export function houseSlot(slot: SlotState, home: string | undefined): HouseSlot 
     desk: deskId ? { id: deskId, name: said(desk.name, 64, home) } : undefined,
     inDrawer: yes(slot.inDrawer), drawer: id(slot.drawer), noDesk: yes(slot.noDesk),
     held: heldBy && heldExt ? { ext: heldExt, by: heldBy } : undefined,
+    limited: limitedBy && limitedOwner ? { by: limitedBy, owner: limitedOwner, name: said(limited.name, 64, home) } : undefined,
     want: oneOf(slot.want, WANT), emblem: id(slot.emblem), hue: int(slot.hue, 0, 359),
     labels: Array.isArray(slot.labels) ? arr(slot.labels, 32).flatMap((l) => id(l) ?? []) : undefined,
   })
@@ -263,7 +266,7 @@ function objectValue(key: string, value: unknown, home: string | undefined): unk
     case 'inventory': return Object.fromEntries(Object.entries(v).filter(([k, on]) => ID_RE.test(k) && typeof on === 'boolean').slice(0, 64))
     case 'frozen': { const since = iso(v.since); return since ? opt<Record<string, unknown>>({ since }, { author: id(v.author), being: id(v.being) }) : undefined }
     case 'ask': { const by = id(v.by), at = iso(v.at); return by && at ? opt<Record<string, unknown>>({ by, at }, { until: iso(v.until), answer: v.answer === 'keep' ? 'keep' : undefined }) : undefined }
-    case 'being': { const name = said(v.name, 64, home); return name ? { name } : undefined }
+    case 'being': { const name = said(v.name, 64, home); return name ? { name, ...declaredType(v.type) } : undefined }
     default: return undefined
   }
 }
