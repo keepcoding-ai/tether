@@ -121,8 +121,9 @@ export interface Limits {
    * Backpressure on the ONE socket to the relay, by its `bufferedAmount` (every device's frames share it, so no step names a
    * device and none closes the link). At or over `relaySoftBytes`, what can be remade is held and coalesced: the terminals'
    * streams wait (their own ceilings turn what waited into a new screen) and the `*.changed` events wait in their feeds (the
-   * last state goes once the queue drains), and so do the reads that are not the attention's (./queue.ts). Answers, closes and
-   * denials always go, in their order.
+   * last state goes once the queue drains), and so do the reads that are not the attention's (./queue.ts). The answers of
+   * the screen's and the rest's reads wait too, and any read's within its session's network window (./queue.ts #answer). An
+   * act's answer, a refusal, a close and a denial always go, in their order.
    */
   relaySoftBytes: number
 

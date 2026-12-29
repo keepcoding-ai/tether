@@ -1,5 +1,6 @@
 // The order and the pace of a paired device's requests: what waits, what starts next and how many run at once. A request is
-// ordered here, never refused for coming in a burst; the one refusal left is an act that does not fit the memory (`full`).
+// ordered here, never refused for coming in a burst; the refusals left are an act that does not fit the memory (`full`) and one
+// that waited ACT_EXPIRY_MS (`late`): it never starts, however soon its slot frees.
 // The caller keeps the gate, the bodies and the answers; this file knows an op only by its line of the table (classOf, laneOf).
 //
 // Lanes: each has its own slots, so a slow act of one path never holds another path. Inside a lane: the class first, then
@@ -8,7 +9,7 @@
 //
 // Progress: an op that loops loses every tie to one that did not start since, and never holds the whole read lane; one read
 // slot goes in turn to the classes below the first one waiting; what is not an act and still waits after READ_EXPIRY_MS
-// leaves in silence. So every wait ends, by a start or by its expiry.
+// leaves in silence, an act after ACT_EXPIRY_MS with an answer. So every wait ends, by a start or by its expiry.
 //
 // A slow device: the answers of its reads leave one after the other, by their real size, within the network window of the
 // session (#answer); an act's and a refusal never wait. One that waits holds no slot of the lane, only its session.
@@ -29,7 +30,7 @@ export type QueueLine = Pick<OpLine, 'scope' | 'presence' | 'mutates' | 'gesture
 /** First to last. */
 export const CLASS = { act: 0, attention: 1, screen: 2, rest: 3 } as const
 export type QueueClass = (typeof CLASS)[keyof typeof CLASS]
-/** The classes that expire and are dropped over the memory ceiling, the first dropped first. Never an act. */
+/** The classes that expire in silence and are dropped over the memory ceiling, the first dropped first. Never an act. */
 const DROPPED_FIRST = [CLASS.rest, CLASS.screen, CLASS.attention] as const
 
 /** What tells the person that something waits for her, and the file she is sending. `digest.read`: a line still to come. */
@@ -81,6 +82,8 @@ export function laneOf(line: QueueLine): Lane {
 
 /** What is not an act waits this long at most: REQUEST_MS of remote/web/src/live.ts, when the app gave the answer up. */
 export const READ_EXPIRY_MS = 15_000
+/** An act waits this long at most, from when it was first asked: whoever asked has given it up, and must not see it happen later. */
+export const ACT_EXPIRY_MS = 45_000
 export const READ_WINDOW = { min: 2, max: 16, start: 8 } as const
 /** Bytes sent on a session and not confirmed by it, over which its reads and their answers wait: half of what the relay queues for a device before cutting it. */
 export const NET_WINDOW_BYTES = 512 * 1024
@@ -111,6 +114,8 @@ export type Outcome<T> =
   | { t: 'failed'; error: unknown; joined: boolean }
   /** It never ran and gets no answer. */
   | { t: 'dropped'; why: DropWhy }
+  /** An act that waited ACT_EXPIRY_MS: it never ran, never will here, and is answered. */
+  | { t: 'late'; joined: boolean }
 
 export interface QueueRequest<T> {
   line: QueueLine
@@ -152,6 +157,8 @@ export interface QueueOptions {
 interface Waiter<T> { req: QueueRequest<T>; own: Own<T>; at: number }
 interface Item<T> {
   seq: number
+  /** When it was first asked, whoever of its waiters is left. */
+  at: number
   lane: Lane
   cls: QueueClass
   dev: Device<T> | undefined
@@ -244,7 +251,7 @@ export class RequestQueue<T> {
     const same = twin ?? (shareKey === undefined ? undefined : own.shares.get(shareKey))
     if (same) return this.#join(same, waiter, cls)
 
-    const item: Item<T> = { seq: ++this.#seq, lane, cls, dev: undefined, waiters: [waiter], cost: 0, low: false, startedMs: 0, running: false }
+    const item: Item<T> = { seq: ++this.#seq, at: waiter.at, lane, cls, dev: undefined, waiters: [waiter], cost: 0, low: false, startedMs: 0, running: false }
     if (lane === 'now') {
       if (actKey !== undefined) this.#acts.set(actKey, item)
       this.#nowRunning++
@@ -481,7 +488,11 @@ export class RequestQueue<T> {
   }
 
   #expire(nowMs: number): void {
-    for (const own of [...this.#owns.values()]) this.#stale(own, nowMs)
+    for (const own of [...this.#owns.values()]) {
+      this.#stale(own, nowMs)
+      // A bucket is in the order of age: its first item is the one asked longest ago.
+      for (const b of [...own.buckets.values()]) if (b.cls === CLASS.act) for (let i = first(b.items); i && !this.#age(i, nowMs); i = first(b.items)) { /* the next */ }
+    }
     for (const dev of [...this.#devices.values()]) {
       for (const cls of DROPPED_FIRST) {
         for (let i = first(dev.loose[cls]); i && nowMs - i.waiters[0]!.at >= READ_EXPIRY_MS; i = first(dev.loose[cls])) this.#age(i, nowMs)
@@ -489,9 +500,15 @@ export class RequestQueue<T> {
     }
   }
 
-  /** The waiters that gave up go; one that joined later keeps the item. False: nobody is left and it is gone. */
+  /** The waiters that gave up go; one that joined later keeps the item, unless it is an act: that one goes whole. False: it is gone. */
   #age(item: Item<T>, nowMs: number): boolean {
-    if (item.cls === CLASS.act || nowMs - item.waiters[0]!.at < READ_EXPIRY_MS) return true
+    if (item.cls === CLASS.act) {
+      if (nowMs - item.at < ACT_EXPIRY_MS) return true
+      this.#remove(item)
+      for (const [i, w] of item.waiters.entries()) void this.#tell(w.req, { t: 'late', joined: i > 0 })
+      return false
+    }
+    if (nowMs - item.waiters[0]!.at < READ_EXPIRY_MS) return true
     const keep = item.waiters.findIndex((w) => nowMs - w.at < READ_EXPIRY_MS)
     if (keep < 0) { this.#drop(item, 'expired'); return false }
     this.#leave(item, item.waiters.slice(0, keep), item.waiters.slice(keep), 'expired')

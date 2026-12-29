@@ -3,9 +3,11 @@
 // passes in front of it, an act runs once whatever is resent, and what the wait must not relax (presence, revocation) holds.
 import assert from 'node:assert/strict'
 import { after, describe, test } from 'node:test'
-import { OP_CODES, RES_STATUS, toHex, type Bytes } from '../../src/remote/index.ts'
+import { assertionChallenge, OP_CODES, RES_STATUS, toHex, UV_CHALLENGE_TTL_MS, type Bytes } from '../../src/remote/index.ts'
+import { utf8 } from '../../src/remote/bytes.ts'
 import { folderId } from '../../src/remote/folders.ts'
 import { ActError, type PipeActs } from '../../src/remoted/acts.ts'
+import { ACT_EXPIRY_MS } from '../../src/remoted/queue.ts'
 import { pipeReads, type ExtRequestFn } from '../../src/remoted/reads.ts'
 import { pipeWrites } from '../../src/remoted/writes.ts'
 import { act, actId, ORIGIN, present, registerAndUnlock } from './remoted.authenticator.ts'
@@ -221,6 +223,44 @@ describe('an act that waits', () => {
     assert.equal(wrote.length, 1)
   })
 
+  test('an act that waited its time in a full lane is `timeout`, on every repeat too, and never reaches tetherd', async () => {
+    let skew = 0
+    const t = fakeTetherd(5)
+    let room = false
+    const seen: string[] = []
+    const acts: PipeActs = {
+      get room() { return room }, inflight: 0, late: 0, read: async () => ({}),
+      act: (m) => { seen.push(m.t); const answer = Promise.resolve({}); return { answer, settled: answer.then((reply) => ({ ok: true as const, reply })) } },
+    }
+    const bench = await start(t, { now: () => Date.now() + skew, acts, writes: pipeWrites(t.write, { timeoutMs: 60_000 }), writeTimeoutMs: 60_000 })
+    const s = bench.fresh
+    const late = { status: RES_STATUS.failed, body: { error: 'timeout' } }
+    t.hold = true
+    const held = texts(4).map((text) => say(s, text, actId()))
+    await until(() => t.held.length === 4 || undefined, 5_000, 'four at tetherd')
+    const id = actId(), from = bench.audits().length
+    const waits = [say(s, 'velha', id), say(s, 'velha', id)]
+    const markId = actId()
+    const unseen = (): Promise<DeviceReply> => s.request(OP_CODES['house.unseen'], { slotId: 'a1' }, { actId: markId })
+    const mark = unseen()
+    await s.request(INFO)
+    for (let left = ACT_EXPIRY_MS; left > 0; left -= 15_000) { skew += 15_000; await sleep(250) }
+    assert.deepEqual(await Promise.all([...waits, mark]), [late, late, late])
+    assert.deepEqual(bench.audits().slice(from).filter((a) => a.act === 'channels.say').map((a) => a.result), ['timeout', 'replay'])
+    const repeat = say(s, 'velha', id)
+    await s.request(INFO)
+    t.hold = false
+    for (const h of t.held.splice(0)) h()
+    for (const r of await Promise.all(held)) assert.equal(r.status, RES_STATUS.ok, 'what ran is not touched')
+    assert.deepEqual([await repeat, await say(s, 'velha', id)], [late, late])
+    assert.equal((await say(s, 'nova', actId())).status, RES_STATUS.ok)
+    assert.deepEqual(t.said, [...texts(4), 'nova'])
+    assert.deepEqual(seen, [])
+    room = true
+    assert.equal((await unseen()).status, RES_STATUS.ok, 'one that is the same when repeated is not remembered')
+    assert.deepEqual(seen, ['unseen'])
+  })
+
   test('nothing that waits of a revoked device runs', async () => {
     const t = fakeTetherd(5)
     const bench = await start(t)
@@ -259,14 +299,20 @@ describe('an act that waits', () => {
     benches.push(bench)
     const s = bench.fresh
     const auth = await registerAndUnlock(s, bench.device.kD.pub)
-    const make = (name: string): Promise<DeviceReply> => act(s, auth, NEW, { name, command: 'node server.js', description: 'x', folder })
+    const bodyOf = (name: string) => ({ name, command: 'node server.js', description: 'x', folder })
+    const make = (name: string): Promise<DeviceReply> => act(s, auth, NEW, bodyOf(name))
     /** The house's clock runs, its heartbeats answered on the way. */
     const pass = async (ms: number): Promise<void> => { for (let left = ms; left > 0; left -= 15_000) { skew += 15_000; await sleep(250) } }
 
     room = false
-    const waited = make('esperou')
+    // The person takes most of the challenge's life to prove herself; the rest of it passes in the line.
+    const uvCtr = (await s.request(OP_CODES['uv.challenge'], { purpose: 'act', op: NEW })).body.uvCtr as number
+    await pass(UV_CHALLENGE_TTL_MS - 15_000)
+    const id = actId(), raw = utf8(JSON.stringify(bodyOf('esperou')))
+    const uvProof = await auth.assert(await assertionChallenge(s.session.sessionId, uvCtr, { purpose: 'act', op: NEW, actId: id, body: raw }), uvCtr)
+    const waited = s.request(NEW, {}, { actId: id, raw, uvProof })
     await sleep(100)
-    await pass(135_000)
+    await pass(30_000)
     assert.deepEqual(started, [])
     room = true
     assert.equal((await waited).status, RES_STATUS.ok, 'its challenge was alive when it arrived')

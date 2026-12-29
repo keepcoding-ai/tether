@@ -1382,6 +1382,7 @@ export class House {
         else if (o.why !== 'ended') this.#droppedReads++
         return
       }
+      if (o.t === 'late') return this.#lateAct(s, line, r, o.joined)
       const a: Answer | undefined = o.t === 'served' ? o.value : { status: RES_STATUS.failed, body: errorBody('failed') }
       if (!a) return
       if (a.pending && (a.repeat || o.joined)) { void this.#answerOutcome(s, line, r, a.pending); return }
@@ -1389,6 +1390,18 @@ export class House {
       const leaving = this.#send(s, r.reqId, a.status, a.body)
       return o.joined || !a.after ? leaving : leaving.then(a.after)
     }
+  }
+
+  /**
+   * An act that waited too long in line: `timeout`, kept for its actId before anyone is answered, so a repeat gets the same and
+   * it never starts. What an earlier request with this actId left, or will leave, is the act's own outcome and stays.
+   */
+  #lateAct(s: SessionRoute, line: OpLine, r: { reqId: number; op: number; actId: Bytes | undefined }, joined: boolean): Promise<void> {
+    const status = RES_STATUS.failed, body = errorBody('timeout')
+    const mem = this.#mem.get(s.deviceId)
+    if (mem && r.actId && !mem.pending.has(toHex(r.actId))) mem.acts.put(r.actId, { op: r.op, status, body }, this.#d.now())
+    if (audited(line)) this.#audit(line.name, joined ? 'replay' : 'timeout', s.deviceId)
+    return this.#send(s, r.reqId, status, body)
   }
 
   /**

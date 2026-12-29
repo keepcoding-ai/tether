@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { opByName, OPS } from '../../src/remote/scopes.ts'
 import {
-  CLASS, classOf, ITEM_OVERHEAD, laneOf, NET_WINDOW_BYTES, READ_EXPIRY_MS, READ_WINDOW, RequestQueue,
+  ACT_EXPIRY_MS, CLASS, classOf, ITEM_OVERHEAD, laneOf, NET_WINDOW_BYTES, READ_EXPIRY_MS, READ_WINDOW, RequestQueue,
   type Enqueued, type Outcome, type QueueOptions, type QueueRequest,
 } from '../../src/remoted/queue.ts'
 
@@ -254,10 +254,9 @@ describe('one execution for equal requests', () => {
 })
 
 describe('what does not wait for ever', () => {
-  test('a read expires in silence, an act never', () => {
+  test('a read expires in silence', () => {
     const b = bench({ slots: { write: 1 } })
     for (let i = 0; i < 8; i++) b.ask(i % 2 ? 'talk.page' : 'issues.read', `busy${i}`)
-    b.ask('channels.say', 'say0'); b.ask('channels.say', 'say1')
     b.ask('channels.page', 'old', { share: 'k' })
     b.now += READ_EXPIRY_MS - 1
     b.q.tick(b.now)
@@ -270,7 +269,50 @@ describe('what does not wait for ever', () => {
     b.now += READ_EXPIRY_MS * 10
     b.q.tick(b.now)
     assert.deepEqual([...b.out.keys()], ['old', 'late'])
-    assert.equal(b.q.stats().queued.write, 1)
+  })
+
+  test('an act that waited its time goes at the tick with an answer for each who asked, and what runs is not touched', async () => {
+    const b = bench({ slots: { write: 1 } })
+    b.ask('channels.say', 'runs')
+    b.ask('channels.say', 'old', { act: 'A' })
+    b.now += ACT_EXPIRY_MS - 1
+    b.ask('channels.say', 'again', { act: 'A', owner: owner2 })
+    b.ask('channels.say', 'young')
+    b.q.tick(b.now)
+    assert.equal(b.out.size, 0)
+    b.now += 1
+    b.q.tick(b.now)
+    assert.deepEqual([b.out.get('old'), b.out.get('again')], [[{ t: 'late', joined: false }], [{ t: 'late', joined: true }]], 'counted from the first who asked')
+    await b.drain()
+    assert.deepEqual(b.tags(), ['runs', 'young'])
+    b.empty()
+  })
+
+  test('with no tick between, an act past its time does not start when its slot frees', async () => {
+    const b = bench({ slots: { write: 1 } })
+    b.ask('channels.say', 'runs'); b.ask('channels.say', 'old')
+    b.now += ACT_EXPIRY_MS
+    b.ask('channels.say', 'new')
+    await b.drain()
+    assert.deepEqual([b.tags(), b.why('old')], [['runs', 'new'], ['late']])
+    b.empty()
+  })
+
+  test('an act left to another session by the one that asked first keeps its age', async () => {
+    const b = bench({ slots: { write: 1 } })
+    b.ask('channels.say', 'runs', { owner: owner3 })
+    b.ask('channels.say', 'one', { act: 'A' })
+    b.now += 40_000
+    b.ask('channels.say', 'two', { act: 'A', owner: owner2 })
+    b.ask('channels.say', 'three', { owner: owner2 })
+    b.q.endSession(owner1)
+    assert.deepEqual(b.why('one'), ['ended'])
+    b.now += 5_000
+    b.q.tick(b.now)
+    assert.deepEqual(b.why('two'), ['late'])
+    await b.drain()
+    assert.deepEqual(b.tags(), ['runs', 'three'])
+    b.empty()
   })
 
   test('a mark of two sessions, left by the first, is the second\'s', async () => {
