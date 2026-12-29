@@ -156,6 +156,9 @@ export class SoulChatService {
     return view
   }
 
+  /** The tab as it is, for a device: it starts none, and holds none open when the app is gone. */
+  joined(id: string): SoulChatView { return this.view(this.tab(id)) }
+
   resume(id: string, o: ChatSettings & { sessionId?: string }): SoulChatView {
     const tab = this.tab(id)
     const old = tab.run
@@ -586,19 +589,24 @@ function answersOf(v: unknown): SoulAnswer[] | undefined {
   })
 }
 
-/** Wiring in ../daemon.ts. The person's app only: no agent, no CLI, and no line from afar yet (src/remoted/reach.ts). */
+/** What the person does from afar too, in a tab the app has open (src/remote/afar/talk.ts); the rest is the app's. */
+const AFAR: ReadonlySet<string> = new Set([CHAT_REQUEST.open, CHAT_REQUEST.read, CHAT_REQUEST.send, CHAT_REQUEST.answer, CHAT_REQUEST.interrupt])
+
+/** Wiring in ../daemon.ts. The person only: no agent, no CLI. */
 export function registerSoulChat(api: SoulChatApi & Pick<TetherDaemon, 'requests' | 'events'>, o: Omit<SoulChatServiceOptions, 'emit'> = {}): { service: SoulChatService; disposables: IDisposable[] } {
   const service = new SoulChatService(api, { ...o, emit: (name, payload) => api.events.emit(name, payload, { to: 'person' }) })
-  const on = (name: string, run: (chat: string, a: Record<string, unknown>, conn: number) => unknown): IDisposable => api.requests.handle(name, (raw, ctx: ExtRequestContext) => {
-    if (ctx.client !== 'app') throw new DoorError('app-only', 'o chat do Soul é só da pessoa, no app')
+  const on = (name: string, run: (chat: string, a: Record<string, unknown>, conn: number, afar: boolean) => unknown): IDisposable => api.requests.handle(name, (raw, ctx: ExtRequestContext) => {
+    const afar = ctx.client === 'remote'
+    if (ctx.client !== 'app' && !(afar && AFAR.has(name))) throw new DoorError('app-only', 'o chat do Soul é só da pessoa, no app')
     const a = isRecord(raw) ? raw : {}
     const chat = need(a, 'chat')
     if (!CHAT_ID_RE.test(chat)) throw bad('chat: o id de uma guia')
-    return run(chat, a, ctx.conn ?? -1)
+    return run(chat, a, ctx.conn ?? -1, afar)
   })
   const R = CHAT_REQUEST
   const disposables: IDisposable[] = [
-    on(R.open, (chat, a, conn) => {
+    on(R.open, (chat, a, conn, afar) => {
+      if (afar) return service.joined(chat)
       const [sessionId, profileId] = [word(a, 'sessionId'), word(a, 'profileId')]
       return service.open({ chat, folder: need(a, 'folder'), ...settingsOf(a), ...(sessionId ? { sessionId } : {}), ...(profileId ? { profileId } : {}) }, conn)
     }),

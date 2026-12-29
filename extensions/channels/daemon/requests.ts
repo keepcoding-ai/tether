@@ -484,9 +484,9 @@ export function registerChannelRequests(
       return { channel: summaryOf(r.channel), already: !r.changed }
     }],
 
-    // Quiet: the person's gesture in the app; the fan-out decides who may (the moderator, or the channel's agent owner). No pair in EXT_WRITES.
+    // Quiet: the person's gesture, in the app or from afar; the fan-out decides who may (the moderator, or the channel's agent owner).
     ['quiet', async (c, a, ctx) => {
-      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, cala o canal inteiro')
+      manager(ctx)
       const ch = channelOf(c, a)
       if (typeof a.on !== 'boolean') throw refuse('bad-request', 'o argumento on é verdadeiro ou falso')
       const r = done(await c.quiet(USER, ch.id, a.on, via(ctx)))
@@ -601,10 +601,10 @@ export function registerChannelRequests(
       return { channel: summaryOf(r.channel), changed: r.changed }
     }],
 
-    // Edit and delete the person's OWN speech: her gesture of the app (not in the reach of the device: no pair in EXT_WRITES). The fan-out
+    // Edit and delete the person's OWN speech: her gesture (to edit, also from afar; to delete, in the app only). The fan-out
     // decides (`not-own`, `answered`, `deleted`, `closed`, `too-old`...); the answer is the speech as it reads now.
     ['edit', async (c, a, ctx) => {
-      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, edita a própria fala')
+      manager(ctx)
       const ch = channelOf(c, a)
       const seq = int(a, 'seq')
       if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
@@ -622,9 +622,9 @@ export function registerChannelRequests(
       return { changed: r.changed, ...(r.line ? { seq: r.line.seq } : {}) }
     }],
 
-    // Pin and unpin: the person's gesture of the app (no pair in EXT_WRITES). The answer is the pinned strip as the pane draws it.
+    // Pin and unpin: the person's gesture, in the app or from afar. The answer is the pinned strip as the pane draws it.
     ['pin', async (c, a, ctx) => {
-      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, fixa uma fala')
+      manager(ctx)
       const ch = channelOf(c, a)
       const seq = int(a, 'seq')
       if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
@@ -633,7 +633,7 @@ export function registerChannelRequests(
     }],
 
     ['unpin', async (c, a, ctx) => {
-      if (ctx.client !== 'app') throw refuse('not-moderator', 'só a pessoa, no app, desafixa uma fala')
+      manager(ctx)
       const ch = channelOf(c, a)
       const seq = int(a, 'seq')
       if (seq === undefined) throw refuse('bad-request', 'o argumento seq é um inteiro')
