@@ -9,6 +9,7 @@ import type { AfarOp } from '../../remote/afar/index.ts'
 import { RES_STATUS } from '../../remote/index.ts'
 import type { DeskMap, SlotState } from '../../daemon/protocol.ts'
 import { SharedRead } from '../reads.ts'
+import { remoteMsOk } from '../reach.ts'
 import { answer, badRequest, Changes, notImplemented, parts, refusal, refused, type AfarAnswer, type AfarDue, type AfarEvtName, type AfarFamily, type AfarHouse, type AfarNews } from './kinds.ts'
 
 const ID = /^[\w.:-]{1,64}$/
@@ -153,8 +154,10 @@ export function houseFamily(h: AfarHouse): AfarFamily {
       case 'house.pause-start':
       case 'house.pause-resume':
       case 'house.pause-cancel': {
+        const { deadlineMs } = body
+        if (deadlineMs !== undefined && !remoteMsOk(deadlineMs)) return badRequest()
         if (barred()) return refused(RES_STATUS.failed, 'failed')
-        await acts.act(op === 'house.pause-start' ? { t: 'pause-start' } : op === 'house.pause-resume' ? { t: 'pause-resume' } : { t: 'pause-cancel' }).answer
+        await acts.act(op === 'house.pause-start' ? { t: 'pause-start', ...(deadlineMs !== undefined ? { deadlineMs } : {}) } : op === 'house.pause-resume' ? { t: 'pause-resume' } : { t: 'pause-cancel' }).answer
         return answer(op, {})
       }
       case 'house.pause-remove':

@@ -158,9 +158,13 @@ export function houseFamily(wire: AfarWire, mute: BellMute): DeviceFamily<HouseA
         return { sessions: runQuery({ index: at, slot: (id) => { const s = slots.at.get(id); return s && asState(s) }, slots: () => [...slots.at.values()].map(asState) }, (query ?? {}) as SessionsQuery, Date.now()) }
       },
       'pause-start': async ({ slotIds, deadlineMs, release }) => {
-        // From afar the pause is of every agent at work, with the house's own deadline.
-        if (slotIds !== undefined || deadlineMs !== undefined || release !== undefined) throw new Refused('not-implemented')
-        await act('house.pause-start')
+        // From afar the pause is of every agent at work.
+        if (slotIds !== undefined || release !== undefined) throw new Refused('not-implemented')
+        try { await act('house.pause-start', deadlineMs === undefined ? {} : { deadlineMs }) } catch (e) {
+          // A house of before knows no deadline and does nothing: whoever asked may pause without one, and say so.
+          if (deadlineMs !== undefined && e instanceof Refused && e.code === 'bad-request') throw new Refused('not-implemented')
+          throw e
+        }
         return {}
       },
       'pause-resume': async ({ slotIds }) => { if (slotIds !== undefined) throw new Refused('not-implemented'); await act('house.pause-resume'); return {} },

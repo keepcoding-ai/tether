@@ -62,7 +62,7 @@ export const HOUSE_LINES = {
   // The catalog of labels: the panes already say which ones they wear, by id. It is in the tree the app publishes (`regency.tree`).
   'house.labels': { scope: 'regency:read', presence: 'unlocked', mutates: false, gesture: false, body: [], pipe: ['ext-request'] },
   // The gentle pause, of every agent at work (stopping one is `agents.stop`, of the same scope and presence).
-  'house.pause-start': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-start'] },
+  'house.pause-start': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: ['deadlineMs'], pipe: ['pause-start'] },
   'house.pause-resume': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-resume'] },
   'house.pause-cancel': { scope: 'manage:agents', presence: 'unlocked', mutates: true, gesture: true, body: [], pipe: ['pause-cancel'] },
   'house.pause-remove': { scope: 'manage:agents', presence: 'per-act', mutates: true, gesture: true, body: ['slotId'], pipe: ['pause-remove'] },
@@ -99,7 +99,7 @@ export const HOUSE_ARGS = {
   'habits': { deskId: 'string' },
   'seen': { slotId: 'string' },
   'unseen': { slotId: 'string', off: [true] },
-  'pause-start': {}, 'pause-resume': {}, 'pause-cancel': {},
+  'pause-start': { deadlineMs: 'ms' }, 'pause-resume': {}, 'pause-cancel': {},
   'pause-remove': { slotId: 'string' },
   'pause-more-answer': { slotId: 'string', accept: [true, false] },
 } as const
@@ -294,21 +294,35 @@ export const objectId = (o: Pick<HouseObject, 'kind' | 'id' | 'key'>): string =>
 const PAUSE_STATE = ['pausing', 'paused', 'resuming', 'closed'] as const
 const PAUSE_ENTRY = ['queued', 'listening', 'delivered', 'preparing', 'stopped', 'stopped-silent', 'removed', 'resumed', 'resume-skipped'] as const
 
-/** The pause batch: its agents by id with their state; what each said it is doing, as one line without a path. */
+/** The most of a pause in bytes of its JSON: under what one answer carries (READ_BODY_MAX of ../projection.ts). */
+const PAUSE_MAX = 216 * 1024
+const bytesOf = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length
+
+/**
+ * The pause batch: its agents by id with their state; what each said it is doing, as one line without a path. Every agent is
+ * there, so whoever counts them counts right: of a very large batch it is words that stay behind, and then times.
+ */
 function pauseBatch(s: { batch: unknown; home: string | undefined }): { pause: Record<string, unknown> | null } {
   const b = rec(s.batch), state = oneOf(b.state, PAUSE_STATE), bid = id(b.id), createdAt = iso(b.createdAt)
   if (!state || !bid || !createdAt) return { pause: null }
-  const entries = arr(b.entries, 512).flatMap((v) => {
+  const rows = arr(b.entries, Infinity).flatMap((v) => {
     const e = rec(v), slotId = id(e.slotId), at = oneOf(e.state, PAUSE_ENTRY), since = iso(e.since), more = rec(e.more), moreAt = iso(more.at)
     if (!slotId || !at || !since) return []
-    return [opt<Record<string, unknown>>({ slotId, kind: id(e.kind) ?? 'shell', state: at, since, history: [] }, {
-      phrase: words(e.phrase, PHRASE_MAX, s.home), note: words(e.note, PHRASE_MAX, s.home), skipReason: words(e.skipReason, PHRASE_MAX, s.home),
-      deadlineAt: iso(e.deadlineAt), interruptedAt: iso(e.interruptedAt), releasedAt: iso(e.releasedAt), wakingAt: iso(e.wakingAt),
-      withUser: yes(e.withUser), release: yes(e.release), background: int(e.background, 1), rewoken: int(e.rewoken, 1),
-      more: e.more && moreAt ? opt<Record<string, unknown>>({ minutes: int(more.minutes) ?? 0, at: moreAt }, { answer: oneOf(more.answer, ['accepted', 'denied'] as const) }) : undefined,
-    })]
+    return [{
+      entry: opt<Record<string, unknown>>({ slotId, kind: id(e.kind) ?? 'shell', state: at, since, history: [] }, {
+        withUser: yes(e.withUser), release: yes(e.release), background: int(e.background, 1), rewoken: int(e.rewoken, 1),
+        more: e.more && moreAt ? opt<Record<string, unknown>>({ minutes: int(more.minutes) ?? 0, at: moreAt }, { answer: oneOf(more.answer, ['accepted', 'denied'] as const) }) : undefined,
+      }),
+      times: opt<Record<string, unknown>>({}, { deadlineAt: iso(e.deadlineAt), interruptedAt: iso(e.interruptedAt), releasedAt: iso(e.releasedAt), wakingAt: iso(e.wakingAt) }),
+      words: opt<Record<string, unknown>>({}, { phrase: words(e.phrase, PHRASE_MAX, s.home), note: words(e.note, PHRASE_MAX, s.home), skipReason: words(e.skipReason, PHRASE_MAX, s.home) }),
+    }]
   })
-  return { pause: opt<Record<string, unknown>>({ v: 1, id: bid, createdAt, state, entries }, { scope: oneOf(b.scope, ['all', 'list'] as const), deadlineMs: int(b.deadlineMs) }) }
+  let left = PAUSE_MAX - bytesOf(rows.map((r) => r.entry))
+  for (const what of ['times', 'words'] as const) for (const r of rows) {
+    const size = bytesOf(r[what])
+    if (size <= left) { left -= size; Object.assign(r.entry, r[what]) }
+  }
+  return { pause: opt<Record<string, unknown>>({ v: 1, id: bid, createdAt, state, entries: rows.map((r) => r.entry) }, { scope: oneOf(b.scope, ['all', 'list'] as const), deadlineMs: int(b.deadlineMs) }) }
 }
 
 /** What was opened lately: the launch profiles by id. The folders and the notes' destination are the machine's. */

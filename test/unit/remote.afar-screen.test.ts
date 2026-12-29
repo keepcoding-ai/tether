@@ -18,6 +18,8 @@ import type { Kept } from '../../remote/web/src/afar/kept.ts'
 
 globalThis.matchMedia ??= (() => ({ matches: true, addEventListener: () => {} })) as never
 const AT = '2026-12-28T10:00:00.000Z'
+/** A body as the house reads it: an act's goes as the bytes its proof is of. */
+const bodyOf = (b: unknown): Record<string, unknown> => (b instanceof Uint8Array ? json(b) : (b ?? {}) as Record<string, unknown>)
 const json = (b: Uint8Array): Record<string, unknown> => JSON.parse(new TextDecoder().decode(b)) as Record<string, unknown>
 const slot = (o: Partial<SlotState> & { slotId: string }): SlotState => ({ kind: 'claude', cwd: 'C:\\x\\obra', status: 'running', ...o } as SlotState)
 const desk = (id: string, name = id): Record<string, unknown> => ({ id, name, kind: 'queue', panes: [{ id: `p-${id}`, type: 'terminal' }] })
@@ -47,7 +49,7 @@ beforeEach(() => {
       const line = opByCode(code)!
       wire.push(line.name)
       if (locked) return { status: RES_STATUS.locked, body: {} }
-      const a = await house.serve(line.name as AfarOp, body, () => false)
+      const a = await house.serve(line.name as AfarOp, bodyOf(body), () => false)
       if (!a.ok) return { status: a.status, body: { error: a.code } }
       for (const f of a.follow ?? []) follows.add(f)
       return { status: RES_STATUS.ok, body: json(resultBody(line.name, a.src as never)) }
@@ -109,6 +111,19 @@ describe('window.tether of a screen afar', () => {
     const from = wire.length
     assert.equal((await ok({ t: 'list' })).slots.length, 299)
     assert.ok(wire.length > from)
+  })
+
+  test('the pause at once: the deadline goes; a house of before that knows none is said, and nothing was paused', async () => {
+    api.up(session)
+    await ok({ t: 'pause-start', deadlineMs: 1000 })
+    assert.deepEqual(asked, ['pause-start'])
+    const real = session.request
+    const old: AfarSession = { ...session, request: async (code, body, o) => (opByCode(code)!.name === 'house.pause-start' && bodyOf(body).deadlineMs !== undefined ? { status: RES_STATUS.badRequest, body: { error: 'bad-request' } } : real(code, body, o)) }
+    api.up(old)
+    assert.equal((await api.tether.request({ t: 'pause-start', deadlineMs: 1000 } as never) as { code: string }).code, 'not-implemented')
+    assert.deepEqual(asked, ['pause-start'])
+    await ok({ t: 'pause-start' })
+    assert.deepEqual(asked, ['pause-start', 'pause-start'])
   })
 
   test('locked: whoever owns the screen is told, and the ask waits for the next session', async () => {

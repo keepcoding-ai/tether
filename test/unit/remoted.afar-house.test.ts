@@ -6,9 +6,10 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import type { DeskMap, SlotState } from '../../src/daemon/protocol.ts'
-import { HOUSE_CODES, HOUSE_EVT, houseAsk } from '../../src/remote/afar/house.ts'
+import { HOUSE_CODES, HOUSE_EVT, HOUSE_RESULTS, houseAsk } from '../../src/remote/afar/house.ts'
 import { board, issueDoc, issueSummary } from '../../src/remote/afar/items-shapes.ts'
 import { opByCode, OPS, RES_STATUS, toHex } from '../../src/remote/index.ts'
+import { READ_BODY_MAX } from '../../src/remote/projection.ts'
 import { pipeActs } from '../../src/remoted/acts.ts'
 import { Changes, parts } from '../../src/remoted/afar/kinds.ts'
 import { AttentionView } from '../../src/remoted/attention.ts'
@@ -185,6 +186,28 @@ describe('the family house of the screen afar', () => {
     assert.equal((await s.request(HOUSE_CODES['house.seen'], { slotId: DIR }, { actId: actId() })).status, RES_STATUS.badRequest)
     assert.equal((await s.request(HOUSE_CODES['house.seen'], { slotId: 'a1', by: 'x' }, { actId: actId() })).status, RES_STATUS.badRequest)
     assert.equal(sent.length, 2)
+  })
+
+  test('the pause takes a deadline of a second to an hour, and none; anything else never leaves', async () => {
+    sent.length = 0
+    const start = (body: Record<string, unknown>) => s.request(HOUSE_CODES['house.pause-start'], body, { actId: actId() })
+    assert.equal((await start({ deadlineMs: 1000 })).status, RES_STATUS.ok)
+    assert.equal((await start({})).status, RES_STATUS.ok)
+    for (const deadlineMs of [999, 3_600_001, 1500.5, '1000', null, -1]) assert.equal((await start({ deadlineMs })).status, RES_STATUS.badRequest, String(deadlineMs))
+    assert.equal((await start({ slotIds: ['a1'] })).status, RES_STATUS.badRequest)
+    assert.deepEqual(sent, [{ t: 'pause-start', deadlineMs: 1000 }, { t: 'pause-start' }])
+    for (const deadlineMs of [999, 3_600_001, '1000']) assert.equal(remoteMayAct({ t: 'pause-start', deadlineMs }), false)
+  })
+
+  test('a pause of 1500 agents is told whole, within one answer: who counts them counts right', () => {
+    const entries = Array.from({ length: 1500 }, (_, i) => ({ slotId: `slot-${i}`, kind: 'claude', state: i < 1200 ? 'stopped' : 'preparing', since: AT, phrase: 'ção '.repeat(70), note: 'ção '.repeat(70), deadlineAt: AT, interruptedAt: AT }))
+    const all = HOUSE_RESULTS['house.pause']({ batch: { ...PAUSE, entries }, home: HOME }) as { pause: { entries: Record<string, unknown>[] } }
+    const { pause } = all
+    assert.equal(pause.entries.length, 1500)
+    assert.equal(pause.entries.filter((e) => e.state === 'stopped').length, 1200)
+    const some = HOUSE_RESULTS['house.pause']({ batch: { ...PAUSE, entries: entries.slice(0, 800) }, home: HOME }) as typeof all
+    assert.ok(some.pause.entries[0]!.phrase && some.pause.entries[799]!.deadlineAt, 'with room, their words and their times go too')
+    assert.ok(Buffer.byteLength(JSON.stringify({ pause })) <= READ_BODY_MAX, `${Buffer.byteLength(JSON.stringify({ pause }))} bytes`)
   })
 
   test('what has no line is refused by the house: a code of the range, a type of the pipe, a field more', async () => {
