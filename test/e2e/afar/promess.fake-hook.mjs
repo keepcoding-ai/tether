@@ -86,7 +86,8 @@ export async function load(url, context, next) {
     setInterval(sweep, 1_000).unref()
     setInterval(() => {
       const slot = agents[Math.floor(Math.random() * agents.length)]
-      if (!slot || !slot.pty || slot.pty.exit) return
+      // Who a stop holds stays stopped: working again, the daemon's pause guard would interrupt it over and over.
+      if (!slot || !slot.pty || slot.pty.exit || d.pauseHolds(slot.meta.slotId)) return
       try {
         const busy = slot.attention.turn === 'busy'
         if (slot.attention.hook(busy ? 'done' : 'start')) d.broadcastState(slot)

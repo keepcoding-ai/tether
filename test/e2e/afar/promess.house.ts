@@ -22,7 +22,7 @@ export const LABELS = [
   { id: 'l-piso', name: 'Piso', color: 'violet', icon: 'tag' },
   { id: 'l-vistoria', name: 'Vistoria', color: 'teal', icon: 'tag' },
 ]
-export const TARGET_STOP = 'Alvo de parar', TARGET_FIND = 'Achar este', ASKING_ROOM = 'sala-7', ISSUE_TITLE = 'Trocar o telhado'
+export const TARGET_STOP = 'Alvo de parar', TARGET_FIND = 'Achar este', ASKING_ROOM = 'sala-457', ISSUE_TITLE = 'Trocar o telhado'
 export const DELIVERABLE = 'Telhado trocado e sem goteira', CHECKS = ['Choveu e não pingou', 'As telhas velhas saíram']
 
 /** A `claude` on the PATH only so the adapter's plan resolves: it is never run (the terminal is in memory). */
@@ -40,7 +40,8 @@ export interface Big {
   rooms: Map<string, string>
   issue: string
   slots: { id: string; name: string }[]
-  waiting: string[]
+  /** The agents that wait for the person, each with the name of its label. */
+  waiting: { id: string; name: string; label: string }[]
   seconds: number
   steps: string[]
   stopActivity(): void
@@ -101,6 +102,10 @@ export async function startBig(o: { tmp: string; env: Record<string, string> }):
   step(`${AGENTS} agentes com etiqueta`)
   const waiting = [slots[1]!.id, ...Array.from({ length: WAITING - 1 }, (_, i) => slots[20 + i * 37]!.id)]
   writeFileSync(join(house.home, 'promess-waiting.json'), JSON.stringify(waiting))
+  const waitingAgents = waiting.map(id => {
+    const i = slots.findIndex(x => x.id === id)
+    return { id, name: slots[i]!.name, label: LABELS.find(l => l.id === labelOf(i))!.name }
+  })
 
   // The desks: the six of the afar House, and 54 cloned from its shell desk, written while no page is open.
   const file = join(house.home, 'layout.json')
@@ -147,11 +152,11 @@ export async function startBig(o: { tmp: string; env: Record<string, string> }):
   const timer = setInterval(() => {
     const t = talkers[n++ % talkers.length]!
     void house.client.request({ t: 'verb', ns: 'channels', name: 'say', args: { canal: t.canal, text: `passo ${n} feito` }, slotId: t.id, key: 'promess' })
-      .then(r => { if ((r as { t: string }).t === 'error') refused ||= (r as { message: string }).message; else said++ }, e => { refused ||= String(e) })
+      .then(r => { if ((r as { t: string }).t === 'error') refused ||= (r as unknown as { message: string }).message; else said++ }, e => { refused ||= String(e) })
   }, 5_000)
   step('atividade ligada')
   return {
-    house, app, pc, rooms, issue, slots, waiting, steps, seconds: (Date.now() - t0) / 1000,
+    house, app, pc, rooms, issue, slots, waiting: waitingAgents, steps, seconds: (Date.now() - t0) / 1000,
     stopActivity: () => { clearInterval(timer); console.log(`  falas de agentes em canais: ${said} aceitas${refused ? `; recusa: ${refused}` : ''}`) },
   }
 }
