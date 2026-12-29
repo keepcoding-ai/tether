@@ -295,6 +295,7 @@ export const objectId = (o: Pick<HouseObject, 'kind' | 'id' | 'key'>): string =>
 
 const PAUSE_STATE = ['pausing', 'paused', 'resuming', 'closed'] as const
 const PAUSE_ENTRY = ['queued', 'listening', 'delivered', 'preparing', 'stopped', 'stopped-silent', 'removed', 'resumed', 'resume-skipped'] as const
+const PAUSE_SEEN = ['stopped', 'working', 'unread'] as const
 
 /** The most of a pause in bytes of its JSON: under what one answer carries (READ_BODY_MAX of ../projection.ts). */
 const PAUSE_MAX = 216 * 1024
@@ -312,7 +313,7 @@ function pauseBatch(s: { batch: unknown; home: string | undefined }): { pause: R
     if (!slotId || !at || !since) return []
     return [{
       entry: opt<Record<string, unknown>>({ slotId, kind: id(e.kind) ?? 'shell', state: at, since, history: [] }, {
-        withUser: yes(e.withUser), release: yes(e.release), background: int(e.background, 1), rewoken: int(e.rewoken, 1),
+        seen: oneOf(e.seen, PAUSE_SEEN), withUser: yes(e.withUser), release: yes(e.release), background: int(e.background, 1), rewoken: int(e.rewoken, 1),
         more: e.more && moreAt ? opt<Record<string, unknown>>({ minutes: int(more.minutes) ?? 0, at: moreAt }, { answer: oneOf(more.answer, ['accepted', 'denied'] as const) }) : undefined,
       }),
       times: opt<Record<string, unknown>>({}, { deadlineAt: iso(e.deadlineAt), interruptedAt: iso(e.interruptedAt), releasedAt: iso(e.releasedAt), wakingAt: iso(e.wakingAt) }),
