@@ -203,7 +203,7 @@ describe('the boards watched from afar', () => {
       reads: { read: async (op, args) => { asked.push(`${op.slice('items.board.'.length)} ${String(args.id)}`); if (refuse) throw new ReadError('refused', 'x'); return {} } },
       slots: () => [], extensions: [], home: HOME, now: () => now, log: () => {},
     } as AfarHouse)
-    const watch = async (id: string): Promise<boolean> => (await f.serve('items.board.watch', { id }, () => false)).ok
+    const watch = async (id: string): Promise<boolean> => (await f.serve('items.board.watch', { id }, () => false, [])).ok
     const id = (i: number): string => `b_${String(i).padStart(7, '0')}`
     for (let i = 0; i < 200; i++) assert.equal(await watch(id(i)), true)
     assert.equal(asked.length, 200)

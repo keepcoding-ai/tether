@@ -188,6 +188,8 @@ export class FakeRelay {
   }
 
   get url(): string { return `ws://localhost:${this.#srv.port}/v1/house` }
+  /** What the page is given: it dials `/v1/device` under it, over a real socket. */
+  get pageUrl(): string { return `ws://localhost:${this.#srv.port}` }
   get aud(): string { return `localhost:${this.#srv.port}` }
   get linkUp(): boolean { return this.house?.house !== undefined && !this.house.ws.closed }
 
@@ -199,6 +201,7 @@ export class FakeRelay {
   #toHouse(h: HouseConn, bytes: Bytes): void { this.spy.push({ dir: 'to-house', bytes }); h.ws.send(bytes) }
 
   #onConn(ws: WsConn, req: IncomingMessage): void {
+    if (req.url === '/v1/device') { void this.#page(ws); return }
     if (req.url !== '/v1/house') { ws.close(); return }
     const h: HouseConn = { ws, r: new Uint8Array(randomBytes(32)), deny: new DenyList(), routes: new Map() }
     ws.onText = () => ws.close()
@@ -208,6 +211,14 @@ export class FakeRelay {
     }
     ws.onBinary = (bytes) => { void this.#fromHouse(h, bytes) }
     this.#toHouse(h, encodeOuter({ type: 'R_CHALLENGE', r: h.r }))
+  }
+
+  /** The page's own socket, joined to a leg as the devices of this process have. */
+  async #page(ws: WsConn): Promise<void> {
+    const leg = this.device()
+    ws.onBinary = (bytes) => { if (!leg.closed) leg.send(new Uint8Array(bytes)) }
+    ws.onClose = () => leg.close()
+    try { for (;;) ws.send(encodeOuter(await leg.next(600_000))) } catch { ws.close() }
   }
 
   async #fromHouse(h: HouseConn, bytes: Uint8Array): Promise<void> {
@@ -372,6 +383,8 @@ export class DeviceSession {
 export class TestDevice {
   kD!: RoleKey
   kA!: RoleKey
+  /** The two as the page's record keeps them, as made at the pairing. */
+  stored!: { kD: { privateKey: CryptoKey; pub: Bytes }; kA: { privateKey: CryptoKey; pub: Bytes } }
   result: PairResult | undefined
   readonly relay: FakeRelay
 
@@ -379,8 +392,10 @@ export class TestDevice {
 
   static async make(relay: FakeRelay): Promise<TestDevice> {
     const d = new TestDevice(relay)
-    d.kD = (await generateRoleKey('device')).key
-    d.kA = (await generateRoleKey('admission')).key
+    const kD = await generateRoleKey('device'), kA = await generateRoleKey('admission')
+    d.kD = kD.key
+    d.kA = kA.key
+    d.stored = { kD: { privateKey: kD.privateKey, pub: kD.pub }, kA: { privateKey: kA.privateKey, pub: kA.pub } }
     return d
   }
 
